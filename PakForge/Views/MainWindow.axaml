@@ -192,8 +192,6 @@
               </Viewbox>
             </Button>
 
-            <Border Height="1" Width="22" Background="#1C2433" Margin="0,4" />
-
             <!-- Group 2: Directory / Profile Diff (Full OLD vs NEW) -->
             <Button Classes="rail" Click="OnCompareOldProfileClick" ToolTip.Tip="Directory Diff: Compare against Old Profile (Full OLD vs NEW: Text &amp; Images)">
               <Viewbox Width="17" Height="17">
@@ -203,8 +201,6 @@
                 </Canvas>
               </Viewbox>
             </Button>
-
-            <Border Height="1" Width="22" Background="#1C2433" Margin="0,4" />
 
             <!-- Group 3: Filters -->
             <Button Classes="rail" Command="{Binding ClearFiltersCommand}" ToolTip.Tip="Reset All Search &amp; Filters">
