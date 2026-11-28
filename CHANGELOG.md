@@ -1,12 +1,12 @@
 >>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>
 
-PakForge | v1.0.1
+PakForge | v1.0.0.1
 
-UPDATE
+HOTFIX UPDATE
 
 New Features
   - Profiles / Add quick Edit and Delete profile actions directly in the top profile bar and File menu.
-  - Smart Inspector / Add automatic view detection (Texture2D, OLD vs NEW for modified diffs, JSON by default including DataTables) and contextual tabs that only appear when relevant.
+  - Smart Inspector / Auto-hide the 3rd inspector panel until an asset is clicked (with a quick close button), add automatic view detection (Texture2D, OLD vs NEW for modified diffs, JSON by default including DataTables), and contextual tabs that only appear when relevant.
   - Texture2D Studio / Add floating metadata pills, a translucent bottom control dock, and mouse-wheel zoom on the texture canvas.
 
 Improvements
