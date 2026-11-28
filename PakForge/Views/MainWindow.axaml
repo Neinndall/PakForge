@@ -80,7 +80,7 @@
           <!-- Profile Management Group -->
           <Border Background="#0E1420" BorderBrush="#1E293B" BorderThickness="1" CornerRadius="6" Padding="4,2">
             <StackPanel Orientation="Horizontal" Spacing="3" VerticalAlignment="Center">
-              <ComboBox Width="205"
+              <ComboBox Width="265"
                         BorderThickness="0"
                         Background="Transparent"
                         ItemsSource="{Binding Profiles}"
@@ -114,7 +114,7 @@
           <!-- Mount Mode & Action Group -->
           <Border Background="#0E1420" BorderBrush="#1E293B" BorderThickness="1" CornerRadius="6" Padding="4,2">
             <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-              <ComboBox Width="108"
+              <ComboBox Width="116"
                         BorderThickness="0"
                         Background="Transparent"
                         ItemsSource="{Binding MountModes}"
@@ -127,7 +127,7 @@
           <!-- Batch Export Group -->
           <Border Background="#0E1420" BorderBrush="#1E293B" BorderThickness="1" CornerRadius="6" Padding="4,2">
             <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-              <ComboBox Width="72"
+              <ComboBox Width="86"
                         BorderThickness="0"
                         Background="Transparent"
                         ItemsSource="{Binding ExportModes}"
