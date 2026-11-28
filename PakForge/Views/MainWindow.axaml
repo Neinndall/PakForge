@@ -173,8 +173,8 @@
       <Border Grid.Column="0" Background="#0A0D12" BorderBrush="#1C2433" BorderThickness="0,0,1,0" Padding="0,10">
         <Grid RowDefinitions="Auto,*,Auto">
           <StackPanel Grid.Row="0" Spacing="5" HorizontalAlignment="Center">
-            <!-- Group 1: Snapshots (.pfsnap) -->
-            <Button Classes="rail" Command="{Binding QuickSaveSnapshotCommand}" ToolTip.Tip="Snapshot: Quick Save (.pfsnap)">
+            <!-- Quick Save Snapshot (.pfsnap) -->
+            <Button Classes="rail" Command="{Binding QuickSaveSnapshotCommand}" ToolTip.Tip="Quick Save Snapshot (.pfsnap)">
               <Viewbox Width="17" Height="17">
                 <Canvas Width="24" Height="24">
                   <Path Data="M19,21 H5 A2,2 0 0,1 3,19 V5 A2,2 0 0,1 5,3 H16 L21,8 V19 A2,2 0 0,1 19,21 Z M17,21 V13 H7 V21 M7,3 V8 H15"
@@ -183,16 +183,7 @@
               </Viewbox>
             </Button>
 
-            <Button Classes="rail" Click="OnLoadSnapshotClick" ToolTip.Tip="Snapshot: Compare against saved .pfsnap">
-              <Viewbox Width="17" Height="17">
-                <Canvas Width="24" Height="24">
-                  <Path Data="M16,3 H21 V8 M4,20 L21,3 M21,16 V21 H16 M15,15 L21,21 M4,4 L9,9"
-                        Stroke="#38BDF8" StrokeThickness="1.7" StrokeJoin="Round" StrokeLineCap="Round" />
-                </Canvas>
-              </Viewbox>
-            </Button>
-
-            <!-- Group 2: Directory / Profile Diff (Full OLD vs NEW) -->
+            <!-- Directory / Profile Diff (Full OLD vs NEW) -->
             <Button Classes="rail" Click="OnCompareOldProfileClick" ToolTip.Tip="Directory Diff: Compare against Old Profile (Full OLD vs NEW: Text &amp; Images)">
               <Viewbox Width="17" Height="17">
                 <Canvas Width="24" Height="24">
