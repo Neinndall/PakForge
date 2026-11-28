@@ -54,13 +54,15 @@ Designed for fast datamining workflows, PakForge combines a virtualized explorer
 
 ---
 
-## Tech Stack
+## Dependencies & Credits
 
-- **Runtime**: [.NET 10](https://dotnet.microsoft.com/)
-- **UI Framework**: [Avalonia UI 11](https://avaloniaui.net/) + `Avalonia.Controls.DataGrid` + `AvaloniaEdit`
-- **MVVM**: `CommunityToolkit.Mvvm`
-- **Unreal Parsing**: [CUE4Parse](https://github.com/FabianFG/CUE4Parse) & `CUE4Parse-Conversion`
-- **Diff Engine**: [DiffPlex](https://github.com/mmanela/diffplex)
+Special thanks to the open-source libraries that power **PakForge**:
+
+- **[CUE4Parse](https://github.com/FabianFG/CUE4Parse)** & **`CUE4Parse-Conversion`** — Core Unreal Engine 4 & 5 archive/IoStore/package parser, `.locres` localization reader, and texture decoder.
+- **[Avalonia UI](https://avaloniaui.net/)** (`Avalonia`, `Avalonia.Controls.DataGrid`, `AvaloniaEdit`) — Cross-platform .NET UI framework and syntax-highlighted JSON editor.
+- **[DiffPlex](https://github.com/mmanela/diffplex)** — High-performance Myers diff engine powering the side-by-side `OLD vs NEW` text/JSON comparison.
+- **[CommunityToolkit.Mvvm](https://github.com/CommunityToolkit/dotnet)** — Lightweight MVVM source generators and commands.
+- **[.NET 10](https://dotnet.microsoft.com/)** & **[xUnit](https://xunit.net/)** — Runtime and automated test suite.
 
 ---
 
@@ -76,24 +78,6 @@ cd PakForge
 dotnet build
 dotnet test
 dotnet run --project PakForge/PakForge.csproj
-```
-
----
-
-## Project Structure
-
-```text
-PakForge/
-├── README.md
-├── LICENSE
-├── PakForge.slnx
-├── PakForge/
-│   ├── Models/           # Profiles, VirtualFileItem, Icons, Snapshots, Inspection models
-│   ├── Resources/Icon/   # Application icon (.png & .ico)
-│   ├── Services/         # CUE4Parse workspace loader, Snapshots, DiffPlex, Texture helpers
-│   ├── Styles/           # Obsidian IDE DarkTheme.axaml
-│   └── Views/            # MainWindow, ProfileDialog, SelectProfileDialog & ViewModels/
-└── PakForge.Tests/       # xUnit unit tests (Snapshots, DiffPlex, Models)
 ```
 
 ---
