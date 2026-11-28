@@ -6,7 +6,7 @@ UPDATE
 
 New Features
   - Profiles / Add quick Edit and Delete profile actions directly in the top profile bar and File menu.
-  - Smart Inspector / Add a Welcome workspace view when no asset is selected, automatic view detection (Texture2D, DataTable, OLD vs NEW, or JSON), and contextual tabs that only appear when relevant.
+  - Smart Inspector / Add automatic view detection (Texture2D, OLD vs NEW for modified diffs, JSON by default including DataTables) and contextual tabs that only appear when relevant.
   - Texture2D Studio / Add floating metadata pills, a translucent bottom control dock, and mouse-wheel zoom on the texture canvas.
 
 Improvements

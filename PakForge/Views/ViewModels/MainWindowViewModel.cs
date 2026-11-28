@@ -741,7 +741,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             // Automatically populate OLD vs NEW Dual-View Diff when a comparison is active
             await UpdateAutomaticOldVsNewDiffAsync(item, result, ct);
 
-            // Smart Auto-Switch: land directly on the most relevant view for this asset!
+            // Smart Auto-Switch: open Texture2D for textures, OLD vs NEW for modified diffs, and JSON by default (including DataTables)
             if (HasActiveComparison && item.DeltaStatus == FileDeltaStatus.Modified && (HasSideBySideTextDiff || HasImageDiff))
             {
                 SelectedInspectorTab = 4; // OLD vs NEW
@@ -750,13 +750,9 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             {
                 SelectedInspectorTab = 1; // Texture2D Studio
             }
-            else if (HasTable)
-            {
-                SelectedInspectorTab = 2; // DataTable / LocRes
-            }
             else
             {
-                SelectedInspectorTab = 0; // JSON
+                SelectedInspectorTab = 0; // JSON default
             }
         }
         catch (OperationCanceledException)

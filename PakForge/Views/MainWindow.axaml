@@ -362,38 +362,11 @@
       <!-- PANE 3: SMART INSPECTOR WORKBENCH -->
       <Border Grid.Column="5" Background="#0C1018">
         <Grid>
-          <!-- WELCOME / EMPTY STATE (shown before an asset is selected) -->
+          <!-- MINIMAL EMPTY STATE (quiet VS Code-style canvas) -->
           <Grid IsVisible="{Binding !HasSelectedAsset}" Background="#0A0E15">
-            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="16" MaxWidth="460" Margin="32">
-              <Border Width="64" Height="64" CornerRadius="14" ClipToBounds="True" HorizontalAlignment="Center" BorderBrush="#1E293B" BorderThickness="1">
-                <Image Source="avares://PakForge/Resources/Icon/PakForge.png" Stretch="UniformToFill" />
-              </Border>
-              <StackPanel Spacing="6" HorizontalAlignment="Center">
-                <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center">
-                  <TextBlock Text="PakForge" FontSize="22" FontWeight="Bold" Foreground="#F8FAFC" VerticalAlignment="Center" />
-                  <Border Background="#112236" BorderBrush="#1E3A5F" BorderThickness="1" CornerRadius="5" Padding="7,2" VerticalAlignment="Center">
-                    <TextBlock Text="{Binding AppVersion}" FontSize="11" FontWeight="SemiBold" Foreground="#38BDF8" />
-                  </Border>
-                </StackPanel>
-                <TextBlock Text="Select any .uasset, .umap, .locres, Texture2D, or DataTable from the Explorer to inspect it automatically."
-                           FontSize="12.5" Foreground="#64748B" TextAlignment="Center" TextWrapping="Wrap" />
-              </StackPanel>
-
-              <Border Background="#0E1420" BorderBrush="#1C2433" BorderThickness="1" CornerRadius="8" Padding="14,10">
-                <Grid ColumnDefinitions="*,Auto">
-                  <StackPanel Grid.Column="0" Spacing="2">
-                    <TextBlock Text="WORKSPACE STATUS" FontSize="9.5" FontWeight="Bold" LetterSpacing="0.8" Foreground="#64748B" />
-                    <TextBlock Text="{Binding WorkspaceStats}" FontSize="12" Foreground="#CBD5E1" />
-                  </StackPanel>
-                  <Button Grid.Column="1" Classes="accent" Content="▶ Mount" Click="OnMountWorkspaceClick" VerticalAlignment="Center" />
-                </Grid>
-              </Border>
-
-              <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center">
-                <Button Classes="subtle" Content="Quick Save Snapshot" Command="{Binding QuickSaveSnapshotCommand}" />
-                <Button Classes="subtle" Content="Compare Directory..." Click="OnCompareOldProfileClick" />
-                <Button Classes="subtle" Content="New Profile" Click="OnNewProfileClick" />
-              </StackPanel>
+            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="10" Opacity="0.45">
+              <Image Source="avares://PakForge/Resources/Icon/PakForge.png" Width="44" Height="44" HorizontalAlignment="Center" />
+              <TextBlock Text="Select an asset to inspect" FontSize="12.5" Foreground="#94A3B8" HorizontalAlignment="Center" />
             </StackPanel>
           </Grid>
 
