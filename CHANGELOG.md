@@ -3,6 +3,7 @@
 PakForge | v1.0.0.1
 
 HOTFIX UPDATE
+This hotfix introduces a cleaner Smart Inspector with collapsible 3rd-panel workflow and Texture2D Studio controls, adds quick profile Edit/Delete management in a refined top bar, streamlines the sidebar, and separates Directory/Profile Diff cleanly from Snapshots.
 
 New Features
   - Profiles / Add quick Edit and Delete profile actions directly in the top profile bar and File menu.
