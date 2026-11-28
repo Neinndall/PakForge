@@ -1,0 +1,85 @@
+name: Bug Report
+description: Report a bug, crash, or parsing issue in PakForge
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug in **PakForge**! Please fill out the details below so we can reproduce and fix it quickly.
+
+  - type: input
+    id: app-version
+    attributes:
+      label: PakForge Version
+      description: Check the bottom-right status bar of PakForge.
+      placeholder: e.g. v1.0.0.1
+    validations:
+      required: true
+
+  - type: input
+    id: game-info
+    attributes:
+      label: Target Game & Unreal Engine Version
+      description: Which UE4/UE5 game and EGame setting were you using?
+      placeholder: e.g. Dead by Daylight (GAME_UE5_4)
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Affected Area
+      options:
+        - Profile / Archive Mounting (.pak / .utoc / AES / .usmap)
+        - Virtual Explorer & Search
+        - JSON Inspector (.uasset / .umap / .locres)
+        - Texture2D Viewer / PNG & DDS Export
+        - DataTable / StringTable / LocRes Table
+        - Hex / Raw Viewer
+        - Snapshots (.pfsnap) & Patch Delta
+        - OLD vs NEW Diff (Text / Image / Pixel Heatmap)
+        - Batch Export
+        - UI / Layout
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: Describe the Bug
+      description: What happened vs what you expected to happen?
+      placeholder: Clear and concise description of the issue...
+    validations:
+      required: true
+
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to Reproduce
+      description: How can we reproduce this?
+      placeholder: |
+        1. Mount profile...
+        2. Open asset path...
+        3. Click on...
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Activity Log / Error Details
+      description: Paste any relevant lines from PakForge's Activity Log or attach screenshots.
+      render: text
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checklist
+      options:
+        - label: I tested with the latest release of PakForge.
+          required: false
+        - label: I confirmed the game's Engine Version, AES key, and .usmap mappings (if required) are up to date.
+          required: false

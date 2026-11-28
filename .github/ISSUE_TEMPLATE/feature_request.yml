@@ -1,0 +1,48 @@
+name: Feature / Improvement Request
+description: Suggest a new feature, datamining tool, or UI improvement for PakForge
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Have an idea to make **PakForge** even better for UE4/UE5 exploration and datamining? Share it below!
+
+  - type: dropdown
+    id: category
+    attributes:
+      label: Category
+      options:
+        - New Feature
+        - UI / UX Improvement
+        - Performance Optimization
+        - Asset Viewer / Exporter (Audio, 3D Mesh, Texture, Localization, etc.)
+        - Snapshots & OLD vs NEW Diff
+    validations:
+      required: true
+
+  - type: textarea
+    id: summary
+    attributes:
+      label: Feature / Improvement Summary
+      description: Describe what you would like to see added or improved.
+      placeholder: Clear description of the proposed feature or improvement...
+    validations:
+      required: true
+
+  - type: textarea
+    id: use-case
+    attributes:
+      label: Use Case / Workflow
+      description: How would this help your datamining or exploration workflow?
+      placeholder: e.g. When a new patch drops, I want to...
+    validations:
+      required: false
+
+  - type: textarea
+    id: extra
+    attributes:
+      label: Additional Context / Mockups
+      description: Add any screenshots, examples, or references if applicable.
+    validations:
+      required: false
