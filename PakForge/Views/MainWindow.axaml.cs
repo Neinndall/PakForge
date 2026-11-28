@@ -371,4 +371,14 @@ public partial class MainWindow : Window
         if (oldProfile != null)
             await Vm.CompareWithProfileAsync(oldProfile);
     }
+
+    private void OnTextureCanvasPointerWheelChanged(object? sender, Avalonia.Input.PointerWheelEventArgs e)
+    {
+        if (Vm == null || !Vm.HasTexture) return;
+        if (e.Delta.Y > 0)
+            Vm.ZoomInCommand.Execute(null);
+        else if (e.Delta.Y < 0)
+            Vm.ZoomOutCommand.Execute(null);
+        e.Handled = true;
+    }
 }

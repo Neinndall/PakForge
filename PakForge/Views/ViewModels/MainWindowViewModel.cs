@@ -95,9 +95,16 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     [ObservableProperty] private VirtualFileItem? _selectedFile;
 
     // Inspector State
+    [ObservableProperty] private bool _hasSelectedAsset;
     [ObservableProperty] private int _selectedInspectorTab;
     [ObservableProperty] private string _currentAssetTitle = "No asset selected";
-    [ObservableProperty] private string _currentAssetMeta = "Load a UE4/UE5 game directory or profile to begin exploring.";
+    [ObservableProperty] private string _currentAssetBreadcrumb = string.Empty;
+    [ObservableProperty] private string _currentAssetSizeText = string.Empty;
+    [ObservableProperty] private string _currentAssetArchive = string.Empty;
+    [ObservableProperty] private string _currentAssetIconColor = "#38BDF8";
+    [ObservableProperty] private string _currentAssetBadgeBg = "#0C2D48";
+    [ObservableProperty] private Avalonia.Media.Geometry? _currentAssetIconGeometry;
+    public ObservableCollection<string> CurrentExportBadges { get; } = [];
     [ObservableProperty] private string _jsonText = "// Select a .uasset, .umap, .ini, or .json file to inspect its contents.";
     [ObservableProperty] private string _hexText = "// Select any file to inspect its raw hexadecimal bytes.";
 
@@ -105,7 +112,13 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     [ObservableProperty] private Bitmap? _textureBitmap;
     [ObservableProperty] private bool _hasTexture;
     [ObservableProperty] private string _textureInfo = "No Texture2D in selected asset.";
+    [ObservableProperty] private string _textureResolutionBadge = string.Empty;
+    [ObservableProperty] private string _textureFormatBadge = string.Empty;
+    [ObservableProperty] private string _textureMipsBadge = string.Empty;
+    [ObservableProperty] private string _textureSrgbBadge = string.Empty;
     [ObservableProperty] private double _textureZoom = 1.0;
+    public string TextureZoomPercentText => $"{Math.Round(TextureZoom * 100)}%";
+    partial void OnTextureZoomChanged(double value) => OnPropertyChanged(nameof(TextureZoomPercentText));
     [ObservableProperty] private string _selectedChannelMode = "RGBA";
     public IReadOnlyList<string> ChannelModes { get; } = ["RGBA", "RGB", "R", "G", "B", "A"];
 
@@ -629,8 +642,16 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         _inspectCts = new CancellationTokenSource();
         var ct = _inspectCts.Token;
 
+        HasSelectedAsset = true;
         CurrentAssetTitle = item.Name;
-        CurrentAssetMeta = $"{item.Path}  •  {item.SizeFormatted}  •  {item.ArchiveName}";
+        CurrentAssetBreadcrumb = item.Path.Replace("/", "  ›  ");
+        CurrentAssetSizeText = item.SizeFormatted;
+        CurrentAssetArchive = item.ArchiveName;
+        CurrentAssetIconColor = item.IconColor;
+        CurrentAssetBadgeBg = item.BadgeBackground;
+        CurrentAssetIconGeometry = item.IconGeometry;
+        CurrentExportBadges.Clear();
+        CurrentExportBadges.Add(item.KindBadge);
 
         if (item.DeltaStatus == FileDeltaStatus.Removed)
         {
@@ -641,6 +662,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             TextureBitmap = null;
             HasTable = false;
             TableDataUpdated?.Invoke(null);
+            SelectedInspectorTab = 0;
             StatusText = $"Removed asset: {item.Name}";
             return;
         }
@@ -657,15 +679,30 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
             HexText = result.HexPreview;
 
-            var typesText = result.ExportTypes.Count > 0 ? string.Join(", ", result.ExportTypes.Take(4)) : item.KindBadge;
-            CurrentAssetMeta = $"{item.Path}  •  {VirtualFileItem.FormatBytes(result.RawByteLength)}  •  [{typesText}]  •  {item.ArchiveName}";
+            CurrentAssetSizeText = VirtualFileItem.FormatBytes(result.RawByteLength);
+            CurrentExportBadges.Clear();
+            if (result.ExportTypes.Count > 0)
+            {
+                foreach (var t in result.ExportTypes.Take(4))
+                    CurrentExportBadges.Add(t);
+            }
+            else
+            {
+                CurrentExportBadges.Add(item.KindBadge);
+            }
+
+            var typesText = string.Join(", ", CurrentExportBadges);
 
             // Texture
             _currentTextureData = result.Texture;
             if (result.Texture != null)
             {
                 HasTexture = true;
-                TextureInfo = $"{result.Texture.Name}  •  {result.Texture.Width} × {result.Texture.Height}  •  {result.Texture.PixelFormat}  •  Mips: {result.Texture.MipCount}  •  sRGB: {result.Texture.IsSRgb}";
+                TextureInfo = $"{result.Texture.Name}  •  {result.Texture.Width} × {result.Texture.Height}  •  {result.Texture.PixelFormat}";
+                TextureResolutionBadge = $"{result.Texture.Width} × {result.Texture.Height}";
+                TextureFormatBadge = result.Texture.PixelFormat;
+                TextureMipsBadge = $"Mips: {result.Texture.MipCount}";
+                TextureSrgbBadge = result.Texture.IsSRgb ? "sRGB" : "Linear";
                 TextureZoom = 1.0;
                 RefreshTextureBitmap();
             }
@@ -676,7 +713,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
                 TextureInfo = "No Texture2D export found in this asset.";
             }
 
-            // DataTable / StringTable
+            // DataTable / StringTable / LocRes
             _currentTableData = result.Table;
             if (result.Table != null)
             {
@@ -691,12 +728,6 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
                 TableDataUpdated?.Invoke(null);
             }
 
-            // Auto-switch to Texture or Table tab only if user is not on Hex/Diff
-            if (result.Texture != null && SelectedInspectorTab == 0)
-            {
-                // Keep JSON or let user click Texture tab; show badge in header
-            }
-
             if (!string.IsNullOrEmpty(result.WarningMessage))
             {
                 AddLog($"[WARN] {item.Name}: {result.WarningMessage}");
@@ -707,8 +738,26 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
                 StatusText = $"Inspected {item.Name} ({typesText}).";
             }
 
-            // Automatically populate OLD vs NEW Dual-View Diff when a baseline is active
+            // Automatically populate OLD vs NEW Dual-View Diff when a comparison is active
             await UpdateAutomaticOldVsNewDiffAsync(item, result, ct);
+
+            // Smart Auto-Switch: land directly on the most relevant view for this asset!
+            if (HasActiveComparison && item.DeltaStatus == FileDeltaStatus.Modified && (HasSideBySideTextDiff || HasImageDiff))
+            {
+                SelectedInspectorTab = 4; // OLD vs NEW
+            }
+            else if (HasTexture)
+            {
+                SelectedInspectorTab = 1; // Texture2D Studio
+            }
+            else if (HasTable)
+            {
+                SelectedInspectorTab = 2; // DataTable / LocRes
+            }
+            else
+            {
+                SelectedInspectorTab = 0; // JSON
+            }
         }
         catch (OperationCanceledException)
         {

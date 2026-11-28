@@ -1,16 +1,19 @@
 >>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>
 
-PakForge | v1.0.0.1
+PakForge | v1.0.1
 
-HOTFIX UPDATE
+UPDATE
 
 New Features
   - Profiles / Add quick Edit and Delete profile actions directly in the top profile bar and File menu.
+  - Smart Inspector / Add a Welcome workspace view when no asset is selected, automatic view detection (Texture2D, DataTable, OLD vs NEW, or JSON), and contextual tabs that only appear when relevant.
+  - Texture2D Studio / Add floating metadata pills, a translucent bottom control dock, and mouse-wheel zoom on the texture canvas.
 
 Improvements
-  - Top Bar / Group Profile management, Mount Mode, and Batch Export into distinct, cleaner visual capsules.
-  - Sidebar / Organize the left activity rail into clearly separated groups (Snapshots, Directory Diff, Filters, and Logs/Settings) with clearer tooltips.
-  - Comparison / Separate Directory/Profile comparison into its own Compare menu and show distinct SNAPSHOT DELTA (cyan) and DIRECTORY DIFF (purple) banners instead of mixing snapshot labels.
+  - Top Bar / Group Profile management, Mount Mode, and Batch Export into cleaner visual capsules with wider dropdowns to prevent label clipping.
+  - Asset Header / Upgrade the inspector header with a large color-coded asset icon tile, export class pills, breadcrumb path, size, and archive indicator.
+  - Sidebar / Streamline the left activity rail to unique actions (Save Snapshot, Directory Diff, Reset Filters, Logs, Settings) without duplicate icons or divider clutter.
+  - Comparison / Separate Directory/Profile comparison into its own Compare menu and show distinct SNAPSHOT DELTA (cyan) and DIRECTORY DIFF (purple) banners.
 
 Changes
 

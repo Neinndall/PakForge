@@ -359,154 +359,251 @@
 
       <GridSplitter Grid.Column="4" ResizeDirection="Columns" />
 
-      <!-- PANE 3: FULL-BLEED INSPECTOR WORKBENCH -->
+      <!-- PANE 3: SMART INSPECTOR WORKBENCH -->
       <Border Grid.Column="5" Background="#0C1018">
-        <Grid RowDefinitions="Auto,*">
-          <!-- Breadcrumb & Quick Actions Bar -->
-          <Border Grid.Row="0" Background="#0E131B" BorderBrush="#1C2433" BorderThickness="0,0,0,1" Padding="14,8">
-            <Grid ColumnDefinitions="*,Auto">
-              <StackPanel Grid.Column="0" Spacing="2" Margin="0,0,12,0">
-                <TextBlock Text="{Binding CurrentAssetTitle}" FontSize="13.5" FontWeight="SemiBold" Foreground="#F8FAFC" TextTrimming="CharacterEllipsis" />
-                <TextBlock Text="{Binding CurrentAssetMeta}" FontSize="11" Foreground="#64748B" TextTrimming="CharacterEllipsis" />
+        <Grid>
+          <!-- WELCOME / EMPTY STATE (shown before an asset is selected) -->
+          <Grid IsVisible="{Binding !HasSelectedAsset}" Background="#0A0E15">
+            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="16" MaxWidth="460" Margin="32">
+              <Border Width="64" Height="64" CornerRadius="14" ClipToBounds="True" HorizontalAlignment="Center" BorderBrush="#1E293B" BorderThickness="1">
+                <Image Source="avares://PakForge/Resources/Icon/PakForge.png" Stretch="UniformToFill" />
+              </Border>
+              <StackPanel Spacing="6" HorizontalAlignment="Center">
+                <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center">
+                  <TextBlock Text="PakForge" FontSize="22" FontWeight="Bold" Foreground="#F8FAFC" VerticalAlignment="Center" />
+                  <Border Background="#112236" BorderBrush="#1E3A5F" BorderThickness="1" CornerRadius="5" Padding="7,2" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding AppVersion}" FontSize="11" FontWeight="SemiBold" Foreground="#38BDF8" />
+                  </Border>
+                </StackPanel>
+                <TextBlock Text="Select any .uasset, .umap, .locres, Texture2D, or DataTable from the Explorer to inspect it automatically."
+                           FontSize="12.5" Foreground="#64748B" TextAlignment="Center" TextWrapping="Wrap" />
               </StackPanel>
-              <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-                <Button Classes="ghost" Content="Copy Path" Click="OnCopyPathClick" FontSize="11.5" />
-                <Button Classes="ghost" Content="Copy /Game" Click="OnCopyUePathClick" FontSize="11.5" />
+
+              <Border Background="#0E1420" BorderBrush="#1C2433" BorderThickness="1" CornerRadius="8" Padding="14,10">
+                <Grid ColumnDefinitions="*,Auto">
+                  <StackPanel Grid.Column="0" Spacing="2">
+                    <TextBlock Text="WORKSPACE STATUS" FontSize="9.5" FontWeight="Bold" LetterSpacing="0.8" Foreground="#64748B" />
+                    <TextBlock Text="{Binding WorkspaceStats}" FontSize="12" Foreground="#CBD5E1" />
+                  </StackPanel>
+                  <Button Grid.Column="1" Classes="accent" Content="▶ Mount" Click="OnMountWorkspaceClick" VerticalAlignment="Center" />
+                </Grid>
+              </Border>
+
+              <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center">
+                <Button Classes="subtle" Content="Quick Save Snapshot" Command="{Binding QuickSaveSnapshotCommand}" />
+                <Button Classes="subtle" Content="Compare Directory..." Click="OnCompareOldProfileClick" />
+                <Button Classes="subtle" Content="New Profile" Click="OnNewProfileClick" />
               </StackPanel>
-            </Grid>
-          </Border>
+            </StackPanel>
+          </Grid>
 
-          <!-- Inspector Tabs -->
-          <TabControl Grid.Row="1" SelectedIndex="{Binding SelectedInspectorTab}">
-
-            <!-- TAB 1: JSON -->
-            <TabItem Header="{}{ } JSON">
-              <Grid RowDefinitions="Auto,*">
-                <Border Grid.Row="0" Background="#0D121A" BorderBrush="#1C2433" BorderThickness="0,1,0,1" Padding="12,5">
-                  <Grid ColumnDefinitions="*,Auto">
-                    <TextBlock Grid.Column="0" Text="Press Ctrl+F inside the editor to search" FontSize="11" Foreground="#64748B" VerticalAlignment="Center" />
-                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
-                      <Button Classes="ghost" Content="Copy JSON" Click="OnCopyJsonClick" FontSize="11.5" />
-                      <Button Classes="subtle" Content="Export .json" Click="OnExportJsonClick" FontSize="11.5" />
-                    </StackPanel>
-                  </Grid>
+          <!-- ACTIVE ASSET SMART INSPECTOR -->
+          <Grid RowDefinitions="Auto,*" IsVisible="{Binding HasSelectedAsset}">
+            <!-- Rich Asset Hero Header -->
+            <Border Grid.Row="0" Background="#0E131B" BorderBrush="#1C2433" BorderThickness="0,0,0,1" Padding="14,10">
+              <Grid ColumnDefinitions="Auto,*,Auto">
+                <!-- Large Type Icon Tile -->
+                <Border Grid.Column="0"
+                        Width="38" Height="38"
+                        CornerRadius="8"
+                        Background="{Binding CurrentAssetBadgeBg}"
+                        BorderBrush="#243045"
+                        BorderThickness="1"
+                        Margin="0,0,12,0"
+                        VerticalAlignment="Center">
+                  <Viewbox Width="20" Height="20" HorizontalAlignment="Center" VerticalAlignment="Center">
+                    <Canvas Width="24" Height="24">
+                      <Path Data="{Binding CurrentAssetIconGeometry}"
+                            Stroke="{Binding CurrentAssetIconColor}"
+                            StrokeThickness="1.8"
+                            StrokeJoin="Round"
+                            StrokeLineCap="Round" />
+                    </Canvas>
+                  </Viewbox>
                 </Border>
 
-                <ae:TextEditor Grid.Row="1"
-                               x:Name="JsonEditor"
-                               IsReadOnly="True"
-                               ShowLineNumbers="True"
-                               FontFamily="Cascadia Code, Consolas, monospace"
-                               FontSize="12.5"
-                               Background="#0A0E15"
-                               Foreground="#E2E8F0"
-                               WordWrap="False" />
+                <!-- Title + Export Type Pills + Breadcrumb -->
+                <StackPanel Grid.Column="1" Spacing="4" Margin="0,0,12,0" VerticalAlignment="Center">
+                  <StackPanel Orientation="Horizontal" Spacing="8">
+                    <TextBlock Text="{Binding CurrentAssetTitle}" FontSize="14.5" FontWeight="Bold" Foreground="#F8FAFC" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                    <ItemsControl ItemsSource="{Binding CurrentExportBadges}" VerticalAlignment="Center">
+                      <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate>
+                          <StackPanel Orientation="Horizontal" Spacing="5" />
+                        </ItemsPanelTemplate>
+                      </ItemsControl.ItemsPanel>
+                      <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                          <Border Background="#132238" BorderBrush="#1E3A5F" BorderThickness="1" CornerRadius="4" Padding="6,1">
+                            <TextBlock Text="{Binding}" FontSize="10" FontWeight="SemiBold" Foreground="#7DD3FC" />
+                          </Border>
+                        </DataTemplate>
+                      </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                  </StackPanel>
+
+                  <StackPanel Orientation="Horizontal" Spacing="10">
+                    <TextBlock Text="{Binding CurrentAssetBreadcrumb}" FontSize="11" Foreground="#64748B" TextTrimming="CharacterEllipsis" MaxWidth="620" />
+                    <TextBlock Text="•" FontSize="11" Foreground="#334155" />
+                    <TextBlock Text="{Binding CurrentAssetSizeText}" FontSize="11" FontWeight="Medium" Foreground="#94A3B8" />
+                    <TextBlock Text="•" FontSize="11" Foreground="#334155" />
+                    <TextBlock Text="{Binding CurrentAssetArchive}" FontSize="11" Foreground="#64748B" />
+                  </StackPanel>
+                </StackPanel>
+
+                <!-- Quick Copy Actions -->
+                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                  <Button Classes="ghost" Content="Copy Path" Click="OnCopyPathClick" FontSize="11.5" />
+                  <Button Classes="ghost" Content="Copy /Game" Click="OnCopyUePathClick" FontSize="11.5" />
+                </StackPanel>
               </Grid>
-            </TabItem>
+            </Border>
 
-            <!-- TAB 2: TEXTURE2D -->
-            <TabItem Header="Texture2D">
-              <Grid RowDefinitions="Auto,*">
-                <Border Grid.Row="0" Background="#0D121A" BorderBrush="#1C2433" BorderThickness="0,1,0,1" Padding="12,5">
-                  <Grid ColumnDefinitions="*,Auto">
-                    <TextBlock Grid.Column="0" Text="{Binding TextureInfo}" FontSize="11.5" Foreground="#94A3B8"
-                               VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,0,8,0" />
-                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="5">
-                      <ComboBox Width="78"
-                                ItemsSource="{Binding ChannelModes}"
-                                SelectedItem="{Binding SelectedChannelMode}" />
-                      <Button Classes="ghost" Content="−" Command="{Binding ZoomOutCommand}" />
-                      <Button Classes="ghost" Content="100%" Command="{Binding ZoomResetCommand}" />
-                      <Button Classes="ghost" Content="+" Command="{Binding ZoomInCommand}" />
-                      <Button Classes="accent" Content="PNG" Click="OnExportPngClick" IsEnabled="{Binding HasTexture}" />
-                      <Button Classes="subtle" Content="DDS" Click="OnExportDdsClick" IsEnabled="{Binding HasTexture}" />
-                    </StackPanel>
-                  </Grid>
-                </Border>
+            <!-- Contextual Inspector Tabs -->
+            <TabControl Grid.Row="1" SelectedIndex="{Binding SelectedInspectorTab}">
 
-                <Border Grid.Row="1" ClipToBounds="True">
+              <!-- TAB 1: JSON -->
+              <TabItem Header="{}{ } JSON">
+                <Grid RowDefinitions="Auto,*">
+                  <Border Grid.Row="0" Background="#0D121A" BorderBrush="#1C2433" BorderThickness="0,1,0,1" Padding="12,5">
+                    <Grid ColumnDefinitions="*,Auto">
+                      <TextBlock Grid.Column="0" Text="Press Ctrl+F inside the editor to search" FontSize="11" Foreground="#64748B" VerticalAlignment="Center" />
+                      <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
+                        <Button Classes="ghost" Content="Copy JSON" Click="OnCopyJsonClick" FontSize="11.5" />
+                        <Button Classes="subtle" Content="Export .json" Click="OnExportJsonClick" FontSize="11.5" />
+                      </StackPanel>
+                    </Grid>
+                  </Border>
+
+                  <ae:TextEditor Grid.Row="1"
+                                 x:Name="JsonEditor"
+                                 IsReadOnly="True"
+                                 ShowLineNumbers="True"
+                                 FontFamily="Cascadia Code, Consolas, monospace"
+                                 FontSize="12.5"
+                                 Background="#0A0E15"
+                                 Foreground="#E2E8F0"
+                                 WordWrap="False" />
+                </Grid>
+              </TabItem>
+
+              <!-- TAB 2: STUDIO TEXTURE2D VIEWER (Contextual) -->
+              <TabItem Header="Texture2D" IsVisible="{Binding HasTexture}">
+                <Border ClipToBounds="True" PointerWheelChanged="OnTextureCanvasPointerWheelChanged">
                   <Border.Background>
                     <DrawingBrush TileMode="Tile" SourceRect="0,0,24,24" DestinationRect="0,0,24,24">
                       <DrawingBrush.Drawing>
                         <DrawingGroup>
-                          <GeometryDrawing Brush="#0B1018" Geometry="M0,0 H24 V24 H0 Z" />
+                          <GeometryDrawing Brush="#0A0F17" Geometry="M0,0 H24 V24 H0 Z" />
                           <GeometryDrawing Brush="#131B29" Geometry="M0,0 H12 V12 H0 Z M12,12 H24 V24 H12 Z" />
                         </DrawingGroup>
                       </DrawingBrush.Drawing>
                     </DrawingBrush>
                   </Border.Background>
+
                   <Grid>
-                    <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto" IsVisible="{Binding HasTexture}">
-                      <LayoutTransformControl HorizontalAlignment="Center" VerticalAlignment="Center" Margin="20">
+                    <!-- Main Zoomable Image Canvas -->
+                    <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
+                      <LayoutTransformControl HorizontalAlignment="Center" VerticalAlignment="Center" Margin="48">
                         <LayoutTransformControl.LayoutTransform>
                           <ScaleTransform ScaleX="{Binding TextureZoom}" ScaleY="{Binding TextureZoom}" />
                         </LayoutTransformControl.LayoutTransform>
                         <Image Source="{Binding TextureBitmap}" Stretch="None" />
                       </LayoutTransformControl>
                     </ScrollViewer>
-                    <TextBlock Text="Select a Texture2D .uasset to preview decoded pixels, RGBA channels, and export to PNG / DDS."
-                               IsVisible="{Binding !HasTexture}"
-                               Foreground="#64748B" FontSize="12.5"
-                               HorizontalAlignment="Center" VerticalAlignment="Center" />
+
+                    <!-- Floating Top-Left Metadata Pills -->
+                    <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="14,12">
+                      <Border Background="#D90B1018" BorderBrush="#243045" BorderThickness="1" CornerRadius="6" Padding="8,3">
+                        <TextBlock Text="{Binding TextureResolutionBadge}" FontSize="11" FontWeight="SemiBold" Foreground="#F8FAFC" />
+                      </Border>
+                      <Border Background="#D90B1018" BorderBrush="#243045" BorderThickness="1" CornerRadius="6" Padding="8,3">
+                        <TextBlock Text="{Binding TextureFormatBadge}" FontSize="11" Foreground="#38BDF8" />
+                      </Border>
+                      <Border Background="#D90B1018" BorderBrush="#243045" BorderThickness="1" CornerRadius="6" Padding="8,3">
+                        <TextBlock Text="{Binding TextureMipsBadge}" FontSize="11" Foreground="#94A3B8" />
+                      </Border>
+                      <Border Background="#D90B1018" BorderBrush="#243045" BorderThickness="1" CornerRadius="6" Padding="8,3">
+                        <TextBlock Text="{Binding TextureSrgbBadge}" FontSize="11" Foreground="#94A3B8" />
+                      </Border>
+                    </StackPanel>
+
+                    <!-- Floating Bottom-Center Studio Dock -->
+                    <Border HorizontalAlignment="Center"
+                            VerticalAlignment="Bottom"
+                            Margin="0,0,0,16"
+                            Background="#E60D131E"
+                            BorderBrush="#2A364B"
+                            BorderThickness="1"
+                            CornerRadius="10"
+                            Padding="10,6">
+                      <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                        <ComboBox Width="80"
+                                  ItemsSource="{Binding ChannelModes}"
+                                  SelectedItem="{Binding SelectedChannelMode}"
+                                  ToolTip.Tip="Isolate RGBA channels" />
+                        <Border Width="1" Height="18" Background="#243045" Margin="2,0" />
+                        <Button Classes="ghost" Content="−" Command="{Binding ZoomOutCommand}" Padding="8,3" />
+                        <Button Classes="ghost" Content="{Binding TextureZoomPercentText}" Command="{Binding ZoomResetCommand}" ToolTip.Tip="Reset zoom to 100%" MinWidth="52" />
+                        <Button Classes="ghost" Content="+" Command="{Binding ZoomInCommand}" Padding="8,3" />
+                        <Border Width="1" Height="18" Background="#243045" Margin="2,0" />
+                        <Button Classes="accent" Content="Export PNG" Click="OnExportPngClick" Padding="10,4" />
+                        <Button Classes="subtle" Content="DDS" Click="OnExportDdsClick" Padding="9,4" />
+                      </StackPanel>
+                    </Border>
                   </Grid>
                 </Border>
-              </Grid>
-            </TabItem>
+              </TabItem>
 
-            <!-- TAB 3: DATATABLE / STRINGS -->
-            <TabItem Header="DataTable">
-              <Grid RowDefinitions="Auto,*">
-                <Border Grid.Row="0" Background="#0D121A" BorderBrush="#1C2433" BorderThickness="0,1,0,1" Padding="12,5">
-                  <Grid ColumnDefinitions="*,210,Auto">
-                    <TextBlock Grid.Column="0" Text="{Binding TableInfo}" FontSize="11.5" Foreground="#94A3B8"
-                               VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,0,8,0" />
-                    <TextBox Grid.Column="1" x:Name="TableFilterBox" Watermark="Filter rows..." TextChanged="OnTableFilterChanged" Margin="0,0,8,0" />
-                    <Button Grid.Column="2" Classes="subtle" Content="Export CSV" Click="OnExportCsvClick" IsEnabled="{Binding HasTable}" />
+              <!-- TAB 3: DATATABLE / STRINGS / LOCRES (Contextual) -->
+              <TabItem Header="DataTable" IsVisible="{Binding HasTable}">
+                <Grid RowDefinitions="Auto,*">
+                  <Border Grid.Row="0" Background="#0D121A" BorderBrush="#1C2433" BorderThickness="0,1,0,1" Padding="12,5">
+                    <Grid ColumnDefinitions="*,220,Auto">
+                      <TextBlock Grid.Column="0" Text="{Binding TableInfo}" FontSize="11.5" Foreground="#94A3B8"
+                                 VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,0,8,0" />
+                      <TextBox Grid.Column="1" x:Name="TableFilterBox" Watermark="Filter rows..." TextChanged="OnTableFilterChanged" Margin="0,0,8,0" />
+                      <Button Grid.Column="2" Classes="subtle" Content="Export CSV" Click="OnExportCsvClick" IsEnabled="{Binding HasTable}" />
+                    </Grid>
+                  </Border>
+
+                  <Grid Grid.Row="1" Background="#0A0E15">
+                    <DataGrid x:Name="StructuredTableGrid"
+                              IsReadOnly="True"
+                              CanUserResizeColumns="True"
+                              CanUserSortColumns="True"
+                              AutoGenerateColumns="False" />
                   </Grid>
-                </Border>
-
-                <Grid Grid.Row="1" Background="#0A0E15">
-                  <DataGrid x:Name="StructuredTableGrid"
-                            IsVisible="{Binding HasTable}"
-                            IsReadOnly="True"
-                            CanUserResizeColumns="True"
-                            CanUserSortColumns="True"
-                            AutoGenerateColumns="False" />
-                  <TextBlock Text="Select a DataTable or StringTable .uasset to explore structured rows and export to CSV."
-                             IsVisible="{Binding !HasTable}"
-                             Foreground="#64748B" FontSize="12.5"
-                             HorizontalAlignment="Center" VerticalAlignment="Center" />
                 </Grid>
-              </Grid>
-            </TabItem>
+              </TabItem>
 
-            <!-- TAB 4: HEX / RAW -->
-            <TabItem Header="Hex / Raw">
-              <Grid RowDefinitions="Auto,*">
-                <Border Grid.Row="0" Background="#0D121A" BorderBrush="#1C2433" BorderThickness="0,1,0,1" Padding="12,5">
-                  <Grid ColumnDefinitions="*,Auto">
-                    <TextBlock Grid.Column="0" Text="First 32 KB formatted hex + ASCII preview" FontSize="11" Foreground="#64748B" VerticalAlignment="Center" />
-                    <Button Grid.Column="1" Classes="subtle" Content="Export Raw Bytes" Click="OnExportRawClick" FontSize="11.5" />
-                  </Grid>
-                </Border>
+              <!-- TAB 4: HEX / RAW -->
+              <TabItem Header="Hex / Raw">
+                <Grid RowDefinitions="Auto,*">
+                  <Border Grid.Row="0" Background="#0D121A" BorderBrush="#1C2433" BorderThickness="0,1,0,1" Padding="12,5">
+                    <Grid ColumnDefinitions="*,Auto">
+                      <TextBlock Grid.Column="0" Text="First 32 KB formatted hex + ASCII preview" FontSize="11" Foreground="#64748B" VerticalAlignment="Center" />
+                      <Button Grid.Column="1" Classes="subtle" Content="Export Raw Bytes" Click="OnExportRawClick" FontSize="11.5" />
+                    </Grid>
+                  </Border>
 
-                <TextBox Grid.Row="1"
-                         Text="{Binding HexText}"
-                         IsReadOnly="True"
-                         AcceptsReturn="True"
-                         FontFamily="Cascadia Code, Consolas, monospace"
-                         FontSize="12"
-                         Background="#0A0E15"
-                         Foreground="#CBD5E1"
-                         BorderThickness="0"
-                         CornerRadius="0"
-                         ScrollViewer.HorizontalScrollBarVisibility="Auto"
-                         ScrollViewer.VerticalScrollBarVisibility="Auto" />
-              </Grid>
-            </TabItem>
+                  <TextBox Grid.Row="1"
+                           Text="{Binding HexText}"
+                           IsReadOnly="True"
+                           AcceptsReturn="True"
+                           FontFamily="Cascadia Code, Consolas, monospace"
+                           FontSize="12"
+                           Background="#0A0E15"
+                           Foreground="#CBD5E1"
+                           BorderThickness="0"
+                           CornerRadius="0"
+                           ScrollViewer.HorizontalScrollBarVisibility="Auto"
+                           ScrollViewer.VerticalScrollBarVisibility="Auto" />
+                </Grid>
+              </TabItem>
 
-            <!-- TAB 5: DUAL-VIEW OLD vs NEW DIFF (TEXT + IMAGES) -->
-            <TabItem Header="OLD vs NEW">
+              <!-- TAB 5: DUAL-VIEW OLD vs NEW DIFF (Contextual) -->
+              <TabItem Header="OLD vs NEW" IsVisible="{Binding HasActiveComparison}">
               <Grid RowDefinitions="Auto,Auto,*">
                 <!-- Controls Bar -->
                 <Border Grid.Row="0" Background="#0D121A" BorderBrush="#1C2433" BorderThickness="0,1,0,1" Padding="12,5">
@@ -655,6 +752,7 @@
             </TabItem>
 
           </TabControl>
+          </Grid>
         </Grid>
       </Border>
     </Grid>
