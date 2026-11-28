@@ -1,0 +1,20 @@
+# .NET / Visual Studio / Rider
+bin/
+obj/
+.vs/
+.idea/
+*.user
+*.suo
+*.cache
+*.log
+*.tmp
+
+# Build & publish outputs
+publish/
+artifacts/
+
+# Snapshots & local exports
+*.pfsnap
+*.usmap
+Exports/
+PakForge_Exports/

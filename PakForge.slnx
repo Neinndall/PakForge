@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="PakForge.Tests/PakForge.Tests.csproj" />
+  <Project Path="PakForge/PakForge.csproj" />
+</Solution>

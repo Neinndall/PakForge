@@ -1,0 +1,940 @@
+using System;
+using System.Collections.Generic;
+using System.Collections.ObjectModel;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Threading.Tasks;
+using Avalonia.Media.Imaging;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using PakForge.Models;
+using PakForge.Services;
+
+namespace PakForge.Views.ViewModels;
+
+public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
+{
+    private readonly ProfileStore _profileStore = new();
+    private readonly UnrealWorkspaceService _workspace = new();
+    private readonly UnrealWorkspaceService _baselineWorkspace = new();
+    private readonly SimpleDiffService _diffService = new();
+    private readonly SnapshotService _snapshotService = new();
+
+    private List<VirtualFileItem> _allFiles = [];
+    private List<VirtualFileItem> _removedFiles = [];
+    private Dictionary<string, VirtualFileItem> _baselineFilesByPath = new(StringComparer.OrdinalIgnoreCase);
+    private Dictionary<string, string>? _snapshotCachedJson;
+    private PatchDeltaSummary? _activeDelta;
+    private CancellationTokenSource? _loadCts;
+    private CancellationTokenSource? _inspectCts;
+    private TexturePreviewData? _currentTextureData;
+    private StructuredTableData? _currentTableData;
+    private string _baselineDiffText = string.Empty;
+
+    public event Action<string>? JsonDocumentUpdated;
+    public event Action<StructuredTableData?>? TableDataUpdated;
+
+    // Profiles
+    public ObservableCollection<GameProfile> Profiles { get; } = [];
+    [ObservableProperty] private GameProfile? _selectedProfile;
+
+    // Tree & Filters
+    public ObservableCollection<FolderNode> RootFolders { get; } = [];
+    [ObservableProperty] private FolderNode? _selectedFolder;
+
+    public ObservableCollection<string> ArchiveFilters { get; } = ["All Archives"];
+    [ObservableProperty] private string _selectedArchiveFilter = "All Archives";
+
+    public ObservableCollection<string> ExtensionFilters { get; } =
+    [
+        "All Types", ".uasset", ".umap", ".uexp", ".ubulk", ".locres", ".ini", ".json", ".png", ".wem"
+    ];
+    [ObservableProperty] private string _selectedExtensionFilter = "All Types";
+
+    [ObservableProperty] private string _searchQuery = string.Empty;
+    [ObservableProperty] private bool _useRegexSearch;
+    [ObservableProperty] private bool _searchGlobally = true;
+
+    // Snapshots & Patch Delta
+    [ObservableProperty] private bool _hasActiveSnapshot;
+    [ObservableProperty] private string _activeSnapshotLabel = "No snapshot loaded";
+    [ObservableProperty] private string _patchDeltaSummaryText = string.Empty;
+    [ObservableProperty] private string _selectedDeltaMode = "All";
+    [ObservableProperty] private string _selectedMountMode = "All";
+    public IReadOnlyList<string> DeltaModes { get; } = ["All", "New + Mod", "New", "Modified", "Removed"];
+    public IReadOnlyList<string> MountModes { get; } = ["All", "New + Mod", "New", "Modified", "Removed"];
+
+    // Settings
+    [ObservableProperty] private bool _autoSaveSnapshotOnMount;
+    [ObservableProperty] private int _maxDisplayFiles = 5000;
+    public string SnapshotsDirectory => _snapshotService.SnapshotsDirectory;
+    public string AppVersion { get; } = ResolveDisplayVersion();
+    public string StatusFooterVersion => $"PakForge {AppVersion}";
+
+    private static string ResolveDisplayVersion()
+    {
+        var v = System.Reflection.Assembly.GetExecutingAssembly().GetName().Version;
+        if (v == null) return "v1.0.0";
+        return v.Revision > 0
+            ? $"v{v.Major}.{v.Minor}.{v.Build}.{v.Revision}"
+            : $"v{v.Major}.{v.Minor}.{v.Build}";
+    }
+
+    public ObservableCollection<VirtualFileItem> FilteredFiles { get; } = [];
+    [ObservableProperty] private VirtualFileItem? _selectedFile;
+
+    // Inspector State
+    [ObservableProperty] private int _selectedInspectorTab;
+    [ObservableProperty] private string _currentAssetTitle = "No asset selected";
+    [ObservableProperty] private string _currentAssetMeta = "Load a UE4/UE5 game directory or profile to begin exploring.";
+    [ObservableProperty] private string _jsonText = "// Select a .uasset, .umap, .ini, or .json file to inspect its contents.";
+    [ObservableProperty] private string _hexText = "// Select any file to inspect its raw hexadecimal bytes.";
+
+    // Texture Viewer State
+    [ObservableProperty] private Bitmap? _textureBitmap;
+    [ObservableProperty] private bool _hasTexture;
+    [ObservableProperty] private string _textureInfo = "No Texture2D in selected asset.";
+    [ObservableProperty] private double _textureZoom = 1.0;
+    [ObservableProperty] private string _selectedChannelMode = "RGBA";
+    public IReadOnlyList<string> ChannelModes { get; } = ["RGBA", "RGB", "R", "G", "B", "A"];
+
+    // DataTable / StringTable State
+    [ObservableProperty] private bool _hasTable;
+    [ObservableProperty] private string _tableInfo = "No DataTable or StringTable in selected asset.";
+    [ObservableProperty] private string _tableSearchQuery = string.Empty;
+
+    // Dual-View OLD vs NEW Diff State
+    [ObservableProperty] private string _diffBaselineLabel = "No baseline loaded";
+    [ObservableProperty] private string _diffTargetLabel = "Current";
+    [ObservableProperty] private string _diffStats = "Compare against a Snapshot or an Old Profile to inspect OLD vs NEW differences (text & images).";
+    [ObservableProperty] private bool _hasSideBySideTextDiff;
+    [ObservableProperty] private bool _hasImageDiff;
+    [ObservableProperty] private bool _showPixelHeatmap;
+    [ObservableProperty] private Bitmap? _diffOldTextureBitmap;
+    [ObservableProperty] private Bitmap? _diffNewTextureBitmap;
+    [ObservableProperty] private Bitmap? _diffHeatmapBitmap;
+    [ObservableProperty] private string _diffOldTextureMeta = "OLD";
+    [ObservableProperty] private string _diffNewTextureMeta = "NEW";
+    [ObservableProperty] private string _diffPixelChangeText = string.Empty;
+    public ObservableCollection<SideBySideDiffRow> SideBySideDiffRows { get; } = [];
+
+    // Export
+    public IReadOnlyList<string> ExportModes { get; } = ["JSON", "Raw", "PNG"];
+    [ObservableProperty] private string _selectedExportMode = "JSON";
+
+    // Status & Logs
+    [ObservableProperty] private bool _isBusy;
+    [ObservableProperty] private string _statusText = "Ready — Create or select a Game Profile to mount .pak / .utoc archives.";
+    [ObservableProperty] private string _workspaceStats = "0 archives | 0 files";
+    [ObservableProperty] private bool _showLogDrawer;
+    public ObservableCollection<string> ActivityLogs { get; } = [];
+
+    public MainWindowViewModel()
+    {
+        var saved = _profileStore.LoadProfiles();
+        foreach (var p in saved.OrderByDescending(x => x.LastOpenedUtc))
+            Profiles.Add(p);
+
+        if (Profiles.Count > 0)
+            SelectedProfile = Profiles[0];
+
+        AddLog("PakForge initialized with CUE4Parse (UE4 & UE5 IoStore / Pak support).");
+    }
+
+    public void AddProfile(GameProfile profile)
+    {
+        Profiles.Insert(0, profile);
+        SelectedProfile = profile;
+        SaveProfiles();
+        AddLog($"Added profile '{profile.Name}' ({profile.EngineVersion}).");
+    }
+
+    public void UpdateProfile(GameProfile updated)
+    {
+        var idx = Profiles.ToList().FindIndex(p => p.Id == updated.Id);
+        if (idx >= 0)
+        {
+            Profiles[idx] = updated;
+            SelectedProfile = updated;
+            SaveProfiles();
+            AddLog($"Updated profile '{updated.Name}'.");
+        }
+    }
+
+    [RelayCommand]
+    private void DeleteSelectedProfile()
+    {
+        if (SelectedProfile == null) return;
+        var name = SelectedProfile.Name;
+        Profiles.Remove(SelectedProfile);
+        SelectedProfile = Profiles.FirstOrDefault();
+        SaveProfiles();
+        AddLog($"Deleted profile '{name}'.");
+    }
+
+    private void SaveProfiles() => _profileStore.SaveProfiles(Profiles);
+
+    [RelayCommand]
+    public Task LoadSelectedProfileAsync() => LoadSelectedProfileWithSnapshotAsync(null, "All");
+
+    public async Task LoadSelectedProfileWithSnapshotAsync(string? baselineSnapshotPath, string? targetDeltaMode = null)
+    {
+        if (SelectedProfile == null)
+        {
+            StatusText = "Please create or select a Game Profile first.";
+            return;
+        }
+
+        _loadCts?.Cancel();
+        _loadCts = new CancellationTokenSource();
+        var ct = _loadCts.Token;
+
+        IsBusy = true;
+        StatusText = $"Mounting '{SelectedProfile.Name}' ({SelectedProfile.EngineVersion})...";
+        AddLog($"Loading '{SelectedProfile.Name}' from {SelectedProfile.DirectoryPath}...");
+
+        try
+        {
+            var summary = await _workspace.LoadProfileAsync(SelectedProfile, ct);
+            _allFiles = summary.Files;
+
+            RootFolders.Clear();
+            RootFolders.Add(summary.RootFolder);
+            SelectedFolder = summary.RootFolder;
+
+            ArchiveFilters.Clear();
+            ArchiveFilters.Add("All Archives");
+            foreach (var arch in summary.Archives)
+                ArchiveFilters.Add(arch);
+            SelectedArchiveFilter = "All Archives";
+
+            foreach (var log in summary.Logs)
+                AddLog(log);
+
+            SelectedProfile.LastOpenedUtc = DateTime.UtcNow;
+            SaveProfiles();
+
+            WorkspaceStats = $"{summary.MountedArchiveCount} mounted ({summary.UnloadedArchiveCount} locked) | {summary.TotalFiles:N0} files";
+            StatusText = $"Loaded '{SelectedProfile.Name}' — {summary.TotalFiles:N0} files ready.";
+            ClearActiveSnapshot();
+
+            if (AutoSaveSnapshotOnMount && _allFiles.Count > 0)
+            {
+                var snapPath = _snapshotService.SaveSnapshot(SelectedProfile, _allFiles);
+                AddLog($"Auto-saved snapshot: {Path.GetFileName(snapPath)}");
+            }
+
+            if (!string.IsNullOrWhiteSpace(baselineSnapshotPath) && File.Exists(baselineSnapshotPath))
+            {
+                LoadSnapshotAndCompare(baselineSnapshotPath, targetDeltaMode ?? "New + Mod");
+            }
+            else
+            {
+                ApplyFilters();
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            StatusText = "Mount cancelled.";
+        }
+        catch (Exception ex)
+        {
+            StatusText = $"Failed to load workspace: {ex.Message}";
+            AddLog($"[ERROR] {ex.Message}");
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    partial void OnSelectedFolderChanged(FolderNode? value) => ApplyFilters();
+    partial void OnSelectedArchiveFilterChanged(string value) => ApplyFilters();
+    partial void OnSelectedExtensionFilterChanged(string value) => ApplyFilters();
+    partial void OnSearchQueryChanged(string value) => ApplyFilters();
+    partial void OnUseRegexSearchChanged(bool value) => ApplyFilters();
+    partial void OnSearchGloballyChanged(bool value) => ApplyFilters();
+    partial void OnSelectedDeltaModeChanged(string value) => ApplyFilters();
+
+    [RelayCommand]
+    private void SetDeltaMode(string mode) => SelectedDeltaMode = mode;
+
+    [RelayCommand]
+    private void ClearFilters()
+    {
+        SearchQuery = string.Empty;
+        UseRegexSearch = false;
+        SelectedArchiveFilter = "All Archives";
+        SelectedExtensionFilter = "All Types";
+        SelectedDeltaMode = "All";
+        if (RootFolders.Count > 0)
+            SelectedFolder = RootFolders[0];
+    }
+
+    [RelayCommand]
+    public void QuickSaveSnapshot()
+    {
+        if (SelectedProfile == null || _allFiles.Count == 0)
+        {
+            StatusText = "Mount a workspace before saving a snapshot.";
+            return;
+        }
+
+        var path = _snapshotService.SaveSnapshot(SelectedProfile, _allFiles);
+        StatusText = $"Saved snapshot ({_allFiles.Count:N0} files) → {Path.GetFileName(path)}";
+        AddLog($"Saved snapshot: {path}");
+    }
+
+    public void SaveSnapshotAs(string filePath)
+    {
+        if (SelectedProfile == null || _allFiles.Count == 0)
+        {
+            StatusText = "Mount a workspace before saving a snapshot.";
+            return;
+        }
+
+        var path = _snapshotService.SaveSnapshot(SelectedProfile, _allFiles, filePath);
+        StatusText = $"Saved snapshot ({_allFiles.Count:N0} files) → {path}";
+        AddLog($"Saved snapshot: {path}");
+    }
+
+    public async Task SaveSmartSnapshotAsync(string? customFilePath = null)
+    {
+        if (SelectedProfile == null || _allFiles.Count == 0)
+        {
+            StatusText = "Mount a workspace before saving a Smart Snapshot.";
+            return;
+        }
+
+        var targets = FilteredFiles
+            .Where(f => f.Extension.Equals(".uasset", StringComparison.OrdinalIgnoreCase) ||
+                        f.Extension.Equals(".umap", StringComparison.OrdinalIgnoreCase) ||
+                        f.Extension.Equals(".locres", StringComparison.OrdinalIgnoreCase) ||
+                        f.Extension.Equals(".ini", StringComparison.OrdinalIgnoreCase) ||
+                        f.Extension.Equals(".json", StringComparison.OrdinalIgnoreCase))
+            .Take(2000)
+            .ToList();
+
+        IsBusy = true;
+        StatusText = $"Building Smart Snapshot (caching JSON for {targets.Count:N0} filtered assets)...";
+        AddLog($"Building Smart Snapshot with {targets.Count:N0} cached JSONs...");
+
+        try
+        {
+            var cached = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            int done = 0;
+            foreach (var item in targets)
+            {
+                try
+                {
+                    var res = await _workspace.InspectAssetAsync(item);
+                    cached[item.Path] = res.JsonText;
+                }
+                catch
+                {
+                    // Skip unparseable entries
+                }
+
+                done++;
+                if (done % 25 == 0 || done == targets.Count)
+                    StatusText = $"Smart Snapshot: parsed {done:N0}/{targets.Count:N0} ({item.Name})...";
+            }
+
+            var path = _snapshotService.SaveSnapshot(SelectedProfile, _allFiles, customFilePath, cached);
+            StatusText = $"Saved Smart Snapshot ({_allFiles.Count:N0} files, {cached.Count:N0} cached JSONs) → {Path.GetFileName(path)}";
+            AddLog($"Saved Smart Snapshot: {path}");
+        }
+        catch (Exception ex)
+        {
+            StatusText = $"Smart Snapshot failed: {ex.Message}";
+            AddLog($"[ERROR] Smart Snapshot: {ex.Message}");
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    public async Task CompareWithProfileAsync(GameProfile oldProfile)
+    {
+        if (_allFiles.Count == 0)
+        {
+            StatusText = "Mount your NEW workspace first, then choose an Old Profile to compare against.";
+            return;
+        }
+
+        IsBusy = true;
+        StatusText = $"Mounting OLD baseline profile '{oldProfile.Name}' for full OLD vs NEW comparison...";
+        AddLog($"Mounting baseline profile '{oldProfile.Name}' ({oldProfile.EngineVersion})...");
+
+        try
+        {
+            var oldSummary = await _baselineWorkspace.LoadProfileAsync(oldProfile);
+            _baselineFilesByPath = oldSummary.Files.ToDictionary(f => f.Path, f => f, StringComparer.OrdinalIgnoreCase);
+            _snapshotCachedJson = null;
+
+            var virtualSnap = new WorkspaceSnapshot
+            {
+                Label = $"OLD Profile: {oldProfile.Name} ({oldProfile.EngineVersion})",
+                ProfileName = oldProfile.Name,
+                EngineVersion = oldProfile.EngineVersion,
+                CreatedUtc = DateTime.UtcNow,
+                FileCount = oldSummary.Files.Count,
+                Files = oldSummary.Files.Select(f => new SnapshotFileEntry
+                {
+                    Path = f.Path,
+                    Size = f.Size,
+                    ArchiveName = f.ArchiveName
+                }).ToList()
+            };
+
+            var delta = _snapshotService.ApplyDelta(virtualSnap, _allFiles);
+            _activeDelta = delta;
+            _removedFiles = delta.RemovedFiles;
+            HasActiveSnapshot = true;
+            ActiveSnapshotLabel = virtualSnap.Label;
+            DiffBaselineLabel = virtualSnap.Label;
+            PatchDeltaSummaryText = $"+{delta.NewCount:N0} New  •  ~{delta.ModifiedCount:N0} Modified  •  -{delta.RemovedCount:N0} Removed (Full OLD vs NEW ready)";
+            SelectedDeltaMode = "New + Mod";
+            AddLog($"Full OLD vs NEW ready: {PatchDeltaSummaryText}");
+            ApplyFilters();
+
+            if (SelectedFile != null)
+                await InspectSelectedFileAsync(SelectedFile);
+        }
+        catch (Exception ex)
+        {
+            StatusText = $"Failed to mount old profile: {ex.Message}";
+            AddLog($"[ERROR] CompareWithProfile: {ex.Message}");
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    public void LoadSnapshotAndCompare(string filePath, string targetDeltaMode = "New + Mod")
+    {
+        if (_allFiles.Count == 0)
+        {
+            StatusText = "Mount a workspace first, then load a snapshot to compare against.";
+            return;
+        }
+
+        try
+        {
+            _baselineWorkspace.Dispose();
+            _baselineFilesByPath.Clear();
+
+            var snap = _snapshotService.LoadSnapshot(filePath);
+            _snapshotCachedJson = snap.CachedJsonByPath;
+            var delta = _snapshotService.ApplyDelta(snap, _allFiles);
+            _activeDelta = delta;
+            _removedFiles = delta.RemovedFiles;
+            HasActiveSnapshot = true;
+            ActiveSnapshotLabel = snap.Label;
+            DiffBaselineLabel = snap.Label;
+            var cachedNote = _snapshotCachedJson is { Count: > 0 } ? $" • {_snapshotCachedJson.Count:N0} JSONs cached" : string.Empty;
+            PatchDeltaSummaryText = $"+{delta.NewCount:N0} New  •  ~{delta.ModifiedCount:N0} Modified  •  -{delta.RemovedCount:N0} Removed{cachedNote}";
+            SelectedDeltaMode = targetDeltaMode;
+            AddLog($"Applied snapshot '{snap.Label}' (mode: {targetDeltaMode}): {PatchDeltaSummaryText}");
+            ApplyFilters();
+        }
+        catch (Exception ex)
+        {
+            StatusText = $"Failed to load snapshot: {ex.Message}";
+            AddLog($"[ERROR] Load snapshot: {ex.Message}");
+        }
+    }
+
+    [RelayCommand]
+    public void ClearActiveSnapshot()
+    {
+        SnapshotService.ClearDelta(_allFiles);
+        _baselineWorkspace.Dispose();
+        _baselineFilesByPath.Clear();
+        _snapshotCachedJson = null;
+        _activeDelta = null;
+        _removedFiles = [];
+        HasActiveSnapshot = false;
+        ActiveSnapshotLabel = "No snapshot loaded";
+        PatchDeltaSummaryText = string.Empty;
+        SelectedDeltaMode = "All";
+        ClearDiffView();
+        ApplyFilters();
+    }
+
+    private void ClearDiffView()
+    {
+        SideBySideDiffRows.Clear();
+        HasSideBySideTextDiff = false;
+        HasImageDiff = false;
+        ShowPixelHeatmap = false;
+        DiffOldTextureBitmap = null;
+        DiffNewTextureBitmap = null;
+        DiffHeatmapBitmap = null;
+        DiffOldTextureMeta = "OLD";
+        DiffNewTextureMeta = "NEW";
+        DiffPixelChangeText = string.Empty;
+        DiffStats = "Compare against a Snapshot or an Old Profile to inspect OLD vs NEW differences (text & images).";
+    }
+
+    public void ExportDeltaReport(string filePath)
+    {
+        if (_activeDelta == null)
+        {
+            StatusText = "No active snapshot delta to export.";
+            return;
+        }
+
+        SnapshotService.ExportDeltaReport(filePath, _activeDelta, _allFiles);
+        StatusText = $"Exported Patch Delta report → {filePath}";
+        AddLog(StatusText);
+    }
+
+    public string GetSelectedUeObjectPath()
+    {
+        if (SelectedFile == null) return string.Empty;
+        var p = SelectedFile.Path.Replace('\\', '/');
+        var contentIdx = p.IndexOf("/Content/", StringComparison.OrdinalIgnoreCase);
+        if (contentIdx >= 0)
+        {
+            var rel = p[(contentIdx + "/Content/".Length)..];
+            var dot = rel.LastIndexOf('.');
+            if (dot > 0) rel = rel[..dot];
+            return "/Game/" + rel;
+        }
+        return "/" + p;
+    }
+
+    private void ApplyFilters()
+    {
+        FilteredFiles.Clear();
+        var sourceList = SelectedDeltaMode == "Removed" ? _removedFiles : _allFiles;
+        if (sourceList.Count == 0)
+        {
+            StatusText = SelectedDeltaMode == "Removed"
+                ? "No removed files in this snapshot comparison."
+                : "0 files loaded.";
+            return;
+        }
+
+        var query = SearchQuery?.Trim() ?? string.Empty;
+        var hasQuery = !string.IsNullOrEmpty(query);
+        Regex? regex = null;
+
+        if (hasQuery && UseRegexSearch)
+        {
+            try
+            {
+                regex = new Regex(query, RegexOptions.IgnoreCase | RegexOptions.Compiled);
+            }
+            catch (ArgumentException ex)
+            {
+                StatusText = $"Invalid regex: {ex.Message}";
+                return;
+            }
+        }
+
+        var folderPrefix = (!SearchGlobally || !hasQuery) && SelectedFolder != null && !string.IsNullOrEmpty(SelectedFolder.FullPath)
+            ? SelectedFolder.FullPath
+            : null;
+
+        var filterArchive = SelectedArchiveFilter != "All Archives" ? SelectedArchiveFilter : null;
+        var filterExt = SelectedExtensionFilter != "All Types" ? SelectedExtensionFilter : null;
+
+        int maxDisplay = Math.Max(500, MaxDisplayFiles);
+        int matched = 0;
+
+        foreach (var f in sourceList)
+        {
+            if (HasActiveSnapshot && SelectedDeltaMode != "All" && SelectedDeltaMode != "Removed")
+            {
+                bool passDelta = SelectedDeltaMode switch
+                {
+                    "New" => f.DeltaStatus == FileDeltaStatus.New,
+                    "Modified" => f.DeltaStatus == FileDeltaStatus.Modified,
+                    "New + Mod" => f.DeltaStatus is FileDeltaStatus.New or FileDeltaStatus.Modified,
+                    _ => true
+                };
+                if (!passDelta) continue;
+            }
+
+            if (folderPrefix != null)
+            {
+                if (!f.DirectoryPath.Equals(folderPrefix, StringComparison.OrdinalIgnoreCase) &&
+                    !f.DirectoryPath.StartsWith(folderPrefix + "/", StringComparison.OrdinalIgnoreCase))
+                    continue;
+            }
+
+            if (filterArchive != null && !f.ArchiveName.Equals(filterArchive, StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            if (filterExt != null && !f.Extension.Equals(filterExt, StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            if (hasQuery)
+            {
+                if (regex != null)
+                {
+                    if (!regex.IsMatch(f.Path)) continue;
+                }
+                else
+                {
+                    if (!f.Path.Contains(query, StringComparison.OrdinalIgnoreCase)) continue;
+                }
+            }
+
+            matched++;
+            if (FilteredFiles.Count < maxDisplay)
+                FilteredFiles.Add(f);
+        }
+
+        StatusText = matched > maxDisplay
+            ? $"Showing first {maxDisplay:N0} of {matched:N0} matching files ({SelectedDeltaMode})."
+            : $"Showing {matched:N0} of {sourceList.Count:N0} files ({SelectedDeltaMode}).";
+    }
+
+    partial void OnSelectedFileChanged(VirtualFileItem? value)
+    {
+        if (value != null)
+            _ = InspectSelectedFileAsync(value);
+    }
+
+    private async Task InspectSelectedFileAsync(VirtualFileItem item)
+    {
+        _inspectCts?.Cancel();
+        _inspectCts = new CancellationTokenSource();
+        var ct = _inspectCts.Token;
+
+        CurrentAssetTitle = item.Name;
+        CurrentAssetMeta = $"{item.Path}  •  {item.SizeFormatted}  •  {item.ArchiveName}";
+
+        if (item.DeltaStatus == FileDeltaStatus.Removed)
+        {
+            JsonText = $"// This asset was REMOVED in the current patch.\n// Previous path: {item.Path}\n// Previous size: {item.SizeFormatted}\n// Previous container: {item.ArchiveName}";
+            JsonDocumentUpdated?.Invoke(JsonText);
+            HexText = "// Raw bytes unavailable — asset no longer exists in the mounted archives.";
+            HasTexture = false;
+            TextureBitmap = null;
+            HasTable = false;
+            TableDataUpdated?.Invoke(null);
+            StatusText = $"Removed asset: {item.Name}";
+            return;
+        }
+
+        StatusText = $"Inspecting {item.Name}...";
+
+        try
+        {
+            var result = await _workspace.InspectAssetAsync(item, ct);
+            ct.ThrowIfCancellationRequested();
+
+            JsonText = result.JsonText;
+            JsonDocumentUpdated?.Invoke(result.JsonText);
+
+            HexText = result.HexPreview;
+
+            var typesText = result.ExportTypes.Count > 0 ? string.Join(", ", result.ExportTypes.Take(4)) : item.KindBadge;
+            CurrentAssetMeta = $"{item.Path}  •  {VirtualFileItem.FormatBytes(result.RawByteLength)}  •  [{typesText}]  •  {item.ArchiveName}";
+
+            // Texture
+            _currentTextureData = result.Texture;
+            if (result.Texture != null)
+            {
+                HasTexture = true;
+                TextureInfo = $"{result.Texture.Name}  •  {result.Texture.Width} × {result.Texture.Height}  •  {result.Texture.PixelFormat}  •  Mips: {result.Texture.MipCount}  •  sRGB: {result.Texture.IsSRgb}";
+                TextureZoom = 1.0;
+                RefreshTextureBitmap();
+            }
+            else
+            {
+                HasTexture = false;
+                TextureBitmap = null;
+                TextureInfo = "No Texture2D export found in this asset.";
+            }
+
+            // DataTable / StringTable
+            _currentTableData = result.Table;
+            if (result.Table != null)
+            {
+                HasTable = true;
+                TableInfo = $"{result.Table.TableKind}: {result.Table.TableName}  •  {result.Table.Rows.Count:N0} rows × {result.Table.Columns.Count} columns";
+                TableDataUpdated?.Invoke(result.Table);
+            }
+            else
+            {
+                HasTable = false;
+                TableInfo = "No DataTable or StringTable export found in this asset.";
+                TableDataUpdated?.Invoke(null);
+            }
+
+            // Auto-switch to Texture or Table tab only if user is not on Hex/Diff
+            if (result.Texture != null && SelectedInspectorTab == 0)
+            {
+                // Keep JSON or let user click Texture tab; show badge in header
+            }
+
+            if (!string.IsNullOrEmpty(result.WarningMessage))
+            {
+                AddLog($"[WARN] {item.Name}: {result.WarningMessage}");
+                StatusText = result.WarningMessage;
+            }
+            else
+            {
+                StatusText = $"Inspected {item.Name} ({typesText}).";
+            }
+
+            // Automatically populate OLD vs NEW Dual-View Diff when a baseline is active
+            await UpdateAutomaticOldVsNewDiffAsync(item, result, ct);
+        }
+        catch (OperationCanceledException)
+        {
+            // Superseded by newer selection
+        }
+        catch (Exception ex)
+        {
+            StatusText = $"Inspect error: {ex.Message}";
+            AddLog($"[ERROR] Inspecting {item.Path}: {ex.Message}");
+        }
+    }
+
+    partial void OnSelectedChannelModeChanged(string value) => RefreshTextureBitmap();
+
+    private void RefreshTextureBitmap()
+    {
+        if (_currentTextureData == null)
+        {
+            TextureBitmap = null;
+            return;
+        }
+
+        TextureBitmap = TextureBitmapHelper.CreateBitmap(_currentTextureData, SelectedChannelMode);
+    }
+
+    [RelayCommand]
+    private void ZoomIn() => TextureZoom = Math.Min(8.0, Math.Round(TextureZoom * 1.25, 2));
+
+    [RelayCommand]
+    private void ZoomOut() => TextureZoom = Math.Max(0.1, Math.Round(TextureZoom / 1.25, 2));
+
+    [RelayCommand]
+    private void ZoomReset() => TextureZoom = 1.0;
+
+    private async Task UpdateAutomaticOldVsNewDiffAsync(VirtualFileItem item, AssetInspectionResult newResult, CancellationToken ct)
+    {
+        ClearDiffView();
+        if (!HasActiveSnapshot) return;
+
+        DiffTargetLabel = item.Path;
+
+        // Case 1: Full live OLD profile mounted -> supports BOTH Text/JSON AND Texture2D images!
+        if (_baselineWorkspace.IsLoaded)
+        {
+            if (_baselineFilesByPath.TryGetValue(item.Path, out var oldItem))
+            {
+                var oldResult = await _baselineWorkspace.InspectAssetAsync(oldItem, ct);
+                ct.ThrowIfCancellationRequested();
+
+                DiffBaselineLabel = $"{ActiveSnapshotLabel} — {oldItem.Name}";
+                RunSideBySideDiff(oldResult.JsonText, newResult.JsonText);
+
+                if (oldResult.Texture != null && newResult.Texture != null)
+                {
+                    HasImageDiff = true;
+                    DiffOldTextureBitmap = TextureBitmapHelper.CreateBitmap(oldResult.Texture, "RGBA");
+                    DiffNewTextureBitmap = TextureBitmapHelper.CreateBitmap(newResult.Texture, "RGBA");
+                    DiffHeatmapBitmap = TextureBitmapHelper.CreatePixelDiffBitmap(oldResult.Texture, newResult.Texture, out var pct);
+                    DiffOldTextureMeta = $"OLD  •  {oldResult.Texture.Width}×{oldResult.Texture.Height}  •  {oldResult.Texture.PixelFormat}";
+                    DiffNewTextureMeta = $"NEW  •  {newResult.Texture.Width}×{newResult.Texture.Height}  •  {newResult.Texture.PixelFormat}";
+                    DiffPixelChangeText = $"{pct:0.##}% pixels changed";
+                }
+                else if (newResult.Texture != null)
+                {
+                    HasImageDiff = true;
+                    DiffNewTextureBitmap = TextureBitmapHelper.CreateBitmap(newResult.Texture, "RGBA");
+                    DiffOldTextureMeta = "OLD (no texture)";
+                    DiffNewTextureMeta = $"NEW  •  {newResult.Texture.Width}×{newResult.Texture.Height}  •  {newResult.Texture.PixelFormat}";
+                    DiffPixelChangeText = "New texture added";
+                }
+            }
+            else
+            {
+                // Brand new file in the patch
+                DiffBaselineLabel = "OLD (did not exist)";
+                RunSideBySideDiff(string.Empty, newResult.JsonText);
+                if (newResult.Texture != null)
+                {
+                    HasImageDiff = true;
+                    DiffNewTextureBitmap = TextureBitmapHelper.CreateBitmap(newResult.Texture, "RGBA");
+                    DiffOldTextureMeta = "OLD (did not exist)";
+                    DiffNewTextureMeta = $"NEW  •  {newResult.Texture.Width}×{newResult.Texture.Height}  •  {newResult.Texture.PixelFormat}";
+                    DiffPixelChangeText = "Brand new texture in this patch";
+                }
+            }
+            return;
+        }
+
+        // Case 2: Smart Snapshot with cached JSONs
+        if (_snapshotCachedJson != null && _snapshotCachedJson.TryGetValue(item.Path, out var oldJson))
+        {
+            DiffBaselineLabel = ActiveSnapshotLabel;
+            RunSideBySideDiff(oldJson, newResult.JsonText);
+            return;
+        }
+
+        DiffStats = item.DeltaStatus switch
+        {
+            FileDeltaStatus.New => "NEW file in this patch (did not exist in baseline snapshot).",
+            FileDeltaStatus.Modified => "MODIFIED file. To view full OLD vs NEW (text + images), use 'Snapshots → Compare with Old Profile...' or save a 'Smart Snapshot'.",
+            _ => "Unchanged file compared to baseline snapshot."
+        };
+    }
+
+    public void LoadExternalBaselineForDiff(string filePath)
+    {
+        _baselineDiffText = File.ReadAllText(filePath, Encoding.UTF8);
+        DiffBaselineLabel = Path.GetFileName(filePath);
+        DiffTargetLabel = SelectedFile?.Path ?? "Current JSON";
+        RunSideBySideDiff(_baselineDiffText, JsonText);
+        SelectedInspectorTab = 4;
+        AddLog($"Compared external snapshot '{DiffBaselineLabel}' against '{DiffTargetLabel}'.");
+    }
+
+    private void RunSideBySideDiff(string left, string right)
+    {
+        var (rows, added, removed) = _diffService.ComputeSideBySideDiff(left, right);
+        SideBySideDiffRows.Clear();
+        foreach (var r in rows)
+            SideBySideDiffRows.Add(r);
+
+        HasSideBySideTextDiff = rows.Count > 0;
+        DiffStats = $"+{added:N0} added  •  -{removed:N0} removed  •  {rows.Count:N0} rows";
+    }
+
+    public async Task ExportCurrentTextureAsync(string filePath, bool asDds)
+    {
+        if (_currentTextureData == null) return;
+        var bytes = asDds ? _currentTextureData.DdsBytes : _currentTextureData.PngBytes;
+        if (bytes == null || bytes.Length == 0)
+        {
+            StatusText = asDds ? "DDS encoding is not available for this texture." : "No PNG data available.";
+            return;
+        }
+
+        await File.WriteAllBytesAsync(filePath, bytes);
+        StatusText = $"Exported texture to {filePath}";
+        AddLog($"Exported texture: {filePath}");
+    }
+
+    public async Task ExportCurrentJsonAsync(string filePath)
+    {
+        await File.WriteAllTextAsync(filePath, JsonText, Encoding.UTF8);
+        StatusText = $"Exported JSON to {filePath}";
+        AddLog($"Exported JSON: {filePath}");
+    }
+
+    public async Task ExportCurrentRawAsync(string filePath)
+    {
+        if (SelectedFile == null) return;
+        if (_workspace.TryReadRawBytes(SelectedFile.Path, out var bytes))
+        {
+            await File.WriteAllBytesAsync(filePath, bytes);
+            StatusText = $"Exported raw file ({VirtualFileItem.FormatBytes(bytes.Length)}) to {filePath}";
+            AddLog($"Exported raw asset: {filePath}");
+        }
+        else
+        {
+            StatusText = "Unable to read raw bytes for this asset.";
+        }
+    }
+
+    public async Task ExportTableCsvAsync(string filePath)
+    {
+        if (_currentTableData == null) return;
+        var sb = new StringBuilder();
+        sb.AppendLine(string.Join(",", _currentTableData.Columns.Select(EscapeCsv)));
+        foreach (var row in _currentTableData.Rows)
+        {
+            sb.AppendLine(string.Join(",", _currentTableData.Columns.Select(c => EscapeCsv(row[c]))));
+        }
+
+        await File.WriteAllTextAsync(filePath, sb.ToString(), Encoding.UTF8);
+        StatusText = $"Exported CSV ({_currentTableData.Rows.Count:N0} rows) to {filePath}";
+        AddLog($"Exported table CSV: {filePath}");
+    }
+
+    private static string EscapeCsv(string val)
+    {
+        if (val.Contains(',') || val.Contains('"') || val.Contains('\n') || val.Contains('\r'))
+            return $"\"{val.Replace("\"", "\"\"")}\"";
+        return val;
+    }
+
+    [RelayCommand]
+    public async Task BatchExportFilteredAsync()
+    {
+        if (FilteredFiles.Count == 0)
+        {
+            StatusText = "No files in current filter to export.";
+            return;
+        }
+
+        var outputDir = SelectedProfile?.ExportDirectory;
+        if (string.IsNullOrWhiteSpace(outputDir))
+        {
+            outputDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "PakForge_Exports");
+        }
+
+        IsBusy = true;
+        var mode = SelectedExportMode;
+        var items = FilteredFiles.ToList();
+        AddLog($"Starting batch export ({mode}) of {items.Count:N0} file(s) to {outputDir}...");
+
+        try
+        {
+            var progress = new Progress<(int Done, int Total, string Current)>(p =>
+            {
+                StatusText = $"Exporting ({mode}) {p.Done:N0}/{p.Total:N0}: {p.Current}";
+            });
+
+            var (succeeded, failed) = await _workspace.BatchExportAsync(items, outputDir, mode, progress);
+            StatusText = $"Batch export finished: {succeeded:N0} succeeded, {failed:N0} failed → {outputDir}";
+            AddLog(StatusText);
+        }
+        catch (Exception ex)
+        {
+            StatusText = $"Batch export error: {ex.Message}";
+            AddLog($"[ERROR] Batch export: {ex.Message}");
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    [RelayCommand]
+    private void ToggleLogDrawer() => ShowLogDrawer = !ShowLogDrawer;
+
+    [RelayCommand]
+    private void ClearLogs() => ActivityLogs.Clear();
+
+    public void AddLog(string message)
+    {
+        var line = $"[{DateTime.Now:HH:mm:ss}] {message}";
+        ActivityLogs.Insert(0, line);
+        while (ActivityLogs.Count > 300)
+            ActivityLogs.RemoveAt(ActivityLogs.Count - 1);
+    }
+
+    public void Dispose()
+    {
+        _loadCts?.Cancel();
+        _inspectCts?.Cancel();
+        _workspace.Dispose();
+        _baselineWorkspace.Dispose();
+    }
+}

@@ -1,0 +1,650 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ae="clr-namespace:AvaloniaEdit;assembly=AvaloniaEdit"
+        xmlns:models="using:PakForge.Models"
+        xmlns:vm="using:PakForge.Views.ViewModels"
+        x:Class="PakForge.Views.MainWindow"
+        Title="PakForge"
+        Icon="avares://PakForge/Resources/Icon/PakForge.ico"
+        Width="1500"
+        Height="900"
+        MinWidth="1100"
+        MinHeight="680"
+        WindowStartupLocation="CenterScreen">
+
+  <Grid RowDefinitions="Auto,Auto,*,Auto,Auto">
+
+    <!-- ROW 0: UNIFIED SLEEK IDE HEADER (MENU + PROFILE + QUICK MOUNT) -->
+    <Border Grid.Row="0" Background="#0B0F15" BorderBrush="#1C2433" BorderThickness="0,0,0,1" Padding="10,6">
+      <Grid ColumnDefinitions="Auto,*,Auto">
+        <!-- Clean Inline Menu -->
+        <Menu Grid.Column="0" VerticalAlignment="Center">
+          <MenuItem Header="_File">
+            <MenuItem Header="New Profile..." Click="OnNewProfileClick" />
+            <MenuItem Header="Edit Selected Profile..." Click="OnEditProfileClick" />
+            <MenuItem Header="Mount Workspace" Command="{Binding LoadSelectedProfileCommand}" />
+            <Separator />
+            <MenuItem Header="Export Current JSON..." Click="OnExportJsonClick" />
+            <MenuItem Header="Export Current Raw Bytes..." Click="OnExportRawClick" />
+            <MenuItem Header="Batch Export Filtered" Command="{Binding BatchExportFilteredCommand}" />
+            <Separator />
+            <MenuItem Header="Exit" Click="OnExitClick" />
+          </MenuItem>
+
+          <MenuItem Header="_Edit">
+            <MenuItem Header="Copy Virtual Path" Click="OnCopyPathClick" />
+            <MenuItem Header="Copy Unreal Path (/Game/...)" Click="OnCopyUePathClick" />
+            <MenuItem Header="Copy JSON" Click="OnCopyJsonClick" />
+            <Separator />
+            <MenuItem Header="Clear All Filters" Command="{Binding ClearFiltersCommand}" />
+          </MenuItem>
+
+          <MenuItem Header="_Snapshots">
+            <MenuItem Header="Quick Save Snapshot (.pfsnap)" Command="{Binding QuickSaveSnapshotCommand}" />
+            <MenuItem Header="Save Smart Snapshot (Index + Filtered JSONs)..." Click="OnSaveSmartSnapshotClick" />
+            <MenuItem Header="Save Snapshot As (.pfsnap)..." Click="OnSaveSnapshotAsClick" />
+            <Separator />
+            <MenuItem Header="Compare with Snapshot (.pfsnap)..." Click="OnLoadSnapshotClick" />
+            <MenuItem Header="Compare with Old Profile (Full OLD vs NEW)..." Click="OnCompareOldProfileClick" />
+            <MenuItem Header="Export Patch Delta Report (.txt)..." Click="OnExportDeltaReportClick" IsEnabled="{Binding HasActiveSnapshot}" />
+            <MenuItem Header="Clear Active Comparison" Command="{Binding ClearActiveSnapshotCommand}" IsEnabled="{Binding HasActiveSnapshot}" />
+            <Separator />
+            <MenuItem Header="Open Snapshots Folder" Click="OnOpenSnapshotsFolderClick" />
+          </MenuItem>
+
+          <MenuItem Header="_View">
+            <MenuItem Header="Patch Mode: All Files" Command="{Binding SetDeltaModeCommand}" CommandParameter="All" />
+            <MenuItem Header="Patch Mode: New + Modified" Command="{Binding SetDeltaModeCommand}" CommandParameter="New + Mod" IsEnabled="{Binding HasActiveSnapshot}" />
+            <MenuItem Header="Patch Mode: New Only" Command="{Binding SetDeltaModeCommand}" CommandParameter="New" IsEnabled="{Binding HasActiveSnapshot}" />
+            <MenuItem Header="Patch Mode: Modified Only" Command="{Binding SetDeltaModeCommand}" CommandParameter="Modified" IsEnabled="{Binding HasActiveSnapshot}" />
+            <MenuItem Header="Patch Mode: Removed Only" Command="{Binding SetDeltaModeCommand}" CommandParameter="Removed" IsEnabled="{Binding HasActiveSnapshot}" />
+            <Separator />
+            <MenuItem Header="Toggle Activity Log" Command="{Binding ToggleLogDrawerCommand}" />
+          </MenuItem>
+
+          <MenuItem Header="_Settings">
+            <MenuItem Header="Auto-Save Snapshot on Mount" ToggleType="CheckBox" IsChecked="{Binding AutoSaveSnapshotOnMount}" />
+            <Separator />
+            <MenuItem Header="Profile Settings (UE Version, AES, .usmap)..." Click="OnEditProfileClick" />
+            <MenuItem Header="Open Snapshots Folder" Click="OnOpenSnapshotsFolderClick" />
+          </MenuItem>
+        </Menu>
+
+        <!-- Right Quick Workspace Switcher -->
+        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+          <ComboBox Width="210"
+                    ItemsSource="{Binding Profiles}"
+                    SelectedItem="{Binding SelectedProfile}"
+                    PlaceholderText="Select UE Profile..." />
+          <Button Classes="ghost" Content="+" Click="OnNewProfileClick" ToolTip.Tip="New Game Profile" FontSize="15" FontWeight="Bold" Padding="8,2" />
+          <ComboBox Width="114"
+                    ItemsSource="{Binding MountModes}"
+                    SelectedItem="{Binding SelectedMountMode}"
+                    ToolTip.Tip="Mount Mode: All, or pick a Patch Delta mode (prompts for older .pfsnap)" />
+          <Button Classes="accent" Content="▶ Mount" Click="OnMountWorkspaceClick" />
+          <Border Width="1" Height="18" Background="#1C2433" Margin="4,0" />
+          <ComboBox Width="78"
+                    ItemsSource="{Binding ExportModes}"
+                    SelectedItem="{Binding SelectedExportMode}"
+                    ToolTip.Tip="Batch Export Format" />
+          <Button Classes="subtle" Content="Export" Command="{Binding BatchExportFilteredCommand}" ToolTip.Tip="Batch export currently filtered files" />
+        </StackPanel>
+      </Grid>
+    </Border>
+
+    <!-- ROW 1: PATCH DELTA BANNER (ONLY WHEN SNAPSHOT ACTIVE) -->
+    <Border Grid.Row="1"
+            IsVisible="{Binding HasActiveSnapshot}"
+            Background="#0C1E2E"
+            BorderBrush="#0369A1"
+            BorderThickness="0,0,0,1"
+            Padding="14,6">
+      <Grid ColumnDefinitions="*,Auto">
+        <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+          <Border Background="#0284C7" CornerRadius="4" Padding="6,2">
+            <TextBlock Text="PATCH DELTA" FontSize="9.5" FontWeight="Bold" Foreground="White" />
+          </Border>
+          <TextBlock Text="{Binding ActiveSnapshotLabel}" FontSize="12" FontWeight="SemiBold" Foreground="#F8FAFC" VerticalAlignment="Center" />
+          <TextBlock Text="{Binding PatchDeltaSummaryText}" FontSize="12" Foreground="#7DD3FC" VerticalAlignment="Center" />
+        </StackPanel>
+        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+          <TextBlock Text="Filter:" FontSize="11.5" Foreground="#94A3B8" VerticalAlignment="Center" />
+          <ComboBox Width="118"
+                    ItemsSource="{Binding DeltaModes}"
+                    SelectedItem="{Binding SelectedDeltaMode}" />
+          <Button Classes="subtle" Content="Export Report" Click="OnExportDeltaReportClick" FontSize="11.5" />
+          <Button Classes="ghost" Content="✕" Command="{Binding ClearActiveSnapshotCommand}" ToolTip.Tip="Clear snapshot comparison" />
+        </StackPanel>
+      </Grid>
+    </Border>
+
+    <!-- ROW 2: EDGE-TO-EDGE IDE WORKBENCH -->
+    <Grid Grid.Row="2" ColumnDefinitions="46,245,1,390,1,*">
+
+      <!-- LEFT ACTIVITY RAIL -->
+      <Border Grid.Column="0" Background="#0A0D12" BorderBrush="#1C2433" BorderThickness="0,0,1,0" Padding="0,10">
+        <Grid RowDefinitions="Auto,*,Auto">
+          <StackPanel Grid.Row="0" Spacing="6" HorizontalAlignment="Center">
+            <!-- Save Snapshot -->
+            <Button Classes="rail" Command="{Binding QuickSaveSnapshotCommand}" ToolTip.Tip="Quick Save Snapshot (.pfsnap)">
+              <Viewbox Width="18" Height="18">
+                <Canvas Width="24" Height="24">
+                  <Path Data="M19,21 H5 A2,2 0 0,1 3,19 V5 A2,2 0 0,1 5,3 H16 L21,8 V19 A2,2 0 0,1 19,21 Z M17,21 V13 H7 V21 M7,3 V8 H15"
+                        Stroke="#94A3B8" StrokeThickness="1.7" StrokeJoin="Round" StrokeLineCap="Round" />
+                </Canvas>
+              </Viewbox>
+            </Button>
+
+            <!-- Compare Snapshot -->
+            <Button Classes="rail" Click="OnLoadSnapshotClick" ToolTip.Tip="Compare with Snapshot (Patch Delta)">
+              <Viewbox Width="18" Height="18">
+                <Canvas Width="24" Height="24">
+                  <Path Data="M16,3 H21 V8 M4,20 L21,3 M21,16 V21 H16 M15,15 L21,21 M4,4 L9,9"
+                        Stroke="#38BDF8" StrokeThickness="1.7" StrokeJoin="Round" StrokeLineCap="Round" />
+                </Canvas>
+              </Viewbox>
+            </Button>
+
+            <!-- Compare with Old Profile (Full OLD vs NEW) -->
+            <Button Classes="rail" Click="OnCompareOldProfileClick" ToolTip.Tip="Compare against Old Profile (Full OLD vs NEW: Text + Images)">
+              <Viewbox Width="18" Height="18">
+                <Canvas Width="24" Height="24">
+                  <Path Data="M12,3 V21 M3,5 H9 V19 H3 Z M15,5 H21 V19 H15 Z"
+                        Stroke="#A78BFA" StrokeThickness="1.7" StrokeJoin="Round" StrokeLineCap="Round" />
+                </Canvas>
+              </Viewbox>
+            </Button>
+
+            <!-- Clear Filters -->
+            <Button Classes="rail" Command="{Binding ClearFiltersCommand}" ToolTip.Tip="Reset All Search &amp; Filters">
+              <Viewbox Width="18" Height="18">
+                <Canvas Width="24" Height="24">
+                  <Path Data="M3,4 H21 L14,12.5 V19 L10,21 V12.5 Z"
+                        Stroke="#94A3B8" StrokeThickness="1.7" StrokeJoin="Round" StrokeLineCap="Round" />
+                </Canvas>
+              </Viewbox>
+            </Button>
+          </StackPanel>
+
+          <!-- Bottom Rail Actions -->
+          <StackPanel Grid.Row="2" Spacing="6" HorizontalAlignment="Center">
+            <!-- Toggle Console / Logs -->
+            <Button Classes="rail" Command="{Binding ToggleLogDrawerCommand}" ToolTip.Tip="Toggle Activity Log">
+              <Viewbox Width="18" Height="18">
+                <Canvas Width="24" Height="24">
+                  <Path Data="M4,17 L10,11 L4,5 M12,19 H20"
+                        Stroke="#94A3B8" StrokeThickness="1.8" StrokeJoin="Round" StrokeLineCap="Round" />
+                </Canvas>
+              </Viewbox>
+            </Button>
+
+            <!-- Profile Settings -->
+            <Button Classes="rail" Click="OnEditProfileClick" ToolTip.Tip="Profile Settings (UE Version, AES, .usmap)">
+              <Viewbox Width="18" Height="18">
+                <Canvas Width="24" Height="24">
+                  <Path Data="M12,15 A3,3 0 1,0 12,9 A3,3 0 0,0 12,15 Z M19.4,15 A1.65,1.65 0 0,0 19.73,16.82 L19.79,16.88 A2,2 0 1,1 16.96,19.71 L16.9,19.65 A1.65,1.65 0 0,0 15.08,19.32 A1.65,1.65 0 0,0 14.08,20.83 V21 A2,2 0 1,1 10.08,21 V20.91 A1.65,1.65 0 0,0 9,19.4 A1.65,1.65 0 0,0 7.18,19.73 L7.12,19.79 A2,2 0 1,1 4.29,16.96 L4.35,16.9 A1.65,1.65 0 0,0 4.68,15.08 A1.65,1.65 0 0,0 3.17,14.08 H3 A2,2 0 1,1 3,10.08 H3.09 A1.65,1.65 0 0,0 4.6,9 A1.65,1.65 0 0,0 4.27,7.18 L4.21,7.12 A2,2 0 1,1 7.04,4.29 L7.1,4.35 A1.65,1.65 0 0,0 8.92,4.68 H9 A1.65,1.65 0 0,0 10,3.17 V3 A2,2 0 1,1 14,3 V3.09 A1.65,1.65 0 0,0 15,4.6 A1.65,1.65 0 0,0 16.82,4.27 L16.88,4.21 A2,2 0 1,1 19.71,7.04 L19.65,7.1 A1.65,1.65 0 0,0 19.32,8.92 V9 A1.65,1.65 0 0,0 20.83,10 H21 A2,2 0 1,1 21,14 H20.91 A1.65,1.65 0 0,0 19.4,15 Z"
+                        Stroke="#94A3B8" StrokeThickness="1.5" StrokeJoin="Round" StrokeLineCap="Round" />
+                </Canvas>
+              </Viewbox>
+            </Button>
+          </StackPanel>
+        </Grid>
+      </Border>
+
+      <!-- PANE 1: VIRTUAL DIRECTORY TREE -->
+      <Border Grid.Column="1" Background="#0E131B">
+        <Grid RowDefinitions="Auto,Auto,*,Auto">
+          <!-- Section Header -->
+          <Border Grid.Row="0" Padding="12,9,10,6">
+            <Grid ColumnDefinitions="*,Auto">
+              <TextBlock Text="EXPLORER" FontSize="10.5" FontWeight="Bold" LetterSpacing="0.8" Foreground="#64748B" VerticalAlignment="Center" />
+              <TextBlock Grid.Column="1" Text="PAK / UTOC" FontSize="9.5" FontWeight="SemiBold" Foreground="#38BDF8" VerticalAlignment="Center" />
+            </Grid>
+          </Border>
+
+          <!-- Archive Selector -->
+          <Border Grid.Row="1" Padding="10,0,10,8">
+            <ComboBox HorizontalAlignment="Stretch"
+                      ItemsSource="{Binding ArchiveFilters}"
+                      SelectedItem="{Binding SelectedArchiveFilter}" />
+          </Border>
+
+          <!-- TreeView -->
+          <TreeView Grid.Row="2"
+                    Padding="4,0"
+                    ItemsSource="{Binding RootFolders}"
+                    SelectedItem="{Binding SelectedFolder}">
+            <TreeView.ItemTemplate>
+              <TreeDataTemplate DataType="models:FolderNode" ItemsSource="{Binding Children}">
+                <Grid ColumnDefinitions="Auto,*,Auto" Margin="0,1">
+                  <Viewbox Grid.Column="0" Width="14" Height="14" Margin="0,0,7,0" VerticalAlignment="Center">
+                    <Canvas Width="24" Height="24">
+                      <Path Data="{Binding FolderIconGeometry}"
+                            Stroke="{Binding FolderIconColor}"
+                            StrokeThickness="1.8"
+                            StrokeJoin="Round"
+                            StrokeLineCap="Round" />
+                    </Canvas>
+                  </Viewbox>
+                  <TextBlock Grid.Column="1" Text="{Binding Name}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Foreground="#E2E8F0" />
+                  <TextBlock Grid.Column="2" Text="{Binding CountLabel}" FontSize="10" Foreground="#64748B" Margin="6,0,6,0" VerticalAlignment="Center" />
+                </Grid>
+              </TreeDataTemplate>
+            </TreeView.ItemTemplate>
+          </TreeView>
+
+          <!-- Compact Archive Stats Footer -->
+          <Border Grid.Row="3" Background="#0B0F15" BorderBrush="#1C2433" BorderThickness="0,1,0,0" Padding="12,7">
+            <TextBlock Text="{Binding WorkspaceStats}" FontSize="11" Foreground="#64748B" TextTrimming="CharacterEllipsis" />
+          </Border>
+        </Grid>
+      </Border>
+
+      <GridSplitter Grid.Column="2" ResizeDirection="Columns" />
+
+      <!-- PANE 2: ASSET LIST & INSTANT SEARCH -->
+      <Border Grid.Column="3" Background="#111722">
+        <Grid RowDefinitions="Auto,Auto,*">
+          <!-- Search Bar -->
+          <Border Grid.Row="0" Padding="10,9,10,6">
+            <Grid ColumnDefinitions="*,Auto">
+              <TextBox Grid.Column="0"
+                       Margin="0,0,6,0"
+                       Text="{Binding SearchQuery}"
+                       Watermark="Search assets, paths, or regex..." />
+              <ComboBox Grid.Column="1"
+                        Width="96"
+                        ItemsSource="{Binding ExtensionFilters}"
+                        SelectedItem="{Binding SelectedExtensionFilter}" />
+            </Grid>
+          </Border>
+
+          <!-- Filter Toggles Strip -->
+          <Border Grid.Row="1" BorderBrush="#1C2433" BorderThickness="0,0,0,1" Padding="12,0,10,7">
+            <StackPanel Orientation="Horizontal" Spacing="14">
+              <CheckBox Content="Global" IsChecked="{Binding SearchGlobally}" FontSize="11.5" Foreground="#94A3B8" />
+              <CheckBox Content="Regex" IsChecked="{Binding UseRegexSearch}" FontSize="11.5" Foreground="#94A3B8" />
+            </StackPanel>
+          </Border>
+
+          <!-- Virtualized Asset DataGrid -->
+          <DataGrid Grid.Row="2"
+                    ItemsSource="{Binding FilteredFiles}"
+                    SelectedItem="{Binding SelectedFile}"
+                    IsReadOnly="True"
+                    CanUserReorderColumns="True"
+                    CanUserResizeColumns="True"
+                    CanUserSortColumns="True"
+                    SelectionMode="Single"
+                    AutoGenerateColumns="False">
+            <DataGrid.Columns>
+              <DataGridTemplateColumn Header="ASSET" Width="*" SortMemberPath="Name">
+                <DataGridTemplateColumn.CellTemplate>
+                  <DataTemplate DataType="models:VirtualFileItem">
+                    <Grid ColumnDefinitions="Auto,*,Auto,Auto" Margin="8,0,4,0">
+                      <Viewbox Grid.Column="0" Width="14" Height="14" Margin="0,0,8,0" VerticalAlignment="Center">
+                        <Canvas Width="24" Height="24">
+                          <Path Data="{Binding IconGeometry}"
+                                Stroke="{Binding IconColor}"
+                                StrokeThickness="1.8"
+                                StrokeJoin="Round"
+                                StrokeLineCap="Round" />
+                        </Canvas>
+                      </Viewbox>
+                      <TextBlock Grid.Column="1" Text="{Binding Name}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Foreground="#E2E8F0" />
+                      <Border Grid.Column="2" Background="{Binding DeltaBackground}" CornerRadius="3" Padding="4,1" Margin="6,0,0,0" VerticalAlignment="Center" IsVisible="{Binding HasDeltaBadge}">
+                        <TextBlock Text="{Binding DeltaBadge}" FontSize="9" FontWeight="Bold" Foreground="{Binding DeltaForeground}" />
+                      </Border>
+                      <Viewbox Grid.Column="3" Width="11" Height="11" Margin="5,0,0,0" VerticalAlignment="Center" IsVisible="{Binding IsEncrypted}" ToolTip.Tip="Encrypted entry">
+                        <Canvas Width="24" Height="24">
+                          <Path Data="{Binding LockGeometry}" Stroke="#F59E0B" StrokeThickness="2" StrokeJoin="Round" />
+                        </Canvas>
+                      </Viewbox>
+                    </Grid>
+                  </DataTemplate>
+                </DataGridTemplateColumn.CellTemplate>
+              </DataGridTemplateColumn>
+              <DataGridTemplateColumn Header="TYPE" Width="74" SortMemberPath="Extension">
+                <DataGridTemplateColumn.CellTemplate>
+                  <DataTemplate DataType="models:VirtualFileItem">
+                    <Border Background="{Binding BadgeBackground}" CornerRadius="3" Padding="5,1" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="4,0">
+                      <TextBlock Text="{Binding KindBadge}" FontSize="9.5" FontWeight="Bold" Foreground="{Binding IconColor}" />
+                    </Border>
+                  </DataTemplate>
+                </DataGridTemplateColumn.CellTemplate>
+              </DataGridTemplateColumn>
+              <DataGridTextColumn Header="SIZE" Binding="{Binding SizeFormatted}" Width="72" />
+            </DataGrid.Columns>
+          </DataGrid>
+        </Grid>
+      </Border>
+
+      <GridSplitter Grid.Column="4" ResizeDirection="Columns" />
+
+      <!-- PANE 3: FULL-BLEED INSPECTOR WORKBENCH -->
+      <Border Grid.Column="5" Background="#0C1018">
+        <Grid RowDefinitions="Auto,*">
+          <!-- Breadcrumb & Quick Actions Bar -->
+          <Border Grid.Row="0" Background="#0E131B" BorderBrush="#1C2433" BorderThickness="0,0,0,1" Padding="14,8">
+            <Grid ColumnDefinitions="*,Auto">
+              <StackPanel Grid.Column="0" Spacing="2" Margin="0,0,12,0">
+                <TextBlock Text="{Binding CurrentAssetTitle}" FontSize="13.5" FontWeight="SemiBold" Foreground="#F8FAFC" TextTrimming="CharacterEllipsis" />
+                <TextBlock Text="{Binding CurrentAssetMeta}" FontSize="11" Foreground="#64748B" TextTrimming="CharacterEllipsis" />
+              </StackPanel>
+              <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                <Button Classes="ghost" Content="Copy Path" Click="OnCopyPathClick" FontSize="11.5" />
+                <Button Classes="ghost" Content="Copy /Game" Click="OnCopyUePathClick" FontSize="11.5" />
+              </StackPanel>
+            </Grid>
+          </Border>
+
+          <!-- Inspector Tabs -->
+          <TabControl Grid.Row="1" SelectedIndex="{Binding SelectedInspectorTab}">
+
+            <!-- TAB 1: JSON -->
+            <TabItem Header="{}{ } JSON">
+              <Grid RowDefinitions="Auto,*">
+                <Border Grid.Row="0" Background="#0D121A" BorderBrush="#1C2433" BorderThickness="0,1,0,1" Padding="12,5">
+                  <Grid ColumnDefinitions="*,Auto">
+                    <TextBlock Grid.Column="0" Text="Press Ctrl+F inside the editor to search" FontSize="11" Foreground="#64748B" VerticalAlignment="Center" />
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
+                      <Button Classes="ghost" Content="Copy JSON" Click="OnCopyJsonClick" FontSize="11.5" />
+                      <Button Classes="subtle" Content="Export .json" Click="OnExportJsonClick" FontSize="11.5" />
+                    </StackPanel>
+                  </Grid>
+                </Border>
+
+                <ae:TextEditor Grid.Row="1"
+                               x:Name="JsonEditor"
+                               IsReadOnly="True"
+                               ShowLineNumbers="True"
+                               FontFamily="Cascadia Code, Consolas, monospace"
+                               FontSize="12.5"
+                               Background="#0A0E15"
+                               Foreground="#E2E8F0"
+                               WordWrap="False" />
+              </Grid>
+            </TabItem>
+
+            <!-- TAB 2: TEXTURE2D -->
+            <TabItem Header="Texture2D">
+              <Grid RowDefinitions="Auto,*">
+                <Border Grid.Row="0" Background="#0D121A" BorderBrush="#1C2433" BorderThickness="0,1,0,1" Padding="12,5">
+                  <Grid ColumnDefinitions="*,Auto">
+                    <TextBlock Grid.Column="0" Text="{Binding TextureInfo}" FontSize="11.5" Foreground="#94A3B8"
+                               VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,0,8,0" />
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="5">
+                      <ComboBox Width="78"
+                                ItemsSource="{Binding ChannelModes}"
+                                SelectedItem="{Binding SelectedChannelMode}" />
+                      <Button Classes="ghost" Content="−" Command="{Binding ZoomOutCommand}" />
+                      <Button Classes="ghost" Content="100%" Command="{Binding ZoomResetCommand}" />
+                      <Button Classes="ghost" Content="+" Command="{Binding ZoomInCommand}" />
+                      <Button Classes="accent" Content="PNG" Click="OnExportPngClick" IsEnabled="{Binding HasTexture}" />
+                      <Button Classes="subtle" Content="DDS" Click="OnExportDdsClick" IsEnabled="{Binding HasTexture}" />
+                    </StackPanel>
+                  </Grid>
+                </Border>
+
+                <Border Grid.Row="1" ClipToBounds="True">
+                  <Border.Background>
+                    <DrawingBrush TileMode="Tile" SourceRect="0,0,24,24" DestinationRect="0,0,24,24">
+                      <DrawingBrush.Drawing>
+                        <DrawingGroup>
+                          <GeometryDrawing Brush="#0B1018" Geometry="M0,0 H24 V24 H0 Z" />
+                          <GeometryDrawing Brush="#131B29" Geometry="M0,0 H12 V12 H0 Z M12,12 H24 V24 H12 Z" />
+                        </DrawingGroup>
+                      </DrawingBrush.Drawing>
+                    </DrawingBrush>
+                  </Border.Background>
+                  <Grid>
+                    <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto" IsVisible="{Binding HasTexture}">
+                      <LayoutTransformControl HorizontalAlignment="Center" VerticalAlignment="Center" Margin="20">
+                        <LayoutTransformControl.LayoutTransform>
+                          <ScaleTransform ScaleX="{Binding TextureZoom}" ScaleY="{Binding TextureZoom}" />
+                        </LayoutTransformControl.LayoutTransform>
+                        <Image Source="{Binding TextureBitmap}" Stretch="None" />
+                      </LayoutTransformControl>
+                    </ScrollViewer>
+                    <TextBlock Text="Select a Texture2D .uasset to preview decoded pixels, RGBA channels, and export to PNG / DDS."
+                               IsVisible="{Binding !HasTexture}"
+                               Foreground="#64748B" FontSize="12.5"
+                               HorizontalAlignment="Center" VerticalAlignment="Center" />
+                  </Grid>
+                </Border>
+              </Grid>
+            </TabItem>
+
+            <!-- TAB 3: DATATABLE / STRINGS -->
+            <TabItem Header="DataTable">
+              <Grid RowDefinitions="Auto,*">
+                <Border Grid.Row="0" Background="#0D121A" BorderBrush="#1C2433" BorderThickness="0,1,0,1" Padding="12,5">
+                  <Grid ColumnDefinitions="*,210,Auto">
+                    <TextBlock Grid.Column="0" Text="{Binding TableInfo}" FontSize="11.5" Foreground="#94A3B8"
+                               VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,0,8,0" />
+                    <TextBox Grid.Column="1" x:Name="TableFilterBox" Watermark="Filter rows..." TextChanged="OnTableFilterChanged" Margin="0,0,8,0" />
+                    <Button Grid.Column="2" Classes="subtle" Content="Export CSV" Click="OnExportCsvClick" IsEnabled="{Binding HasTable}" />
+                  </Grid>
+                </Border>
+
+                <Grid Grid.Row="1" Background="#0A0E15">
+                  <DataGrid x:Name="StructuredTableGrid"
+                            IsVisible="{Binding HasTable}"
+                            IsReadOnly="True"
+                            CanUserResizeColumns="True"
+                            CanUserSortColumns="True"
+                            AutoGenerateColumns="False" />
+                  <TextBlock Text="Select a DataTable or StringTable .uasset to explore structured rows and export to CSV."
+                             IsVisible="{Binding !HasTable}"
+                             Foreground="#64748B" FontSize="12.5"
+                             HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </Grid>
+              </Grid>
+            </TabItem>
+
+            <!-- TAB 4: HEX / RAW -->
+            <TabItem Header="Hex / Raw">
+              <Grid RowDefinitions="Auto,*">
+                <Border Grid.Row="0" Background="#0D121A" BorderBrush="#1C2433" BorderThickness="0,1,0,1" Padding="12,5">
+                  <Grid ColumnDefinitions="*,Auto">
+                    <TextBlock Grid.Column="0" Text="First 32 KB formatted hex + ASCII preview" FontSize="11" Foreground="#64748B" VerticalAlignment="Center" />
+                    <Button Grid.Column="1" Classes="subtle" Content="Export Raw Bytes" Click="OnExportRawClick" FontSize="11.5" />
+                  </Grid>
+                </Border>
+
+                <TextBox Grid.Row="1"
+                         Text="{Binding HexText}"
+                         IsReadOnly="True"
+                         AcceptsReturn="True"
+                         FontFamily="Cascadia Code, Consolas, monospace"
+                         FontSize="12"
+                         Background="#0A0E15"
+                         Foreground="#CBD5E1"
+                         BorderThickness="0"
+                         CornerRadius="0"
+                         ScrollViewer.HorizontalScrollBarVisibility="Auto"
+                         ScrollViewer.VerticalScrollBarVisibility="Auto" />
+              </Grid>
+            </TabItem>
+
+            <!-- TAB 5: DUAL-VIEW OLD vs NEW DIFF (TEXT + IMAGES) -->
+            <TabItem Header="OLD vs NEW">
+              <Grid RowDefinitions="Auto,Auto,*">
+                <!-- Controls Bar -->
+                <Border Grid.Row="0" Background="#0D121A" BorderBrush="#1C2433" BorderThickness="0,1,0,1" Padding="12,5">
+                  <Grid ColumnDefinitions="*,Auto">
+                    <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="6">
+                      <Button Classes="subtle" Content="Compare Old Profile..." Click="OnCompareOldProfileClick" FontSize="11.5" />
+                      <Button Classes="subtle" Content="Compare Snapshot..." Click="OnLoadSnapshotClick" FontSize="11.5" />
+                      <Button Classes="ghost" Content="Load External .json..." Click="OnLoadExternalDiffClick" FontSize="11.5" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                      <Border Background="#2E1065" CornerRadius="4" Padding="7,2" IsVisible="{Binding HasImageDiff}">
+                        <TextBlock Text="{Binding DiffPixelChangeText}" FontSize="11" FontWeight="SemiBold" Foreground="#F472B6" />
+                      </Border>
+                      <CheckBox Content="Pixel Heatmap" IsChecked="{Binding ShowPixelHeatmap}" IsVisible="{Binding HasImageDiff}" FontSize="11.5" Foreground="#CBD5E1" />
+                    </StackPanel>
+                  </Grid>
+                </Border>
+
+                <!-- Summary Strip -->
+                <Border Grid.Row="1" Background="#0E131B" BorderBrush="#1C2433" BorderThickness="0,0,0,1" Padding="12,5">
+                  <Grid ColumnDefinitions="*,Auto">
+                    <TextBlock Grid.Column="0" FontSize="11.5" Foreground="#94A3B8" TextTrimming="CharacterEllipsis">
+                      <Run Text="OLD: " Foreground="#FCA5A5" FontWeight="Bold" />
+                      <Run Text="{Binding DiffBaselineLabel}" Foreground="#F8FAFC" />
+                      <Run Text="   ⇄   NEW: " Foreground="#6EE7B7" FontWeight="Bold" />
+                      <Run Text="{Binding DiffTargetLabel}" Foreground="#38BDF8" />
+                    </TextBlock>
+                    <TextBlock Grid.Column="1" Text="{Binding DiffStats}" FontSize="11.5" FontWeight="SemiBold" Foreground="#CBD5E1" />
+                  </Grid>
+                </Border>
+
+                <!-- Dual-View Content Area -->
+                <Grid Grid.Row="2" RowDefinitions="Auto,*">
+
+                  <!-- IMAGE DIFF VIEW (OLD vs NEW Side-by-Side OR Pixel Heatmap) -->
+                  <Border Grid.Row="0" IsVisible="{Binding HasImageDiff}" Height="320" BorderBrush="#1C2433" BorderThickness="0,0,0,1">
+                    <Grid>
+                      <!-- Side-by-Side Image View -->
+                      <Grid ColumnDefinitions="*,1,*" IsVisible="{Binding !ShowPixelHeatmap}">
+                        <!-- OLD IMAGE -->
+                        <Grid Grid.Column="0" RowDefinitions="Auto,*">
+                          <Border Grid.Row="0" Background="#1E1015" Padding="10,4" BorderBrush="#1C2433" BorderThickness="0,0,0,1">
+                            <TextBlock Text="{Binding DiffOldTextureMeta}" FontSize="11" FontWeight="SemiBold" Foreground="#FCA5A5" />
+                          </Border>
+                          <Border Grid.Row="1" ClipToBounds="True">
+                            <Border.Background>
+                              <DrawingBrush TileMode="Tile" SourceRect="0,0,20,20" DestinationRect="0,0,20,20">
+                                <DrawingBrush.Drawing>
+                                  <DrawingGroup>
+                                    <GeometryDrawing Brush="#0B1018" Geometry="M0,0 H20 V20 H0 Z" />
+                                    <GeometryDrawing Brush="#131B29" Geometry="M0,0 H10 V10 H0 Z M10,10 H20 V20 H10 Z" />
+                                  </DrawingGroup>
+                                </DrawingBrush.Drawing>
+                              </DrawingBrush>
+                            </Border.Background>
+                            <Image Source="{Binding DiffOldTextureBitmap}" Stretch="Uniform" Margin="10" />
+                          </Border>
+                        </Grid>
+
+                        <Border Grid.Column="1" Background="#1C2433" />
+
+                        <!-- NEW IMAGE -->
+                        <Grid Grid.Column="2" RowDefinitions="Auto,*">
+                          <Border Grid.Row="0" Background="#0D221B" Padding="10,4" BorderBrush="#1C2433" BorderThickness="0,0,0,1">
+                            <TextBlock Text="{Binding DiffNewTextureMeta}" FontSize="11" FontWeight="SemiBold" Foreground="#6EE7B7" />
+                          </Border>
+                          <Border Grid.Row="1" ClipToBounds="True">
+                            <Border.Background>
+                              <DrawingBrush TileMode="Tile" SourceRect="0,0,20,20" DestinationRect="0,0,20,20">
+                                <DrawingBrush.Drawing>
+                                  <DrawingGroup>
+                                    <GeometryDrawing Brush="#0B1018" Geometry="M0,0 H20 V20 H0 Z" />
+                                    <GeometryDrawing Brush="#131B29" Geometry="M0,0 H10 V10 H0 Z M10,10 H20 V20 H10 Z" />
+                                  </DrawingGroup>
+                                </DrawingBrush.Drawing>
+                              </DrawingBrush>
+                            </Border.Background>
+                            <Image Source="{Binding DiffNewTextureBitmap}" Stretch="Uniform" Margin="10" />
+                          </Border>
+                        </Grid>
+                      </Grid>
+
+                      <!-- Pixel Diff Heatmap View -->
+                      <Grid RowDefinitions="Auto,*" IsVisible="{Binding ShowPixelHeatmap}" Background="#090C11">
+                        <Border Grid.Row="0" Background="#231029" Padding="10,4" BorderBrush="#1C2433" BorderThickness="0,0,0,1">
+                          <TextBlock Text="PIXEL DIFF HEATMAP  •  Magenta = Modified Pixels  •  Cyan = Resolution Change" FontSize="11" FontWeight="SemiBold" Foreground="#F472B6" />
+                        </Border>
+                        <Image Grid.Row="1" Source="{Binding DiffHeatmapBitmap}" Stretch="Uniform" Margin="10" />
+                      </Grid>
+                    </Grid>
+                  </Border>
+
+                  <!-- SIDE-BY-SIDE TEXT / JSON DIFF VIEW (DiffPlex Myers) -->
+                  <Grid Grid.Row="1" Background="#0A0E15">
+                    <Grid RowDefinitions="Auto,*" IsVisible="{Binding HasSideBySideTextDiff}">
+                      <Grid Grid.Row="0" ColumnDefinitions="*,1,*" Background="#0E131B">
+                        <Border Grid.Column="0" Padding="10,4" BorderBrush="#1C2433" BorderThickness="0,0,0,1">
+                          <TextBlock Text="OLD (Baseline)" FontSize="10.5" FontWeight="Bold" Foreground="#FCA5A5" />
+                        </Border>
+                        <Border Grid.Column="1" Background="#1C2433" />
+                        <Border Grid.Column="2" Padding="10,4" BorderBrush="#1C2433" BorderThickness="0,0,0,1">
+                          <TextBlock Text="NEW (Current)" FontSize="10.5" FontWeight="Bold" Foreground="#6EE7B7" />
+                        </Border>
+                      </Grid>
+
+                      <ListBox Grid.Row="1" ItemsSource="{Binding SideBySideDiffRows}" Background="#0A0E15" BorderThickness="0">
+                        <ListBox.Styles>
+                          <Style Selector="ListBoxItem">
+                            <Setter Property="Padding" Value="0" />
+                            <Setter Property="MinHeight" Value="20" />
+                          </Style>
+                        </ListBox.Styles>
+                        <ListBox.ItemTemplate>
+                          <DataTemplate DataType="models:SideBySideDiffRow">
+                            <Grid ColumnDefinitions="*,1,*">
+                              <!-- LEFT (OLD) -->
+                              <Border Grid.Column="0" Background="{Binding LeftBackground}" Padding="6,1">
+                                <Grid ColumnDefinitions="42,*">
+                                  <TextBlock Grid.Column="0" Text="{Binding LeftNumber}" FontFamily="Cascadia Code, Consolas, monospace" FontSize="11" Foreground="#475569" HorizontalAlignment="Right" Margin="0,0,8,0" />
+                                  <TextBlock Grid.Column="1" Text="{Binding LeftText}" FontFamily="Cascadia Code, Consolas, monospace" FontSize="11.5" Foreground="{Binding LeftForeground}" TextTrimming="CharacterEllipsis" />
+                                </Grid>
+                              </Border>
+
+                              <Border Grid.Column="1" Background="#1C2433" />
+
+                              <!-- RIGHT (NEW) -->
+                              <Border Grid.Column="2" Background="{Binding RightBackground}" Padding="6,1">
+                                <Grid ColumnDefinitions="42,*">
+                                  <TextBlock Grid.Column="0" Text="{Binding RightNumber}" FontFamily="Cascadia Code, Consolas, monospace" FontSize="11" Foreground="#475569" HorizontalAlignment="Right" Margin="0,0,8,0" />
+                                  <TextBlock Grid.Column="1" Text="{Binding RightText}" FontFamily="Cascadia Code, Consolas, monospace" FontSize="11.5" Foreground="{Binding RightForeground}" TextTrimming="CharacterEllipsis" />
+                                </Grid>
+                              </Border>
+                            </Grid>
+                          </DataTemplate>
+                        </ListBox.ItemTemplate>
+                      </ListBox>
+                    </Grid>
+
+                    <TextBlock Text="Select 'Compare Old Profile...' (for full text + image OLD vs NEW) or load a Smart Snapshot (.pfsnap) to inspect side-by-side differences."
+                               IsVisible="{Binding !HasSideBySideTextDiff}"
+                               Foreground="#64748B" FontSize="12.5" TextWrapping="Wrap" MaxWidth="520" TextAlignment="Center"
+                               HorizontalAlignment="Center" VerticalAlignment="Center" />
+                  </Grid>
+                </Grid>
+              </Grid>
+            </TabItem>
+
+          </TabControl>
+        </Grid>
+      </Border>
+    </Grid>
+
+    <!-- ROW 3: COLLAPSIBLE ACTIVITY LOG DRAWER -->
+    <Border Grid.Row="3"
+            IsVisible="{Binding ShowLogDrawer}"
+            Height="165"
+            Background="#0B0F15"
+            BorderBrush="#1C2433"
+            BorderThickness="0,1,0,0"
+            Padding="12,8">
+      <Grid RowDefinitions="Auto,*">
+        <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="0,0,0,6">
+          <TextBlock Text="OUTPUT / ACTIVITY LOG" FontSize="10.5" FontWeight="Bold" LetterSpacing="0.8" Foreground="#64748B" VerticalAlignment="Center" />
+          <Button Grid.Column="1" Classes="ghost" Content="Clear" Command="{Binding ClearLogsCommand}" FontSize="11" Padding="8,2" />
+        </Grid>
+        <ListBox Grid.Row="1" ItemsSource="{Binding ActivityLogs}" Background="#090C11" BorderThickness="0" FontFamily="Consolas, monospace" FontSize="11.5" />
+      </Grid>
+    </Border>
+
+    <!-- ROW 4: RAZOR-THIN IDE STATUS BAR -->
+    <Border Grid.Row="4" Background="#080B10" BorderBrush="#1C2433" BorderThickness="0,1,0,0" Padding="12,4">
+      <Grid ColumnDefinitions="*,Auto,Auto">
+        <TextBlock Grid.Column="0" Text="{Binding StatusText}" FontSize="11" Foreground="#94A3B8" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,0,16,0" />
+        <ProgressBar Grid.Column="1" Width="110" Height="4" IsIndeterminate="True" IsVisible="{Binding IsBusy}" VerticalAlignment="Center" Margin="0,0,16,0" />
+        <TextBlock Grid.Column="2" Text="{Binding StatusFooterVersion}" FontSize="10.5" Foreground="#475569" VerticalAlignment="Center" />
+      </Grid>
+    </Border>
+  </Grid>
+</Window>

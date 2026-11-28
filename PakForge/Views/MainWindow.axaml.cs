@@ -1,0 +1,374 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Avalonia.Controls;
+using Avalonia.Data;
+using Avalonia.Interactivity;
+using Avalonia.Platform.Storage;
+using Avalonia.Threading;
+using AvaloniaEdit.Search;
+using PakForge.Models;
+using PakForge.Services;
+using PakForge.Views.ViewModels;
+
+namespace PakForge.Views;
+
+public partial class MainWindow : Window
+{
+    private StructuredTableData? _activeTable;
+
+    public MainWindow()
+    {
+        InitializeComponent();
+        SetupJsonEditor();
+        DataContextChanged += OnDataContextChanged;
+    }
+
+    private MainWindowViewModel? Vm => DataContext as MainWindowViewModel;
+
+    private void SetupJsonEditor()
+    {
+        JsonEditor.SyntaxHighlighting = JsonHighlightingHelper.GetJsonDarkHighlighting();
+        JsonEditor.Options.EnableHyperlinks = false;
+        JsonEditor.Options.EnableEmailHyperlinks = false;
+        JsonEditor.Options.HighlightCurrentLine = true;
+        SearchPanel.Install(JsonEditor);
+        JsonEditor.Text = "// Select a .uasset, .umap, .ini, or .json file to inspect its contents.";
+    }
+
+    private void OnDataContextChanged(object? sender, EventArgs e)
+    {
+        if (Vm == null) return;
+
+        Vm.JsonDocumentUpdated += text =>
+        {
+            Dispatcher.UIThread.Post(() =>
+            {
+                JsonEditor.Text = text;
+                JsonEditor.ScrollToHome();
+            });
+        };
+
+        Vm.TableDataUpdated += table =>
+        {
+            Dispatcher.UIThread.Post(() => BindStructuredTable(table));
+        };
+    }
+
+    private void BindStructuredTable(StructuredTableData? table)
+    {
+        _activeTable = table;
+        StructuredTableGrid.Columns.Clear();
+        StructuredTableGrid.ItemsSource = null;
+
+        if (table == null) return;
+
+        foreach (var col in table.Columns)
+        {
+            StructuredTableGrid.Columns.Add(new DataGridTextColumn
+            {
+                Header = col,
+                Binding = new Binding($"[{col}]"),
+                Width = new DataGridLength(160)
+            });
+        }
+
+        ApplyTableFilter(TableFilterBox.Text);
+    }
+
+    private void OnTableFilterChanged(object? sender, TextChangedEventArgs e)
+    {
+        ApplyTableFilter(TableFilterBox.Text);
+    }
+
+    private void ApplyTableFilter(string? query)
+    {
+        if (_activeTable == null) return;
+        var q = query?.Trim();
+        if (string.IsNullOrEmpty(q))
+        {
+            StructuredTableGrid.ItemsSource = _activeTable.Rows;
+            return;
+        }
+
+        StructuredTableGrid.ItemsSource = _activeTable.Rows
+            .Where(r => r.Key.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+                        r.Values.Values.Any(v => v.Contains(q, StringComparison.OrdinalIgnoreCase)))
+            .ToList();
+    }
+
+    private async void OnNewProfileClick(object? sender, RoutedEventArgs e)
+    {
+        if (Vm == null) return;
+        var dlg = new ProfileDialog();
+        var result = await dlg.ShowDialog<GameProfile?>(this);
+        if (result != null)
+            Vm.AddProfile(result);
+    }
+
+    private async void OnEditProfileClick(object? sender, RoutedEventArgs e)
+    {
+        if (Vm?.SelectedProfile == null) return;
+        var dlg = new ProfileDialog(Vm.SelectedProfile.Clone());
+        var result = await dlg.ShowDialog<GameProfile?>(this);
+        if (result != null)
+            Vm.UpdateProfile(result);
+    }
+
+    private async void OnCopyPathClick(object? sender, RoutedEventArgs e)
+    {
+        if (Vm?.SelectedFile == null || Clipboard == null) return;
+        await Clipboard.SetTextAsync(Vm.SelectedFile.Path);
+        Vm.StatusText = $"Copied path: {Vm.SelectedFile.Path}";
+    }
+
+    private async void OnCopyJsonClick(object? sender, RoutedEventArgs e)
+    {
+        if (Vm == null || Clipboard == null) return;
+        await Clipboard.SetTextAsync(Vm.JsonText);
+        Vm.StatusText = "Copied JSON to clipboard.";
+    }
+
+    private async void OnExportJsonClick(object? sender, RoutedEventArgs e)
+    {
+        if (Vm == null) return;
+        var suggested = System.IO.Path.ChangeExtension(Vm.SelectedFile?.Name ?? "asset", ".json");
+        var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        {
+            Title = "Export Asset JSON",
+            SuggestedFileName = suggested,
+            DefaultExtension = "json"
+        });
+
+        var path = file?.TryGetLocalPath();
+        if (!string.IsNullOrEmpty(path))
+            await Vm.ExportCurrentJsonAsync(path);
+    }
+
+    private async void OnExportPngClick(object? sender, RoutedEventArgs e)
+    {
+        if (Vm == null) return;
+        var suggested = System.IO.Path.ChangeExtension(Vm.SelectedFile?.Name ?? "texture", ".png");
+        var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        {
+            Title = "Export Texture as PNG",
+            SuggestedFileName = suggested,
+            DefaultExtension = "png"
+        });
+
+        var path = file?.TryGetLocalPath();
+        if (!string.IsNullOrEmpty(path))
+            await Vm.ExportCurrentTextureAsync(path, asDds: false);
+    }
+
+    private async void OnExportDdsClick(object? sender, RoutedEventArgs e)
+    {
+        if (Vm == null) return;
+        var suggested = System.IO.Path.ChangeExtension(Vm.SelectedFile?.Name ?? "texture", ".dds");
+        var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        {
+            Title = "Export Texture as DDS",
+            SuggestedFileName = suggested,
+            DefaultExtension = "dds"
+        });
+
+        var path = file?.TryGetLocalPath();
+        if (!string.IsNullOrEmpty(path))
+            await Vm.ExportCurrentTextureAsync(path, asDds: true);
+    }
+
+    private async void OnExportCsvClick(object? sender, RoutedEventArgs e)
+    {
+        if (Vm == null) return;
+        var suggested = System.IO.Path.ChangeExtension(Vm.SelectedFile?.Name ?? "table", ".csv");
+        var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        {
+            Title = "Export Table as CSV",
+            SuggestedFileName = suggested,
+            DefaultExtension = "csv"
+        });
+
+        var path = file?.TryGetLocalPath();
+        if (!string.IsNullOrEmpty(path))
+            await Vm.ExportTableCsvAsync(path);
+    }
+
+    private async void OnExportRawClick(object? sender, RoutedEventArgs e)
+    {
+        if (Vm?.SelectedFile == null) return;
+        var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        {
+            Title = "Export Raw Asset Bytes",
+            SuggestedFileName = Vm.SelectedFile.Name
+        });
+
+        var path = file?.TryGetLocalPath();
+        if (!string.IsNullOrEmpty(path))
+            await Vm.ExportCurrentRawAsync(path);
+    }
+
+    private async void OnLoadExternalDiffClick(object? sender, RoutedEventArgs e)
+    {
+        if (Vm == null) return;
+        var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = "Load External JSON Baseline for Diff",
+            AllowMultiple = false,
+            FileTypeFilter =
+            [
+                new FilePickerFileType("JSON / Text") { Patterns = ["*.json", "*.txt", "*.ini"] },
+                FilePickerFileTypes.All
+            ]
+        });
+
+        var path = files.FirstOrDefault()?.TryGetLocalPath();
+        if (!string.IsNullOrEmpty(path))
+            Vm.LoadExternalBaselineForDiff(path);
+    }
+
+    private async void OnCopyUePathClick(object? sender, RoutedEventArgs e)
+    {
+        if (Vm == null || Clipboard == null) return;
+        var uePath = Vm.GetSelectedUeObjectPath();
+        if (string.IsNullOrEmpty(uePath)) return;
+        await Clipboard.SetTextAsync(uePath);
+        Vm.StatusText = $"Copied Unreal path: {uePath}";
+    }
+
+    private async void OnSaveSnapshotAsClick(object? sender, RoutedEventArgs e)
+    {
+        if (Vm == null) return;
+        var suggested = $"{Vm.SelectedProfile?.Name ?? "workspace"}_{DateTime.Now:yyyyMMdd_HHmm}.pfsnap";
+        var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        {
+            Title = "Save Workspace Snapshot",
+            SuggestedFileName = suggested,
+            DefaultExtension = "pfsnap",
+            FileTypeChoices =
+            [
+                new FilePickerFileType("PakForge Snapshot (*.pfsnap)") { Patterns = ["*.pfsnap"] }
+            ]
+        });
+
+        var path = file?.TryGetLocalPath();
+        if (!string.IsNullOrEmpty(path))
+            Vm.SaveSnapshotAs(path);
+    }
+
+    private async void OnLoadSnapshotClick(object? sender, RoutedEventArgs e)
+    {
+        if (Vm == null) return;
+        var suggestedStart = await StorageProvider.TryGetFolderFromPathAsync(Vm.SnapshotsDirectory);
+        var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = "Select Baseline Snapshot (.pfsnap) to Compare",
+            AllowMultiple = false,
+            SuggestedStartLocation = suggestedStart,
+            FileTypeFilter =
+            [
+                new FilePickerFileType("PakForge Snapshot (*.pfsnap)") { Patterns = ["*.pfsnap"] },
+                FilePickerFileTypes.All
+            ]
+        });
+
+        var path = files.FirstOrDefault()?.TryGetLocalPath();
+        if (!string.IsNullOrEmpty(path))
+            Vm.LoadSnapshotAndCompare(path);
+    }
+
+    private async void OnExportDeltaReportClick(object? sender, RoutedEventArgs e)
+    {
+        if (Vm == null) return;
+        var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        {
+            Title = "Export Patch Delta Report",
+            SuggestedFileName = $"PatchDelta_{DateTime.Now:yyyyMMdd_HHmm}.txt",
+            DefaultExtension = "txt"
+        });
+
+        var path = file?.TryGetLocalPath();
+        if (!string.IsNullOrEmpty(path))
+            Vm.ExportDeltaReport(path);
+    }
+
+    private void OnOpenSnapshotsFolderClick(object? sender, RoutedEventArgs e)
+    {
+        if (Vm == null) return;
+        try
+        {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = Vm.SnapshotsDirectory,
+                UseShellExecute = true
+            });
+        }
+        catch (Exception ex)
+        {
+            Vm.StatusText = $"Could not open folder: {ex.Message}";
+        }
+    }
+
+    private void OnExitClick(object? sender, RoutedEventArgs e) => Close();
+
+    private async void OnMountWorkspaceClick(object? sender, RoutedEventArgs e)
+    {
+        if (Vm == null) return;
+        var mode = Vm.SelectedMountMode;
+
+        if (mode == "All")
+        {
+            await Vm.LoadSelectedProfileWithSnapshotAsync(null, "All");
+            return;
+        }
+
+        // Prompt immediately for an older .pfsnap snapshot (just like a patch-delta loader)
+        var suggestedStart = await StorageProvider.TryGetFolderFromPathAsync(Vm.SnapshotsDirectory);
+        var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = $"Select an older Snapshot (.pfsnap) to mount in '{mode}' mode",
+            AllowMultiple = false,
+            SuggestedStartLocation = suggestedStart,
+            FileTypeFilter =
+            [
+                new FilePickerFileType("PakForge Snapshot (*.pfsnap)") { Patterns = ["*.pfsnap"] },
+                FilePickerFileTypes.All
+            ]
+        });
+
+        var path = files.FirstOrDefault()?.TryGetLocalPath();
+        if (string.IsNullOrEmpty(path)) return;
+
+        await Vm.LoadSelectedProfileWithSnapshotAsync(path, mode);
+    }
+
+    private async void OnSaveSmartSnapshotClick(object? sender, RoutedEventArgs e)
+    {
+        if (Vm == null) return;
+        var suggestedStart = await StorageProvider.TryGetFolderFromPathAsync(Vm.SnapshotsDirectory);
+        var suggested = $"{Vm.SelectedProfile?.Name ?? "workspace"}_Smart_{DateTime.Now:yyyyMMdd_HHmm}.pfsnap";
+        var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        {
+            Title = "Save Smart Snapshot (Index + Filtered JSONs)",
+            SuggestedStartLocation = suggestedStart,
+            SuggestedFileName = suggested,
+            DefaultExtension = "pfsnap",
+            FileTypeChoices =
+            [
+                new FilePickerFileType("PakForge Snapshot (*.pfsnap)") { Patterns = ["*.pfsnap"] }
+            ]
+        });
+
+        var path = file?.TryGetLocalPath();
+        if (!string.IsNullOrEmpty(path))
+            await Vm.SaveSmartSnapshotAsync(path);
+    }
+
+    private async void OnCompareOldProfileClick(object? sender, RoutedEventArgs e)
+    {
+        if (Vm == null || Vm.Profiles.Count == 0) return;
+        var dlg = new SelectProfileDialog(Vm.Profiles);
+        var oldProfile = await dlg.ShowDialog<GameProfile?>(this);
+        if (oldProfile != null)
+            await Vm.CompareWithProfileAsync(oldProfile);
+    }
+}
