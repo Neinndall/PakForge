@@ -21,8 +21,10 @@
         <Menu Grid.Column="0" VerticalAlignment="Center">
           <MenuItem Header="_File">
             <MenuItem Header="New Profile..." Click="OnNewProfileClick" />
-            <MenuItem Header="Edit Selected Profile..." Click="OnEditProfileClick" />
-            <MenuItem Header="Mount Workspace" Command="{Binding LoadSelectedProfileCommand}" />
+            <MenuItem Header="Edit Selected Profile..." Click="OnEditProfileClick" IsEnabled="{Binding HasSelectedProfile}" />
+            <MenuItem Header="Delete Selected Profile" Command="{Binding DeleteSelectedProfileCommand}" IsEnabled="{Binding HasSelectedProfile}" />
+            <Separator />
+            <MenuItem Header="Mount Workspace" Click="OnMountWorkspaceClick" IsEnabled="{Binding HasSelectedProfile}" />
             <Separator />
             <MenuItem Header="Export Current JSON..." Click="OnExportJsonClick" />
             <MenuItem Header="Export Current Raw Bytes..." Click="OnExportRawClick" />
@@ -44,20 +46,23 @@
             <MenuItem Header="Save Smart Snapshot (Index + Filtered JSONs)..." Click="OnSaveSmartSnapshotClick" />
             <MenuItem Header="Save Snapshot As (.pfsnap)..." Click="OnSaveSnapshotAsClick" />
             <Separator />
-            <MenuItem Header="Compare with Snapshot (.pfsnap)..." Click="OnLoadSnapshotClick" />
-            <MenuItem Header="Compare with Old Profile (Full OLD vs NEW)..." Click="OnCompareOldProfileClick" />
-            <MenuItem Header="Export Patch Delta Report (.txt)..." Click="OnExportDeltaReportClick" IsEnabled="{Binding HasActiveSnapshot}" />
-            <MenuItem Header="Clear Active Comparison" Command="{Binding ClearActiveSnapshotCommand}" IsEnabled="{Binding HasActiveSnapshot}" />
-            <Separator />
             <MenuItem Header="Open Snapshots Folder" Click="OnOpenSnapshotsFolderClick" />
           </MenuItem>
 
+          <MenuItem Header="_Compare">
+            <MenuItem Header="Compare with Snapshot (.pfsnap)..." Click="OnLoadSnapshotClick" />
+            <MenuItem Header="Compare Directory / Old Profile (Full OLD vs NEW)..." Click="OnCompareOldProfileClick" />
+            <Separator />
+            <MenuItem Header="Export Delta Report (.txt)..." Click="OnExportDeltaReportClick" IsEnabled="{Binding HasActiveComparison}" />
+            <MenuItem Header="Clear Active Comparison" Command="{Binding ClearActiveSnapshotCommand}" IsEnabled="{Binding HasActiveComparison}" />
+          </MenuItem>
+
           <MenuItem Header="_View">
-            <MenuItem Header="Patch Mode: All Files" Command="{Binding SetDeltaModeCommand}" CommandParameter="All" />
-            <MenuItem Header="Patch Mode: New + Modified" Command="{Binding SetDeltaModeCommand}" CommandParameter="New + Mod" IsEnabled="{Binding HasActiveSnapshot}" />
-            <MenuItem Header="Patch Mode: New Only" Command="{Binding SetDeltaModeCommand}" CommandParameter="New" IsEnabled="{Binding HasActiveSnapshot}" />
-            <MenuItem Header="Patch Mode: Modified Only" Command="{Binding SetDeltaModeCommand}" CommandParameter="Modified" IsEnabled="{Binding HasActiveSnapshot}" />
-            <MenuItem Header="Patch Mode: Removed Only" Command="{Binding SetDeltaModeCommand}" CommandParameter="Removed" IsEnabled="{Binding HasActiveSnapshot}" />
+            <MenuItem Header="Filter Mode: All Files" Command="{Binding SetDeltaModeCommand}" CommandParameter="All" />
+            <MenuItem Header="Filter Mode: New + Modified" Command="{Binding SetDeltaModeCommand}" CommandParameter="New + Mod" IsEnabled="{Binding HasActiveComparison}" />
+            <MenuItem Header="Filter Mode: New Only" Command="{Binding SetDeltaModeCommand}" CommandParameter="New" IsEnabled="{Binding HasActiveComparison}" />
+            <MenuItem Header="Filter Mode: Modified Only" Command="{Binding SetDeltaModeCommand}" CommandParameter="Modified" IsEnabled="{Binding HasActiveComparison}" />
+            <MenuItem Header="Filter Mode: Removed Only" Command="{Binding SetDeltaModeCommand}" CommandParameter="Removed" IsEnabled="{Binding HasActiveComparison}" />
             <Separator />
             <MenuItem Header="Toggle Activity Log" Command="{Binding ToggleLogDrawerCommand}" />
           </MenuItem>
@@ -65,47 +70,90 @@
           <MenuItem Header="_Settings">
             <MenuItem Header="Auto-Save Snapshot on Mount" ToggleType="CheckBox" IsChecked="{Binding AutoSaveSnapshotOnMount}" />
             <Separator />
-            <MenuItem Header="Profile Settings (UE Version, AES, .usmap)..." Click="OnEditProfileClick" />
+            <MenuItem Header="Profile Settings (UE Version, AES, .usmap)..." Click="OnEditProfileClick" IsEnabled="{Binding HasSelectedProfile}" />
             <MenuItem Header="Open Snapshots Folder" Click="OnOpenSnapshotsFolderClick" />
           </MenuItem>
         </Menu>
 
-        <!-- Right Quick Workspace Switcher -->
-        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-          <ComboBox Width="210"
-                    ItemsSource="{Binding Profiles}"
-                    SelectedItem="{Binding SelectedProfile}"
-                    PlaceholderText="Select UE Profile..." />
-          <Button Classes="ghost" Content="+" Click="OnNewProfileClick" ToolTip.Tip="New Game Profile" FontSize="15" FontWeight="Bold" Padding="8,2" />
-          <ComboBox Width="114"
-                    ItemsSource="{Binding MountModes}"
-                    SelectedItem="{Binding SelectedMountMode}"
-                    ToolTip.Tip="Mount Mode: All, or pick a Patch Delta mode (prompts for older .pfsnap)" />
-          <Button Classes="accent" Content="▶ Mount" Click="OnMountWorkspaceClick" />
-          <Border Width="1" Height="18" Background="#1C2433" Margin="4,0" />
-          <ComboBox Width="78"
-                    ItemsSource="{Binding ExportModes}"
-                    SelectedItem="{Binding SelectedExportMode}"
-                    ToolTip.Tip="Batch Export Format" />
-          <Button Classes="subtle" Content="Export" Command="{Binding BatchExportFilteredCommand}" ToolTip.Tip="Batch export currently filtered files" />
+        <!-- Right Grouped Workspace Controls -->
+        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+          <!-- Profile Management Group -->
+          <Border Background="#0E1420" BorderBrush="#1E293B" BorderThickness="1" CornerRadius="6" Padding="4,2">
+            <StackPanel Orientation="Horizontal" Spacing="3" VerticalAlignment="Center">
+              <ComboBox Width="205"
+                        BorderThickness="0"
+                        Background="Transparent"
+                        ItemsSource="{Binding Profiles}"
+                        SelectedItem="{Binding SelectedProfile}"
+                        PlaceholderText="Select UE Profile..." />
+              <Border Width="1" Height="18" Background="#1E293B" Margin="2,0" />
+              <Button Classes="ghost" Click="OnNewProfileClick" ToolTip.Tip="Add New Game Profile" Padding="6,4">
+                <Viewbox Width="13" Height="13">
+                  <Canvas Width="24" Height="24">
+                    <Path Data="M12,5 V19 M5,12 H19" Stroke="#38BDF8" StrokeThickness="2.2" StrokeLineCap="Round" />
+                  </Canvas>
+                </Viewbox>
+              </Button>
+              <Button Classes="ghost" Click="OnEditProfileClick" IsEnabled="{Binding HasSelectedProfile}" ToolTip.Tip="Edit Selected Profile" Padding="6,4">
+                <Viewbox Width="13" Height="13">
+                  <Canvas Width="24" Height="24">
+                    <Path Data="M16.5,3.5 L20.5,7.5 L7,21 H3 V17 Z" Stroke="#94A3B8" StrokeThickness="1.9" StrokeJoin="Round" StrokeLineCap="Round" />
+                  </Canvas>
+                </Viewbox>
+              </Button>
+              <Button Classes="ghost" Command="{Binding DeleteSelectedProfileCommand}" IsEnabled="{Binding HasSelectedProfile}" ToolTip.Tip="Delete Selected Profile" Padding="6,4">
+                <Viewbox Width="13" Height="13">
+                  <Canvas Width="24" Height="24">
+                    <Path Data="M3,6 H21 M8,6 V4 H16 V6 M6,6 L7,20 H17 L18,6" Stroke="#F87171" StrokeThickness="1.9" StrokeJoin="Round" StrokeLineCap="Round" />
+                  </Canvas>
+                </Viewbox>
+              </Button>
+            </StackPanel>
+          </Border>
+
+          <!-- Mount Mode & Action Group -->
+          <Border Background="#0E1420" BorderBrush="#1E293B" BorderThickness="1" CornerRadius="6" Padding="4,2">
+            <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+              <ComboBox Width="108"
+                        BorderThickness="0"
+                        Background="Transparent"
+                        ItemsSource="{Binding MountModes}"
+                        SelectedItem="{Binding SelectedMountMode}"
+                        ToolTip.Tip="Mount Mode: All, or choose a Patch Delta mode (prompts for older .pfsnap)" />
+              <Button Classes="accent" Content="▶ Mount" Click="OnMountWorkspaceClick" Padding="10,4" />
+            </StackPanel>
+          </Border>
+
+          <!-- Batch Export Group -->
+          <Border Background="#0E1420" BorderBrush="#1E293B" BorderThickness="1" CornerRadius="6" Padding="4,2">
+            <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+              <ComboBox Width="72"
+                        BorderThickness="0"
+                        Background="Transparent"
+                        ItemsSource="{Binding ExportModes}"
+                        SelectedItem="{Binding SelectedExportMode}"
+                        ToolTip.Tip="Batch Export Format" />
+              <Button Classes="subtle" Content="Export" Command="{Binding BatchExportFilteredCommand}" Padding="9,4" ToolTip.Tip="Batch export currently filtered files" />
+            </StackPanel>
+          </Border>
         </StackPanel>
       </Grid>
     </Border>
 
-    <!-- ROW 1: PATCH DELTA BANNER (ONLY WHEN SNAPSHOT ACTIVE) -->
+    <!-- ROW 1: COMPARISON BANNER (SNAPSHOT DELTA OR DIRECTORY DIFF) -->
     <Border Grid.Row="1"
-            IsVisible="{Binding HasActiveSnapshot}"
-            Background="#0C1E2E"
-            BorderBrush="#0369A1"
+            IsVisible="{Binding HasActiveComparison}"
+            Background="{Binding ComparisonBannerBackground}"
+            BorderBrush="{Binding ComparisonBannerBorder}"
             BorderThickness="0,0,0,1"
             Padding="14,6">
       <Grid ColumnDefinitions="*,Auto">
         <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-          <Border Background="#0284C7" CornerRadius="4" Padding="6,2">
-            <TextBlock Text="PATCH DELTA" FontSize="9.5" FontWeight="Bold" Foreground="White" />
+          <Border Background="{Binding ComparisonBadgeBackground}" CornerRadius="4" Padding="7,2">
+            <TextBlock Text="{Binding ComparisonBadgeText}" FontSize="9.5" FontWeight="Bold" Foreground="White" />
           </Border>
-          <TextBlock Text="{Binding ActiveSnapshotLabel}" FontSize="12" FontWeight="SemiBold" Foreground="#F8FAFC" VerticalAlignment="Center" />
-          <TextBlock Text="{Binding PatchDeltaSummaryText}" FontSize="12" Foreground="#7DD3FC" VerticalAlignment="Center" />
+          <TextBlock Text="{Binding ActiveComparisonLabel}" FontSize="12" FontWeight="SemiBold" Foreground="#F8FAFC" VerticalAlignment="Center" />
+          <TextBlock Text="{Binding PatchDeltaSummaryText}" FontSize="12" Foreground="#CBD5E1" VerticalAlignment="Center" />
         </StackPanel>
         <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
           <TextBlock Text="Filter:" FontSize="11.5" Foreground="#94A3B8" VerticalAlignment="Center" />
@@ -113,7 +161,7 @@
                     ItemsSource="{Binding DeltaModes}"
                     SelectedItem="{Binding SelectedDeltaMode}" />
           <Button Classes="subtle" Content="Export Report" Click="OnExportDeltaReportClick" FontSize="11.5" />
-          <Button Classes="ghost" Content="✕" Command="{Binding ClearActiveSnapshotCommand}" ToolTip.Tip="Clear snapshot comparison" />
+          <Button Classes="ghost" Content="✕" Command="{Binding ClearActiveSnapshotCommand}" ToolTip.Tip="Clear active comparison" />
         </StackPanel>
       </Grid>
     </Border>
@@ -124,10 +172,10 @@
       <!-- LEFT ACTIVITY RAIL -->
       <Border Grid.Column="0" Background="#0A0D12" BorderBrush="#1C2433" BorderThickness="0,0,1,0" Padding="0,10">
         <Grid RowDefinitions="Auto,*,Auto">
-          <StackPanel Grid.Row="0" Spacing="6" HorizontalAlignment="Center">
-            <!-- Save Snapshot -->
-            <Button Classes="rail" Command="{Binding QuickSaveSnapshotCommand}" ToolTip.Tip="Quick Save Snapshot (.pfsnap)">
-              <Viewbox Width="18" Height="18">
+          <StackPanel Grid.Row="0" Spacing="5" HorizontalAlignment="Center">
+            <!-- Group 1: Snapshots (.pfsnap) -->
+            <Button Classes="rail" Command="{Binding QuickSaveSnapshotCommand}" ToolTip.Tip="Snapshot: Quick Save (.pfsnap)">
+              <Viewbox Width="17" Height="17">
                 <Canvas Width="24" Height="24">
                   <Path Data="M19,21 H5 A2,2 0 0,1 3,19 V5 A2,2 0 0,1 5,3 H16 L21,8 V19 A2,2 0 0,1 19,21 Z M17,21 V13 H7 V21 M7,3 V8 H15"
                         Stroke="#94A3B8" StrokeThickness="1.7" StrokeJoin="Round" StrokeLineCap="Round" />
@@ -135,9 +183,8 @@
               </Viewbox>
             </Button>
 
-            <!-- Compare Snapshot -->
-            <Button Classes="rail" Click="OnLoadSnapshotClick" ToolTip.Tip="Compare with Snapshot (Patch Delta)">
-              <Viewbox Width="18" Height="18">
+            <Button Classes="rail" Click="OnLoadSnapshotClick" ToolTip.Tip="Snapshot: Compare against saved .pfsnap">
+              <Viewbox Width="17" Height="17">
                 <Canvas Width="24" Height="24">
                   <Path Data="M16,3 H21 V8 M4,20 L21,3 M21,16 V21 H16 M15,15 L21,21 M4,4 L9,9"
                         Stroke="#38BDF8" StrokeThickness="1.7" StrokeJoin="Round" StrokeLineCap="Round" />
@@ -145,9 +192,11 @@
               </Viewbox>
             </Button>
 
-            <!-- Compare with Old Profile (Full OLD vs NEW) -->
-            <Button Classes="rail" Click="OnCompareOldProfileClick" ToolTip.Tip="Compare against Old Profile (Full OLD vs NEW: Text + Images)">
-              <Viewbox Width="18" Height="18">
+            <Border Height="1" Width="22" Background="#1C2433" Margin="0,4" />
+
+            <!-- Group 2: Directory / Profile Diff (Full OLD vs NEW) -->
+            <Button Classes="rail" Click="OnCompareOldProfileClick" ToolTip.Tip="Directory Diff: Compare against Old Profile (Full OLD vs NEW: Text &amp; Images)">
+              <Viewbox Width="17" Height="17">
                 <Canvas Width="24" Height="24">
                   <Path Data="M12,3 V21 M3,5 H9 V19 H3 Z M15,5 H21 V19 H15 Z"
                         Stroke="#A78BFA" StrokeThickness="1.7" StrokeJoin="Round" StrokeLineCap="Round" />
@@ -155,9 +204,11 @@
               </Viewbox>
             </Button>
 
-            <!-- Clear Filters -->
+            <Border Height="1" Width="22" Background="#1C2433" Margin="0,4" />
+
+            <!-- Group 3: Filters -->
             <Button Classes="rail" Command="{Binding ClearFiltersCommand}" ToolTip.Tip="Reset All Search &amp; Filters">
-              <Viewbox Width="18" Height="18">
+              <Viewbox Width="17" Height="17">
                 <Canvas Width="24" Height="24">
                   <Path Data="M3,4 H21 L14,12.5 V19 L10,21 V12.5 Z"
                         Stroke="#94A3B8" StrokeThickness="1.7" StrokeJoin="Round" StrokeLineCap="Round" />
@@ -474,8 +525,8 @@
                 <Border Grid.Row="0" Background="#0D121A" BorderBrush="#1C2433" BorderThickness="0,1,0,1" Padding="12,5">
                   <Grid ColumnDefinitions="*,Auto">
                     <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="6">
-                      <Button Classes="subtle" Content="Compare Old Profile..." Click="OnCompareOldProfileClick" FontSize="11.5" />
-                      <Button Classes="subtle" Content="Compare Snapshot..." Click="OnLoadSnapshotClick" FontSize="11.5" />
+                      <Button Classes="subtle" Content="Compare Directory / Profile..." Click="OnCompareOldProfileClick" FontSize="11.5" />
+                      <Button Classes="subtle" Content="Compare Snapshot (.pfsnap)..." Click="OnLoadSnapshotClick" FontSize="11.5" />
                       <Button Classes="ghost" Content="Load External .json..." Click="OnLoadExternalDiffClick" FontSize="11.5" />
                     </StackPanel>
                     <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">

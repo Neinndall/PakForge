@@ -58,14 +58,22 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     [ObservableProperty] private bool _useRegexSearch;
     [ObservableProperty] private bool _searchGlobally = true;
 
-    // Snapshots & Patch Delta
-    [ObservableProperty] private bool _hasActiveSnapshot;
-    [ObservableProperty] private string _activeSnapshotLabel = "No snapshot loaded";
+    // Snapshots & Comparison State
+    [ObservableProperty] private bool _hasActiveComparison;
+    [ObservableProperty] private bool _isDirectoryComparison;
+    [ObservableProperty] private string _comparisonBadgeText = "SNAPSHOT DELTA";
+    [ObservableProperty] private string _comparisonBadgeBackground = "#0284C7";
+    [ObservableProperty] private string _comparisonBannerBackground = "#0C1E2E";
+    [ObservableProperty] private string _comparisonBannerBorder = "#0369A1";
+    [ObservableProperty] private string _activeComparisonLabel = "No comparison active";
     [ObservableProperty] private string _patchDeltaSummaryText = string.Empty;
     [ObservableProperty] private string _selectedDeltaMode = "All";
     [ObservableProperty] private string _selectedMountMode = "All";
     public IReadOnlyList<string> DeltaModes { get; } = ["All", "New + Mod", "New", "Modified", "Removed"];
     public IReadOnlyList<string> MountModes { get; } = ["All", "New + Mod", "New", "Modified", "Removed"];
+
+    public bool HasSelectedProfile => SelectedProfile != null;
+    partial void OnSelectedProfileChanged(GameProfile? value) => OnPropertyChanged(nameof(HasSelectedProfile));
 
     // Settings
     [ObservableProperty] private bool _autoSaveSnapshotOnMount;
@@ -394,12 +402,17 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             var delta = _snapshotService.ApplyDelta(virtualSnap, _allFiles);
             _activeDelta = delta;
             _removedFiles = delta.RemovedFiles;
-            HasActiveSnapshot = true;
-            ActiveSnapshotLabel = virtualSnap.Label;
-            DiffBaselineLabel = virtualSnap.Label;
-            PatchDeltaSummaryText = $"+{delta.NewCount:N0} New  •  ~{delta.ModifiedCount:N0} Modified  •  -{delta.RemovedCount:N0} Removed (Full OLD vs NEW ready)";
+            HasActiveComparison = true;
+            IsDirectoryComparison = true;
+            ComparisonBadgeText = "DIRECTORY DIFF";
+            ComparisonBadgeBackground = "#7C3AED";
+            ComparisonBannerBackground = "#17112B";
+            ComparisonBannerBorder = "#6D28D9";
+            ActiveComparisonLabel = $"{oldProfile.Name} ({oldProfile.EngineVersion})  →  {SelectedProfile?.Name}";
+            DiffBaselineLabel = $"OLD Directory: {oldProfile.Name}";
+            PatchDeltaSummaryText = $"+{delta.NewCount:N0} New  •  ~{delta.ModifiedCount:N0} Modified  •  -{delta.RemovedCount:N0} Removed (Text + Images)";
             SelectedDeltaMode = "New + Mod";
-            AddLog($"Full OLD vs NEW ready: {PatchDeltaSummaryText}");
+            AddLog($"Directory Diff active: {ActiveComparisonLabel} | {PatchDeltaSummaryText}");
             ApplyFilters();
 
             if (SelectedFile != null)
@@ -434,8 +447,13 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             var delta = _snapshotService.ApplyDelta(snap, _allFiles);
             _activeDelta = delta;
             _removedFiles = delta.RemovedFiles;
-            HasActiveSnapshot = true;
-            ActiveSnapshotLabel = snap.Label;
+            HasActiveComparison = true;
+            IsDirectoryComparison = false;
+            ComparisonBadgeText = "SNAPSHOT DELTA";
+            ComparisonBadgeBackground = "#0284C7";
+            ComparisonBannerBackground = "#0C1E2E";
+            ComparisonBannerBorder = "#0369A1";
+            ActiveComparisonLabel = snap.Label;
             DiffBaselineLabel = snap.Label;
             var cachedNote = _snapshotCachedJson is { Count: > 0 } ? $" • {_snapshotCachedJson.Count:N0} JSONs cached" : string.Empty;
             PatchDeltaSummaryText = $"+{delta.NewCount:N0} New  •  ~{delta.ModifiedCount:N0} Modified  •  -{delta.RemovedCount:N0} Removed{cachedNote}";
@@ -459,8 +477,9 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         _snapshotCachedJson = null;
         _activeDelta = null;
         _removedFiles = [];
-        HasActiveSnapshot = false;
-        ActiveSnapshotLabel = "No snapshot loaded";
+        HasActiveComparison = false;
+        IsDirectoryComparison = false;
+        ActiveComparisonLabel = "No comparison active";
         PatchDeltaSummaryText = string.Empty;
         SelectedDeltaMode = "All";
         ClearDiffView();
@@ -551,7 +570,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
         foreach (var f in sourceList)
         {
-            if (HasActiveSnapshot && SelectedDeltaMode != "All" && SelectedDeltaMode != "Removed")
+            if (HasActiveComparison && SelectedDeltaMode != "All" && SelectedDeltaMode != "Removed")
             {
                 bool passDelta = SelectedDeltaMode switch
                 {
@@ -727,7 +746,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     private async Task UpdateAutomaticOldVsNewDiffAsync(VirtualFileItem item, AssetInspectionResult newResult, CancellationToken ct)
     {
         ClearDiffView();
-        if (!HasActiveSnapshot) return;
+        if (!HasActiveComparison) return;
 
         DiffTargetLabel = item.Path;
 
@@ -739,7 +758,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
                 var oldResult = await _baselineWorkspace.InspectAssetAsync(oldItem, ct);
                 ct.ThrowIfCancellationRequested();
 
-                DiffBaselineLabel = $"{ActiveSnapshotLabel} — {oldItem.Name}";
+                DiffBaselineLabel = $"OLD Directory — {oldItem.Name}";
                 RunSideBySideDiff(oldResult.JsonText, newResult.JsonText);
 
                 if (oldResult.Texture != null && newResult.Texture != null)
@@ -781,16 +800,16 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         // Case 2: Smart Snapshot with cached JSONs
         if (_snapshotCachedJson != null && _snapshotCachedJson.TryGetValue(item.Path, out var oldJson))
         {
-            DiffBaselineLabel = ActiveSnapshotLabel;
+            DiffBaselineLabel = ActiveComparisonLabel;
             RunSideBySideDiff(oldJson, newResult.JsonText);
             return;
         }
 
         DiffStats = item.DeltaStatus switch
         {
-            FileDeltaStatus.New => "NEW file in this patch (did not exist in baseline snapshot).",
-            FileDeltaStatus.Modified => "MODIFIED file. To view full OLD vs NEW (text + images), use 'Snapshots → Compare with Old Profile...' or save a 'Smart Snapshot'.",
-            _ => "Unchanged file compared to baseline snapshot."
+            FileDeltaStatus.New => "NEW file in this patch (did not exist in baseline).",
+            FileDeltaStatus.Modified => "MODIFIED file. For full OLD vs NEW (text + images), use 'Compare → Compare Directory / Old Profile...' or load a Smart Snapshot.",
+            _ => "Unchanged file compared to baseline."
         };
     }
 

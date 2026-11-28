@@ -65,4 +65,21 @@ public sealed class ModelsTests
         Assert.Contains("GAME_UE5_4", versions);
         Assert.StartsWith("GAME_UE5", versions.First());
     }
+
+    [Fact]
+    public void MainWindowViewModel_ProfileAddAndDelete_UpdatesSelection()
+    {
+        using var vm = new PakForge.Views.ViewModels.MainWindowViewModel();
+        var initialCount = vm.Profiles.Count;
+        var temp = new GameProfile { Name = "TempTestProfile_" + System.Guid.NewGuid().ToString("N") };
+
+        vm.AddProfile(temp);
+        Assert.Equal(initialCount + 1, vm.Profiles.Count);
+        Assert.True(vm.HasSelectedProfile);
+        Assert.Equal(temp.Id, vm.SelectedProfile?.Id);
+
+        vm.DeleteSelectedProfileCommand.Execute(null);
+        Assert.Equal(initialCount, vm.Profiles.Count);
+        Assert.DoesNotContain(vm.Profiles, p => p.Id == temp.Id);
+    }
 }

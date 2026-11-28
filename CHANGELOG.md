@@ -1,12 +1,16 @@
 >>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>
 
-PakForge | v1.
+PakForge | v1.0.0.1
 
 HOTFIX UPDATE
 
 New Features
+  - Profiles / Add quick Edit and Delete profile actions directly in the top profile bar and File menu.
 
 Improvements
+  - Top Bar / Group Profile management, Mount Mode, and Batch Export into distinct, cleaner visual capsules.
+  - Sidebar / Organize the left activity rail into clearly separated groups (Snapshots, Directory Diff, Filters, and Logs/Settings) with clearer tooltips.
+  - Comparison / Separate Directory/Profile comparison into its own Compare menu and show distinct SNAPSHOT DELTA (cyan) and DIRECTORY DIFF (purple) banners instead of mixing snapshot labels.
 
 Changes
 
