@@ -53,6 +53,32 @@ public partial class MainWindow : Window
         {
             Dispatcher.UIThread.Post(() => BindStructuredTable(table));
         };
+
+        Vm.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(MainWindowViewModel.HasSelectedAsset))
+            {
+                Dispatcher.UIThread.Post(() => UpdateInspectorColumnLayout(Vm.HasSelectedAsset));
+            }
+        };
+        UpdateInspectorColumnLayout(Vm.HasSelectedAsset);
+    }
+
+    private void UpdateInspectorColumnLayout(bool showInspector)
+    {
+        if (WorkbenchGrid.ColumnDefinitions.Count < 6) return;
+        if (showInspector)
+        {
+            WorkbenchGrid.ColumnDefinitions[3].Width = new GridLength(390, GridUnitType.Pixel);
+            WorkbenchGrid.ColumnDefinitions[4].Width = new GridLength(1, GridUnitType.Pixel);
+            WorkbenchGrid.ColumnDefinitions[5].Width = new GridLength(1, GridUnitType.Star);
+        }
+        else
+        {
+            WorkbenchGrid.ColumnDefinitions[3].Width = new GridLength(1, GridUnitType.Star);
+            WorkbenchGrid.ColumnDefinitions[4].Width = new GridLength(0, GridUnitType.Pixel);
+            WorkbenchGrid.ColumnDefinitions[5].Width = new GridLength(0, GridUnitType.Pixel);
+        }
     }
 
     private void BindStructuredTable(StructuredTableData? table)

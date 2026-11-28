@@ -167,7 +167,7 @@
     </Border>
 
     <!-- ROW 2: EDGE-TO-EDGE IDE WORKBENCH -->
-    <Grid Grid.Row="2" ColumnDefinitions="46,245,1,390,1,*">
+    <Grid Grid.Row="2" x:Name="WorkbenchGrid" ColumnDefinitions="46,245,1,*,0,0">
 
       <!-- LEFT ACTIVITY RAIL -->
       <Border Grid.Column="0" Background="#0A0D12" BorderBrush="#1C2433" BorderThickness="0,0,1,0" Padding="0,10">
@@ -357,21 +357,11 @@
         </Grid>
       </Border>
 
-      <GridSplitter Grid.Column="4" ResizeDirection="Columns" />
+      <GridSplitter Grid.Column="4" ResizeDirection="Columns" IsVisible="{Binding HasSelectedAsset}" />
 
-      <!-- PANE 3: SMART INSPECTOR WORKBENCH -->
-      <Border Grid.Column="5" Background="#0C1018">
-        <Grid>
-          <!-- MINIMAL EMPTY STATE (quiet VS Code-style canvas) -->
-          <Grid IsVisible="{Binding !HasSelectedAsset}" Background="#0A0E15">
-            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="10" Opacity="0.45">
-              <Image Source="avares://PakForge/Resources/Icon/PakForge.png" Width="44" Height="44" HorizontalAlignment="Center" />
-              <TextBlock Text="Select an asset to inspect" FontSize="12.5" Foreground="#94A3B8" HorizontalAlignment="Center" />
-            </StackPanel>
-          </Grid>
-
-          <!-- ACTIVE ASSET SMART INSPECTOR -->
-          <Grid RowDefinitions="Auto,*" IsVisible="{Binding HasSelectedAsset}">
+      <!-- PANE 3: SMART INSPECTOR WORKBENCH (hidden until an asset is clicked) -->
+      <Border Grid.Column="5" Background="#0C1018" IsVisible="{Binding HasSelectedAsset}">
+        <Grid RowDefinitions="Auto,*">
             <!-- Rich Asset Hero Header -->
             <Border Grid.Row="0" Background="#0E131B" BorderBrush="#1C2433" BorderThickness="0,0,0,1" Padding="14,10">
               <Grid ColumnDefinitions="Auto,*,Auto">
@@ -424,10 +414,12 @@
                   </StackPanel>
                 </StackPanel>
 
-                <!-- Quick Copy Actions -->
+                <!-- Quick Copy & Close Actions -->
                 <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
                   <Button Classes="ghost" Content="Copy Path" Click="OnCopyPathClick" FontSize="11.5" />
                   <Button Classes="ghost" Content="Copy /Game" Click="OnCopyUePathClick" FontSize="11.5" />
+                  <Border Width="1" Height="16" Background="#1C2433" Margin="2,0" />
+                  <Button Classes="ghost" Content="✕" Command="{Binding CloseInspectorCommand}" ToolTip.Tip="Close Inspector Panel" FontSize="12" Padding="7,4" />
                 </StackPanel>
               </Grid>
             </Border>
@@ -725,7 +717,6 @@
             </TabItem>
 
           </TabControl>
-          </Grid>
         </Grid>
       </Border>
     </Grid>

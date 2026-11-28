@@ -780,6 +780,13 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     }
 
     [RelayCommand]
+    private void CloseInspector()
+    {
+        SelectedFile = null;
+        HasSelectedAsset = false;
+    }
+
+    [RelayCommand]
     private void ZoomIn() => TextureZoom = Math.Min(8.0, Math.Round(TextureZoom * 1.25, 2));
 
     [RelayCommand]
