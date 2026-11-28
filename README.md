@@ -66,22 +66,6 @@ Special thanks to the open-source libraries that power **PakForge**:
 
 ---
 
-## Getting Started
-
-### Prerequisites
-- [.NET 10 SDK](https://dotnet.microsoft.com/download)
-
-### Build, Test & Run
-```bash
-git clone https://github.com/Neinndall/PakForge.git
-cd PakForge
-dotnet build
-dotnet test
-dotnet run --project PakForge/PakForge.csproj
-```
-
----
-
 ## License
 
 Distributed under the MIT License. See [LICENSE](LICENSE) for more information.
