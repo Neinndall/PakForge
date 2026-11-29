@@ -10,6 +10,7 @@ using System.Threading.Tasks;
 using Avalonia.Media.Imaging;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using CUE4Parse_Conversion.Options;
 using PakForge.Models;
 using PakForge.Services;
 
@@ -121,6 +122,33 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     partial void OnTextureZoomChanged(double value) => OnPropertyChanged(nameof(TextureZoomPercentText));
     [ObservableProperty] private string _selectedChannelMode = "RGBA";
     public IReadOnlyList<string> ChannelModes { get; } = ["RGBA", "RGB", "R", "G", "B", "A"];
+
+    // 3D Mesh Viewer State
+    [ObservableProperty] private MeshPreviewData? _currentMeshData;
+    [ObservableProperty] private bool _hasMesh;
+    [ObservableProperty] private string _meshKindBadge = string.Empty;
+    [ObservableProperty] private string _meshVerticesBadge = string.Empty;
+    [ObservableProperty] private string _meshTrianglesBadge = string.Empty;
+    [ObservableProperty] private string _meshMaterialsBadge = string.Empty;
+    [ObservableProperty] private string _meshBonesBadge = string.Empty;
+    [ObservableProperty] private bool _hasMeshBones;
+    [ObservableProperty] private int _selectedMeshLodIndex;
+    public ObservableCollection<string> MeshLodLabels { get; } = [];
+    public ObservableCollection<SceneMeshEntry> SceneMeshes { get; } = [];
+    [ObservableProperty] private int _sceneVersion;
+    [ObservableProperty] private bool _isMeshAppendMode;
+    [ObservableProperty] private bool _showScenePartsPanel;
+    public string ScenePartsHeader => $"SCENE PARTS ({SceneMeshes.Count})";
+    [ObservableProperty] private MeshShadingMode _selectedMeshShadingMode = MeshShadingMode.Textured;
+    public IReadOnlyList<MeshShadingMode> MeshShadingModes { get; } =
+    [
+        MeshShadingMode.Textured,
+        MeshShadingMode.Clay,
+        MeshShadingMode.Wireframe,
+        MeshShadingMode.Normals
+    ];
+    [ObservableProperty] private bool _showMeshWireframeOverlay;
+    [ObservableProperty] private bool _showMeshGrid = true;
 
     // DataTable / StringTable State
     [ObservableProperty] private bool _hasTable;
@@ -660,6 +688,9 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             HexText = "// Raw bytes unavailable — asset no longer exists in the mounted archives.";
             HasTexture = false;
             TextureBitmap = null;
+            HasMesh = false;
+            CurrentMeshData = null;
+            MeshLodLabels.Clear();
             HasTable = false;
             TableDataUpdated?.Invoke(null);
             SelectedInspectorTab = 0;
@@ -713,6 +744,23 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
                 TextureInfo = "No Texture2D export found in this asset.";
             }
 
+            // 3D Mesh (StaticMesh / SkeletalMesh)
+            if (result.Mesh != null && result.Mesh.Lods.Count > 0)
+            {
+                if (IsMeshAppendMode && SceneMeshes.Count > 0)
+                {
+                    AddMeshToSceneInternal(result.Mesh, autoOpenPartsPanel: true);
+                }
+                else
+                {
+                    SetSingleMeshSceneInternal(result.Mesh);
+                }
+            }
+            else if (!IsMeshAppendMode || SceneMeshes.Count == 0)
+            {
+                ClearSceneInternal();
+            }
+
             // DataTable / StringTable / LocRes
             _currentTableData = result.Table;
             if (result.Table != null)
@@ -741,14 +789,18 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             // Automatically populate OLD vs NEW Dual-View Diff when a comparison is active
             await UpdateAutomaticOldVsNewDiffAsync(item, result, ct);
 
-            // Smart Auto-Switch: open Texture2D for textures, OLD vs NEW for modified diffs, and JSON by default (including DataTables)
+            // Smart Auto-Switch: open OLD vs NEW for modified diffs, Texture2D for textures, 3D Mesh for meshes, and JSON by default
             if (HasActiveComparison && item.DeltaStatus == FileDeltaStatus.Modified && (HasSideBySideTextDiff || HasImageDiff))
             {
-                SelectedInspectorTab = 4; // OLD vs NEW
+                SelectedInspectorTab = 5; // OLD vs NEW
             }
             else if (HasTexture)
             {
                 SelectedInspectorTab = 1; // Texture2D Studio
+            }
+            else if (HasMesh)
+            {
+                SelectedInspectorTab = 2; // 3D Mesh Studio
             }
             else
             {
@@ -871,8 +923,258 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         DiffBaselineLabel = Path.GetFileName(filePath);
         DiffTargetLabel = SelectedFile?.Path ?? "Current JSON";
         RunSideBySideDiff(_baselineDiffText, JsonText);
-        SelectedInspectorTab = 4;
+        SelectedInspectorTab = 5;
         AddLog($"Compared external snapshot '{DiffBaselineLabel}' against '{DiffTargetLabel}'.");
+    }
+
+    partial void OnSelectedMeshLodIndexChanged(int value) => UpdateSelectedLodBadges();
+
+    private void SetSingleMeshSceneInternal(MeshPreviewData mesh)
+    {
+        DetachSceneEntries();
+        SceneMeshes.Clear();
+        AddSceneEntry(mesh);
+        CurrentMeshData = mesh;
+        HasMesh = true;
+
+        SelectedMeshLodIndex = -1;
+        MeshLodLabels.Clear();
+        foreach (var lod in mesh.Lods)
+            MeshLodLabels.Add(lod.Label);
+        SelectedMeshLodIndex = 0;
+
+        RefreshSceneMetadata();
+        SceneVersion++;
+    }
+
+    private void AddMeshToSceneInternal(MeshPreviewData mesh, bool autoOpenPartsPanel)
+    {
+        var existing = SceneMeshes.FirstOrDefault(e => e.Id.Equals(mesh.AssetPath, StringComparison.OrdinalIgnoreCase));
+        if (existing != null)
+        {
+            existing.IsVisible = true;
+            CurrentMeshData = mesh;
+            SceneVersion++;
+            return;
+        }
+
+        AddSceneEntry(mesh);
+        CurrentMeshData = mesh;
+        HasMesh = true;
+
+        if (MeshLodLabels.Count == 0)
+        {
+            SelectedMeshLodIndex = -1;
+            foreach (var lod in mesh.Lods)
+                MeshLodLabels.Add(lod.Label);
+            SelectedMeshLodIndex = 0;
+        }
+
+        if (autoOpenPartsPanel && SceneMeshes.Count > 1)
+            ShowScenePartsPanel = true;
+
+        RefreshSceneMetadata();
+        SceneVersion++;
+    }
+
+    private void ClearSceneInternal()
+    {
+        DetachSceneEntries();
+        SceneMeshes.Clear();
+        HasMesh = false;
+        CurrentMeshData = null;
+        MeshLodLabels.Clear();
+        HasMeshBones = false;
+        OnPropertyChanged(nameof(ScenePartsHeader));
+        SceneVersion++;
+    }
+
+    private void AddSceneEntry(MeshPreviewData mesh)
+    {
+        var entry = new SceneMeshEntry { Mesh = mesh, IsVisible = true };
+        entry.PropertyChanged += OnSceneEntryPropertyChanged;
+        SceneMeshes.Add(entry);
+    }
+
+    private void DetachSceneEntries()
+    {
+        foreach (var entry in SceneMeshes)
+            entry.PropertyChanged -= OnSceneEntryPropertyChanged;
+    }
+
+    private void OnSceneEntryPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(SceneMeshEntry.IsVisible))
+        {
+            RefreshSceneMetadata();
+            SceneVersion++;
+        }
+    }
+
+    private void RefreshSceneMetadata()
+    {
+        OnPropertyChanged(nameof(ScenePartsHeader));
+        if (SceneMeshes.Count == 0)
+        {
+            MeshKindBadge = string.Empty;
+            MeshMaterialsBadge = string.Empty;
+            MeshBonesBadge = string.Empty;
+            HasMeshBones = false;
+            UpdateSelectedLodBadges();
+            return;
+        }
+
+        if (SceneMeshes.Count == 1)
+        {
+            var m = SceneMeshes[0].Mesh;
+            MeshKindBadge = m.MeshKind;
+            int texCount = m.Materials.Count(mat => mat.HasTexture);
+            MeshMaterialsBadge = texCount > 0 ? $"{m.Materials.Count} mat(s) • {texCount} tex" : $"{m.Materials.Count} mat(s)";
+            HasMeshBones = m.BoneCount > 0;
+            MeshBonesBadge = $"{m.BoneCount} bones";
+        }
+        else
+        {
+            MeshKindBadge = $"Scene ({SceneMeshes.Count} parts)";
+            int totalMats = SceneMeshes.Sum(e => e.Mesh.Materials.Count);
+            int totalTex = SceneMeshes.Sum(e => e.Mesh.Materials.Count(mat => mat.HasTexture));
+            MeshMaterialsBadge = totalTex > 0 ? $"{totalMats} mat(s) • {totalTex} tex" : $"{totalMats} mat(s)";
+            int maxBones = SceneMeshes.Max(e => e.Mesh.BoneCount);
+            HasMeshBones = maxBones > 0;
+            MeshBonesBadge = $"{maxBones} bones";
+        }
+
+        UpdateSelectedLodBadges();
+    }
+
+    private void UpdateSelectedLodBadges()
+    {
+        if (SceneMeshes.Count == 0)
+        {
+            MeshVerticesBadge = string.Empty;
+            MeshTrianglesBadge = string.Empty;
+            return;
+        }
+
+        int totalVerts = 0;
+        int totalTris = 0;
+        foreach (var entry in SceneMeshes)
+        {
+            if (!entry.IsVisible || entry.Mesh.Lods.Count == 0) continue;
+            int idx = Math.Clamp(SelectedMeshLodIndex, 0, entry.Mesh.Lods.Count - 1);
+            var lod = entry.Mesh.Lods[idx];
+            totalVerts += lod.VertexCount;
+            totalTris += lod.TriangleCount;
+        }
+
+        MeshVerticesBadge = $"{totalVerts:N0} verts";
+        MeshTrianglesBadge = $"{totalTris:N0} tris";
+    }
+
+    [RelayCommand]
+    private void RemoveScenePart(SceneMeshEntry? entry)
+    {
+        if (entry == null) return;
+        entry.PropertyChanged -= OnSceneEntryPropertyChanged;
+        SceneMeshes.Remove(entry);
+
+        if (SceneMeshes.Count == 0)
+        {
+            HasMesh = false;
+            CurrentMeshData = null;
+            MeshLodLabels.Clear();
+            ShowScenePartsPanel = false;
+        }
+        else
+        {
+            CurrentMeshData = SceneMeshes[^1].Mesh;
+        }
+
+        RefreshSceneMetadata();
+        SceneVersion++;
+    }
+
+    [RelayCommand]
+    private void ClearSceneParts()
+    {
+        ClearSceneInternal();
+        ShowScenePartsPanel = false;
+        StatusText = "Cleared 3D scene.";
+    }
+
+    [RelayCommand]
+    private void ToggleScenePartsPanel() => ShowScenePartsPanel = !ShowScenePartsPanel;
+
+    public async Task AppendAssetToSceneAsync(VirtualFileItem? item)
+    {
+        if (item == null || item.DeltaStatus == FileDeltaStatus.Removed) return;
+
+        IsBusy = true;
+        StatusText = $"Loading '{item.Name}' into 3D scene...";
+        try
+        {
+            var result = await _workspace.InspectAssetAsync(item);
+            if (result.Mesh == null || result.Mesh.Lods.Count == 0)
+            {
+                StatusText = $"'{item.Name}' does not contain a renderable StaticMesh or SkeletalMesh.";
+                return;
+            }
+
+            HasSelectedAsset = true;
+            if (SceneMeshes.Count == 0)
+            {
+                SetSingleMeshSceneInternal(result.Mesh);
+                ShowScenePartsPanel = true;
+            }
+            else
+            {
+                AddMeshToSceneInternal(result.Mesh, autoOpenPartsPanel: true);
+            }
+
+            SelectedInspectorTab = 2; // 3D Mesh
+            StatusText = $"Added '{result.Mesh.Name}' to 3D scene ({SceneMeshes.Count} part(s)).";
+            AddLog(StatusText);
+        }
+        catch (Exception ex)
+        {
+            StatusText = $"Failed to append mesh: {ex.Message}";
+            AddLog($"[ERROR] Append to 3D scene: {ex.Message}");
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    [RelayCommand]
+    private void ToggleMeshWireframeOverlay() => ShowMeshWireframeOverlay = !ShowMeshWireframeOverlay;
+
+    [RelayCommand]
+    private void ToggleMeshGrid() => ShowMeshGrid = !ShowMeshGrid;
+
+    public async Task ExportCurrentMeshAsync(string filePath, bool asPsk)
+    {
+        if (CurrentMeshData == null) return;
+        IsBusy = true;
+        var format = asPsk ? EMeshFormat.ActorX : EMeshFormat.Gltf2;
+        StatusText = $"Exporting 3D mesh ({(asPsk ? "PSK" : "glTF")})...";
+        try
+        {
+            var written = await _workspace.ExportMeshAsync(CurrentMeshData.AssetPath, filePath, format);
+            StatusText = written.Count == 1
+                ? $"Exported 3D mesh → {written[0]}"
+                : $"Exported {written.Count} mesh file(s) → {Path.GetDirectoryName(filePath)}";
+            AddLog(StatusText);
+        }
+        catch (Exception ex)
+        {
+            StatusText = $"Mesh export failed: {ex.Message}";
+            AddLog($"[ERROR] Mesh export: {ex.Message}");
+        }
+        finally
+        {
+            IsBusy = false;
+        }
     }
 
     private void RunSideBySideDiff(string left, string right)

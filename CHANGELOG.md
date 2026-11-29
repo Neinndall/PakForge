@@ -1,5 +1,24 @@
 >>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>
 
+PakForge | v1.1.0
+
+MINOR UPDATE
+This update introduces a native GPU-accelerated 3D Mesh Viewer for StaticMesh and SkeletalMesh assets with multi-part character scene composition, automatic Diffuse material texture resolution, alpha-cutout rendering, and direct glTF/GLB and ActorX PSK export.
+
+New Features
+  - 3D Mesh Viewer / Add a contextual GPU-accelerated 3D Mesh tab for StaticMesh and SkeletalMesh assets with orbit, pan, zoom, and double-click camera reset.
+  - Multi-Part 3D Scene / Add '+ Append' mode, right-click 'Add to 3D Scene' in the asset list, and a docked right-side Scene Parts panel to assemble modular characters (Body, Head, Legs, Accessories) with per-part visibility toggles and removal.
+  - Material & Texture Support / Automatically resolve material BaseColor/Diffuse textures across parent material layers with alpha-cutout support for hair, foliage, and masked materials.
+  - Shading & LOD Controls / Switch between Textured, Clay, Wireframe, and Normals shading modes, toggle Wireframe overlay and ground grid, and inspect individual mesh LOD levels.
+  - 3D Mesh Export / Export inspected StaticMesh and SkeletalMesh assets directly to .glb/.glTF and .psk/.pskx formats from the studio dock.
+
+Improvements
+  - Smart Inspector / Automatically open the 3D Mesh tab when clicking StaticMesh or SkeletalMesh assets and display live scene metrics (parts, vertices, triangles, materials/textures, and bone count).
+  - Asset List / Add a right-click context menu with quick actions to append meshes to the 3D scene or copy full and /Game paths.
+  - Automated Tests / Expand the unit test suite with coverage for 3D bounding box computation, coordinate conversion, wireframe edge generation, and multi-part scene bounds.
+
+>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>
+
 PakForge | v1.0.0.1
 
 HOTFIX UPDATE
@@ -15,11 +34,6 @@ Improvements
   - Asset Header / Upgrade the inspector header with a large color-coded asset icon tile, export class pills, breadcrumb path, size, and archive indicator.
   - Sidebar / Streamline the left activity rail to unique actions (Save Snapshot, Directory Diff, Reset Filters, Logs, Settings) without duplicate icons or divider clutter.
   - Comparison / Separate Directory/Profile comparison into its own Compare menu and show distinct SNAPSHOT DELTA (cyan) and DIRECTORY DIFF (purple) banners.
-
-Changes
-
-Bug Fixes
-
 	
 >>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>
 

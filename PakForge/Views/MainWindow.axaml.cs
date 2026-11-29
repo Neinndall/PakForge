@@ -203,6 +203,59 @@ public partial class MainWindow : Window
             await Vm.ExportCurrentTextureAsync(path, asDds: true);
     }
 
+    private void OnResetMeshCameraClick(object? sender, RoutedEventArgs e)
+    {
+        MeshViewport.ResetCamera();
+    }
+
+    private async void OnAddAssetTo3DSceneClick(object? sender, RoutedEventArgs e)
+    {
+        if (Vm?.SelectedFile == null) return;
+        await Vm.AppendAssetToSceneAsync(Vm.SelectedFile);
+    }
+
+    private async void OnExportGltfClick(object? sender, RoutedEventArgs e)
+    {
+        if (Vm?.CurrentMeshData == null) return;
+        var suggested = System.IO.Path.ChangeExtension(Vm.SelectedFile?.Name ?? Vm.CurrentMeshData.Name, ".glb");
+        var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        {
+            Title = "Export 3D Mesh as glTF / GLB",
+            SuggestedFileName = suggested,
+            DefaultExtension = "glb",
+            FileTypeChoices =
+            [
+                new FilePickerFileType("glTF Binary (.glb)") { Patterns = ["*.glb"] },
+                new FilePickerFileType("glTF (.gltf)") { Patterns = ["*.gltf"] }
+            ]
+        });
+
+        var path = file?.TryGetLocalPath();
+        if (!string.IsNullOrEmpty(path))
+            await Vm.ExportCurrentMeshAsync(path, asPsk: false);
+    }
+
+    private async void OnExportPskClick(object? sender, RoutedEventArgs e)
+    {
+        if (Vm?.CurrentMeshData == null) return;
+        var defaultExt = Vm.CurrentMeshData.MeshKind == "SkeletalMesh" ? "psk" : "pskx";
+        var suggested = System.IO.Path.ChangeExtension(Vm.SelectedFile?.Name ?? Vm.CurrentMeshData.Name, "." + defaultExt);
+        var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        {
+            Title = "Export 3D Mesh as ActorX (.psk / .pskx)",
+            SuggestedFileName = suggested,
+            DefaultExtension = defaultExt,
+            FileTypeChoices =
+            [
+                new FilePickerFileType("ActorX Mesh (.psk, .pskx)") { Patterns = ["*.psk", "*.pskx"] }
+            ]
+        });
+
+        var path = file?.TryGetLocalPath();
+        if (!string.IsNullOrEmpty(path))
+            await Vm.ExportCurrentMeshAsync(path, asPsk: true);
+    }
+
     private async void OnExportCsvClick(object? sender, RoutedEventArgs e)
     {
         if (Vm == null) return;
