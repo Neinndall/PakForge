@@ -256,15 +256,12 @@
             <TreeView.ItemTemplate>
               <TreeDataTemplate DataType="models:FolderNode" ItemsSource="{Binding Children}">
                 <Grid ColumnDefinitions="Auto,*,Auto" Margin="0,1">
-                  <Viewbox Grid.Column="0" Width="14" Height="14" Margin="0,0,7,0" VerticalAlignment="Center">
-                    <Canvas Width="24" Height="24">
-                      <Path Data="{Binding FolderIconGeometry}"
-                            Stroke="{Binding FolderIconColor}"
-                            StrokeThickness="1.8"
-                            StrokeJoin="Round"
-                            StrokeLineCap="Round" />
-                    </Canvas>
-                  </Viewbox>
+                  <Image Grid.Column="0"
+                         Source="{Binding FolderIcon}"
+                         Width="16"
+                         Height="16"
+                         Margin="0,0,7,0"
+                         VerticalAlignment="Center" />
                   <TextBlock Grid.Column="1" Text="{Binding Name}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Foreground="#E2E8F0" />
                   <TextBlock Grid.Column="2" Text="{Binding CountLabel}" FontSize="10" Foreground="#64748B" Margin="6,0,6,0" VerticalAlignment="Center" />
                 </Grid>
