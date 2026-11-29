@@ -3,14 +3,17 @@
 PakForge | v1.1.0.1
 
 HOTFIX UPDATE
-This hotfix adds one-click 'Go to Folder in Explorer' navigation, per-material slot visibility toggles in the 3D viewport, smarter material & VFX opacity resolution for stylized UE5 games, and fixes a layout overflow artifact when hiding the Asset List panel in Focus Mode.
+This hotfix adds one-click 'Go to Folder in Explorer' navigation, per-material slot visibility toggles in the 3D viewport, refined Unreal/FModel-style 3D camera controls, smarter material & VFX opacity resolution for stylized UE5 games, and fixes a layout overflow artifact when hiding the Asset List panel in Focus Mode.
 
 New Features
   - Go to Folder in Explorer / Right-click any asset in the Asset List (or click the Inspector folder breadcrumb) to automatically expand its full directory chain in the Explorer tree, scroll directly to the folder, and list all sibling files.
   - 3D Material Slot Visibility / Added a searchable Materials tab in the 3D right panel with per-slot eye toggles and All/None actions to hide or isolate stacked expressions, props, and VFX sections.
 
+Improvements
+  - 3D Camera Controls / Anchored LMB Orbit tightly to the model center with clean W/S and scroll-wheel zoom (preventing wide off-center crane swings), while RMB + WASD/QE provides smooth in-place Free-Look and free-fly navigation and MMB or Shift+RMB pans.
+
 Bug Fixes
-  - 3D Material Resolution / Prioritize author-assigned diffuse overrides over heuristic mask matches, ignore engine icon placeholders (AICON-*), and automatically hide zero-opacity translucent/additive VFX slots by default.
+  - 3D Material Resolution / Prioritize author-assigned diffuse overrides over heuristic mask matches, support layered diffuse parameters (_LayerTex01), ignore engine icon and solid placeholders (AICON-*, T_white, T_black), and automatically hide zero-opacity translucent/additive VFX slots by default.
   - Workspace Layout / Properly hide the Asset List panel when collapsed or in Focus Mode so the search box text no longer bleeds into the left activity rail.
 
 >>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>

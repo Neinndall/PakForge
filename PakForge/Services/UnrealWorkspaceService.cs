@@ -1654,7 +1654,8 @@ public sealed class UnrealWorkspaceService : IDisposable
 
         return name is "flatnormal" or "defaulttexture" or "defaultdiffuse" or "black" or "black_linear"
             or "white" or "white_linear" or "green_linear" or "blue" or "none" or "t_deafult_black_mask"
-            or "t_ev_blankwhite_01" or "t_base_n";
+            or "t_ev_blankwhite_01" or "t_base_n"
+            or "t_black" or "t_white" or "t_black_01" or "t_white_01";
     }
 
     private static UTexture2D? PickExplicitPrimaryDiffuse(IReadOnlyDictionary<string, UTexture> micTextures)
@@ -1868,7 +1869,8 @@ public sealed class UnrealWorkspaceService : IDisposable
             // Positive indicators (BaseColor / Diffuse / Albedo / BC)
             if (key.Contains("basecolor") || key.Contains("base_color") || key.Contains("albedo") || key.Contains("diffuse") || key == "bc" || key.EndsWith("_bc") || key.EndsWith("_d"))
                 score += 100;
-            else if (key.Contains("color") || key.Contains("maintex") || key.Contains("diff"))
+            else if (key.Contains("color") || key.Contains("maintex") || key.Contains("diff") ||
+                     key is "_layertex01" or "layertex01" or "layertex1" or "_layertex1")
                 score += 60;
 
             if (name.EndsWith("_bc") || name.Contains("_bc_") || name.EndsWith("_d") || name.Contains("_diffuse") || name.Contains("_basecolor") || name.Contains("_albedo"))
