@@ -3,7 +3,7 @@
 PakForge | v1.1.0
 
 MAJOR UPDATE
-This update introduces a native GPU-accelerated 3D World, Mesh & Animation Viewer for .umap levels, StaticMesh, SkeletalMesh, and Animation assets with full PBR material rendering, real-time directional soft shadows, 3D click selection, GPU skeletal skinning, a searchable Scene Hierarchy panel, a docked animation timeline, and centralized glTF/GLB, ActorX PSK, and PSA export.
+This major update transforms PakForge into a complete GPU-accelerated 3D World, Mesh & Animation Studio for Unreal Engine 4 & 5. Open full .umap levels, StaticMesh, SkeletalMesh, and Animation assets directly inside the IDE with physically based PBR rendering, 3072x3072 real-time soft shadows, live .umap Scene Lights, 3D click selection synced with a searchable Scene Hierarchy, GPU skeletal skinning with a docked Animation Timeline, Workspace Focus Mode, and centralized glTF/GLB, ActorX PSK, and PSA export.
 
 New Features
   - 3D World Viewer (.umap) / Open Unreal .umap levels directly in the 3D viewport with full actor placement, attachment hierarchies, instanced foliage/props, per-component material overrides, shared mesh/texture deduplication, and automatic framing on the main playable area.
