@@ -13,7 +13,7 @@ New Features
   - 3D Mesh Export / Export inspected StaticMesh and SkeletalMesh assets directly to .glb/.glTF and .psk/.pskx formats from the studio dock.
 
 Improvements
-  - Explorer Tree / Upgrade directory tree icons to multi-layer filled vector icons with semantic folder artwork (Config, Audio, Blueprints, Localization, Materials, Movies, Textures, Meshes, Maps, Effects, Animations, Data, Characters, and Plugins).
+  - Explorer Tree / Upgrade directory tree icons to multi-layer filled vector icons with semantic folder artwork (Config, Audio, Blueprints, Localization, Materials, Movies, Textures, Meshes, Maps, Effects, Animations, Data, Characters, and Plugins) and refine expand/collapse chevrons and row spacing for a tighter IDE layout.
   - Smart Inspector / Automatically open the 3D Mesh tab when clicking StaticMesh or SkeletalMesh assets and display live scene metrics (parts, vertices, triangles, materials/textures, and bone count).
   - Asset List / Add a right-click context menu with quick actions to append meshes to the 3D scene or copy full and /Game paths.
   - Automated Tests / Expand the unit test suite with coverage for 3D bounding box computation, coordinate conversion, wireframe edge generation, and multi-part scene bounds.

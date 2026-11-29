@@ -258,9 +258,9 @@
                 <Grid ColumnDefinitions="Auto,*,Auto" Margin="0,1">
                   <Image Grid.Column="0"
                          Source="{Binding FolderIcon}"
-                         Width="16"
-                         Height="16"
-                         Margin="0,0,7,0"
+                         Width="15"
+                         Height="15"
+                         Margin="0,0,5,0"
                          VerticalAlignment="Center" />
                   <TextBlock Grid.Column="1" Text="{Binding Name}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Foreground="#E2E8F0" />
                   <TextBlock Grid.Column="2" Text="{Binding CountLabel}" FontSize="10" Foreground="#64748B" Margin="6,0,6,0" VerticalAlignment="Center" />
