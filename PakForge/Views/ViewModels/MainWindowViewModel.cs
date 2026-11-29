@@ -752,21 +752,10 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         _inspectCts = new CancellationTokenSource();
         var ct = _inspectCts.Token;
 
-        HasSelectedAsset = true;
-        CurrentAssetTitle = item.Name;
-        int lastSlash = item.Path.LastIndexOf('/');
-        string parentDir = lastSlash > 0 ? item.Path[..lastSlash] : item.Path;
-        CurrentAssetBreadcrumb = parentDir.Replace("/", " › ");
-        CurrentAssetSizeText = item.SizeFormatted;
-        CurrentAssetArchive = item.ArchiveName;
-        CurrentAssetIconColor = item.IconColor;
-        CurrentAssetBadgeBg = item.BadgeBackground;
-        CurrentAssetIconGeometry = item.IconGeometry;
-        CurrentExportBadges.Clear();
-        CurrentExportBadges.Add(item.KindBadge);
-
         if (item.DeltaStatus == FileDeltaStatus.Removed)
         {
+            ApplyInspectorHeader(item);
+            HasSelectedAsset = true;
             JsonText = $"// This asset was REMOVED in the current patch.\n// Previous path: {item.Path}\n// Previous size: {item.SizeFormatted}\n// Previous container: {item.ArchiveName}";
             JsonDocumentUpdated?.Invoke(JsonText);
             HexText = "// Raw bytes unavailable — asset no longer exists in the mounted archives.";
@@ -782,12 +771,16 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             return;
         }
 
-        StatusText = $"Inspecting {item.Name}...";
+        bool isWorldAsset = item.Path.EndsWith(".umap", StringComparison.OrdinalIgnoreCase);
+        StatusText = isWorldAsset ? $"Loading 3D World {item.Name}..." : $"Inspecting {item.Name}...";
 
         try
         {
             var result = await _workspace.InspectAssetAsync(item, ct);
             ct.ThrowIfCancellationRequested();
+
+            ApplyInspectorHeader(item);
+            HasSelectedAsset = true;
 
             JsonText = result.JsonText;
             JsonDocumentUpdated?.Invoke(result.JsonText);
@@ -916,6 +909,21 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             StatusText = $"Inspect error: {ex.Message}";
             AddLog($"[ERROR] Inspecting {item.Path}: {ex.Message}");
         }
+    }
+
+    private void ApplyInspectorHeader(VirtualFileItem item)
+    {
+        CurrentAssetTitle = item.Name;
+        int lastSlash = item.Path.LastIndexOf('/');
+        string parentDir = lastSlash > 0 ? item.Path[..lastSlash] : item.Path;
+        CurrentAssetBreadcrumb = parentDir.Replace("/", " › ");
+        CurrentAssetSizeText = item.SizeFormatted;
+        CurrentAssetArchive = item.ArchiveName;
+        CurrentAssetIconColor = item.IconColor;
+        CurrentAssetBadgeBg = item.BadgeBackground;
+        CurrentAssetIconGeometry = item.IconGeometry;
+        CurrentExportBadges.Clear();
+        CurrentExportBadges.Add(item.KindBadge);
     }
 
     partial void OnSelectedChannelModeChanged(string value) => RefreshTextureBitmap();
