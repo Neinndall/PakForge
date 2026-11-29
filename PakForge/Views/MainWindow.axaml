@@ -303,19 +303,20 @@
             </StackPanel>
           </Border>
 
-          <!-- Virtualized Asset DataGrid -->
-          <DataGrid Grid.Row="2"
+          <!-- Virtualized Asset DataGrid (supports multi-select for batch 'Add to 3D Scene') -->
+          <DataGrid x:Name="AssetDataGrid"
+                    Grid.Row="2"
                     ItemsSource="{Binding FilteredFiles}"
                     SelectedItem="{Binding SelectedFile}"
                     IsReadOnly="True"
                     CanUserReorderColumns="True"
                     CanUserResizeColumns="True"
                     CanUserSortColumns="True"
-                    SelectionMode="Single"
+                    SelectionMode="Extended"
                     AutoGenerateColumns="False">
             <DataGrid.ContextMenu>
               <ContextMenu>
-                <MenuItem Header="Add to 3D Scene" Click="OnAddAssetTo3DSceneClick" />
+                <MenuItem Header="Add to 3D Scene (Meshes / Animations)" Click="OnAddAssetTo3DSceneClick" />
                 <Separator />
                 <MenuItem Header="Copy Path" Click="OnCopyPathClick" />
                 <MenuItem Header="Copy /Game Path" Click="OnCopyUePathClick" />
@@ -625,179 +626,360 @@
 
               <!-- TAB 3: STUDIO 3D MESH VIEWER (Contextual) -->
               <TabItem Header="3D Mesh" IsVisible="{Binding HasMesh}">
-                <Grid ColumnDefinitions="*,Auto" Background="#0A0E15">
-                  <!-- Main 3D Viewport -->
-                  <Grid Grid.Column="0">
-                    <ctrl:MeshViewportControl x:Name="MeshViewport"
-                                              MeshData="{Binding CurrentMeshData}"
-                                              SceneMeshes="{Binding SceneMeshes}"
-                                              SceneVersion="{Binding SceneVersion}"
-                                              SelectedLodIndex="{Binding SelectedMeshLodIndex}"
-                                              ShadingMode="{Binding SelectedMeshShadingMode}"
-                                              ShowWireframeOverlay="{Binding ShowMeshWireframeOverlay}"
-                                              ShowGrid="{Binding ShowMeshGrid}"
-                                              Exposure="{Binding MeshExposure}" />
+                <Grid RowDefinitions="*,Auto" Background="#0A0E15">
+                  <!-- Row 0: 3D Viewport + Docked Right Composer Panel -->
+                  <Grid Grid.Row="0" ColumnDefinitions="*,Auto">
+                    <!-- Main 3D Viewport -->
+                    <Grid Grid.Column="0">
+                      <ctrl:MeshViewportControl x:Name="MeshViewport"
+                                                MeshData="{Binding CurrentMeshData}"
+                                                SceneMeshes="{Binding SceneMeshes}"
+                                                SceneVersion="{Binding SceneVersion}"
+                                                SelectedLodIndex="{Binding SelectedMeshLodIndex}"
+                                                ShadingMode="{Binding SelectedMeshShadingMode}"
+                                                ShowWireframeOverlay="{Binding ShowMeshWireframeOverlay}"
+                                                ShowGrid="{Binding ShowMeshGrid}"
+                                                Exposure="{Binding MeshExposure}"
+                                                ActiveAnimation="{Binding ActiveAnimation}"
+                                                AnimationFrame="{Binding AnimationFrame}" />
 
-                    <!-- Floating Top-Left Metadata Pills + Compact Controls Hint -->
-                    <StackPanel Spacing="6" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="14,12" IsHitTestVisible="False">
-                      <StackPanel Orientation="Horizontal" Spacing="6">
-                        <Border Background="#D90B1018" BorderBrush="#243045" BorderThickness="1" CornerRadius="6" Padding="8,3">
-                          <TextBlock Text="{Binding MeshKindBadge}" FontSize="11" FontWeight="SemiBold" Foreground="#38BDF8" />
-                        </Border>
-                        <Border Background="#D90B1018" BorderBrush="#243045" BorderThickness="1" CornerRadius="6" Padding="8,3">
-                          <TextBlock Text="{Binding MeshVerticesBadge}" FontSize="11" FontWeight="SemiBold" Foreground="#F8FAFC" />
-                        </Border>
-                        <Border Background="#D90B1018" BorderBrush="#243045" BorderThickness="1" CornerRadius="6" Padding="8,3">
-                          <TextBlock Text="{Binding MeshTrianglesBadge}" FontSize="11" Foreground="#CBD5E1" />
-                        </Border>
-                        <Border Background="#D90B1018" BorderBrush="#243045" BorderThickness="1" CornerRadius="6" Padding="8,3">
-                          <TextBlock Text="{Binding MeshMaterialsBadge}" FontSize="11" Foreground="#94A3B8" />
-                        </Border>
-                        <Border Background="#D90B1018" BorderBrush="#243045" BorderThickness="1" CornerRadius="6" Padding="8,3" IsVisible="{Binding HasMeshBones}">
-                          <TextBlock Text="{Binding MeshBonesBadge}" FontSize="11" Foreground="#C084FC" />
-                        </Border>
-                      </StackPanel>
-                      <TextBlock Text="LMB Orbit  •  RMB Pan  •  Wheel Zoom  •  Double-Click Reset" FontSize="10.5" Foreground="#64748B" Margin="2,0,0,0" />
-                    </StackPanel>
-
-                    <!-- Floating Bottom-Center Studio Dock (auto-scales down only if narrow) -->
-                    <Viewbox StretchDirection="DownOnly"
-                             HorizontalAlignment="Center"
-                             VerticalAlignment="Bottom"
-                             Margin="12,0,12,14">
-                      <Border Background="#E60D131E"
-                              BorderBrush="#2A364B"
-                              BorderThickness="1"
-                              CornerRadius="10"
-                              Padding="10,6">
-                        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                          <ComboBox Width="98"
-                                    ItemsSource="{Binding MeshShadingModes}"
-                                    SelectedItem="{Binding SelectedMeshShadingMode}"
-                                    ToolTip.Tip="Shading mode" />
-                          <ComboBox Width="138"
-                                    ItemsSource="{Binding MeshLodLabels}"
-                                    SelectedIndex="{Binding SelectedMeshLodIndex}"
-                                    ToolTip.Tip="Select mesh LOD" />
-                          <Border Width="1" Height="18" Background="#243045" Margin="2,0" />
-                          <ToggleButton Content="Wire"
-                                        IsChecked="{Binding ShowMeshWireframeOverlay}"
-                                        Padding="7,4"
-                                        FontSize="11.5"
-                                        ToolTip.Tip="Toggle wireframe overlay" />
-                          <ToggleButton Content="Grid"
-                                        IsChecked="{Binding ShowMeshGrid}"
-                                        Padding="7,4"
-                                        FontSize="11.5"
-                                        ToolTip.Tip="Toggle ground grid" />
-                          <ToggleButton Content="+ Append"
-                                        IsChecked="{Binding IsMeshAppendMode}"
-                                        Padding="7,4"
-                                        FontSize="11.5"
-                                        ToolTip.Tip="When enabled, clicking another mesh adds it to the current 3D scene (Head + Body + Legs)" />
-                          <ToggleButton Content="Parts"
-                                        IsChecked="{Binding ShowScenePartsPanel}"
-                                        Padding="7,4"
-                                        FontSize="11.5"
-                                        ToolTip.Tip="Show/hide docked Scene Parts panel" />
-                          <Button Classes="ghost" Content="Reset" Click="OnResetMeshCameraClick" Padding="7,4" FontSize="11.5" ToolTip.Tip="Reset camera framing" />
-                          <Border Width="1" Height="18" Background="#243045" Margin="2,0" />
-                          <Button Classes="accent" Content="Export .glb" Click="OnExportGltfClick" Padding="9,4" />
-                          <Button Classes="subtle" Content=".psk" Click="OnExportPskClick" Padding="8,4" />
+                      <!-- Floating Top-Left Metadata Pills + Compact Controls Hint -->
+                      <StackPanel Spacing="6" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="14,12" IsHitTestVisible="False">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                          <Border Background="#D90B1018" BorderBrush="#243045" BorderThickness="1" CornerRadius="6" Padding="8,3">
+                            <TextBlock Text="{Binding MeshKindBadge}" FontSize="11" FontWeight="SemiBold" Foreground="#38BDF8" />
+                          </Border>
+                          <Border Background="#D90B1018" BorderBrush="#243045" BorderThickness="1" CornerRadius="6" Padding="8,3">
+                            <TextBlock Text="{Binding MeshVerticesBadge}" FontSize="11" FontWeight="SemiBold" Foreground="#F8FAFC" />
+                          </Border>
+                          <Border Background="#D90B1018" BorderBrush="#243045" BorderThickness="1" CornerRadius="6" Padding="8,3">
+                            <TextBlock Text="{Binding MeshTrianglesBadge}" FontSize="11" Foreground="#CBD5E1" />
+                          </Border>
+                          <Border Background="#D90B1018" BorderBrush="#243045" BorderThickness="1" CornerRadius="6" Padding="8,3">
+                            <TextBlock Text="{Binding MeshMaterialsBadge}" FontSize="11" Foreground="#94A3B8" />
+                          </Border>
+                          <Border Background="#D90B1018" BorderBrush="#243045" BorderThickness="1" CornerRadius="6" Padding="8,3" IsVisible="{Binding HasMeshBones}">
+                            <TextBlock Text="{Binding MeshBonesBadge}" FontSize="11" Foreground="#C084FC" />
+                          </Border>
                         </StackPanel>
-                      </Border>
-                    </Viewbox>
-                  </Grid>
+                        <TextBlock Text="LMB Orbit  •  RMB Pan  •  Wheel Zoom  •  Double-Click Reset" FontSize="10.5" Foreground="#64748B" Margin="2,0,0,0" />
+                      </StackPanel>
 
-                  <!-- Docked Right Panel: Scene Parts Composer -->
-                  <Border Grid.Column="1"
-                          Width="230"
-                          Background="#0E131B"
-                          BorderBrush="#1C2433"
-                          BorderThickness="1,0,0,0"
-                          IsVisible="{Binding ShowScenePartsPanel}">
-                    <Grid RowDefinitions="Auto,*,Auto">
-                      <Border Grid.Row="0" Background="#0B0F16" BorderBrush="#1C2433" BorderThickness="0,0,0,1" Padding="10,8">
-                        <Grid ColumnDefinitions="*,Auto,Auto">
-                          <TextBlock Grid.Column="0"
-                                     Text="{Binding ScenePartsHeader}"
-                                     FontSize="10.5"
-                                     FontWeight="Bold"
-                                     LetterSpacing="0.8"
-                                     Foreground="#94A3B8"
-                                     VerticalAlignment="Center" />
-                          <Button Grid.Column="1"
-                                  Classes="ghost"
-                                  Content="Clear"
-                                  Command="{Binding ClearScenePartsCommand}"
-                                  FontSize="10.5"
-                                  Padding="6,2"
-                                  Margin="0,0,2,0" />
-                          <Button Grid.Column="2"
-                                  Classes="ghost"
-                                  Content="✕"
-                                  Command="{Binding ToggleScenePartsPanelCommand}"
-                                  FontSize="11"
-                                  Padding="5,2" />
-                        </Grid>
-                      </Border>
+                      <!-- Floating Bottom-Center Studio Dock (clean single pill with centralized Export menu) -->
+                      <Viewbox StretchDirection="DownOnly"
+                               HorizontalAlignment="Center"
+                               VerticalAlignment="Bottom"
+                               Margin="12,0,12,14">
+                        <Border Background="#E60D131E"
+                                BorderBrush="#2A364B"
+                                BorderThickness="1"
+                                CornerRadius="10"
+                                Padding="10,6">
+                          <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                            <ComboBox Width="96"
+                                      ItemsSource="{Binding MeshShadingModes}"
+                                      SelectedItem="{Binding SelectedMeshShadingMode}"
+                                      ToolTip.Tip="Shading mode" />
+                            <ComboBox Width="136"
+                                      ItemsSource="{Binding MeshLodLabels}"
+                                      SelectedIndex="{Binding SelectedMeshLodIndex}"
+                                      ToolTip.Tip="Select mesh LOD" />
+                            <Border Width="1" Height="18" Background="#243045" Margin="2,0" />
+                            <ToggleButton Content="Wire"
+                                          IsChecked="{Binding ShowMeshWireframeOverlay}"
+                                          Padding="7,4"
+                                          FontSize="11.5"
+                                          ToolTip.Tip="Toggle wireframe overlay" />
+                            <ToggleButton Content="Grid"
+                                          IsChecked="{Binding ShowMeshGrid}"
+                                          Padding="7,4"
+                                          FontSize="11.5"
+                                          ToolTip.Tip="Toggle ground grid" />
+                            <ToggleButton Content="+ Append"
+                                          IsChecked="{Binding IsMeshAppendMode}"
+                                          Padding="7,4"
+                                          FontSize="11.5"
+                                          ToolTip.Tip="When enabled, clicking another mesh adds it to the current 3D scene (Head + Body + Legs)" />
+                            <ToggleButton Content="Parts"
+                                          IsChecked="{Binding ShowScenePartsPanel}"
+                                          Padding="7,4"
+                                          FontSize="11.5"
+                                          ToolTip.Tip="Show/hide docked Scene Parts &amp; Animations panel" />
+                            <Button Classes="ghost" Content="Reset" Click="OnResetMeshCameraClick" Padding="7,4" FontSize="11.5" ToolTip.Tip="Reset camera framing" />
+                            <Border Width="1" Height="18" Background="#243045" Margin="2,0" />
+                            <!-- Centralized 3D Export Flyout (.glb, .psk/.pskx, .psa) -->
+                            <Button Classes="accent" Padding="10,4" ToolTip.Tip="Export 3D mesh or active animation">
+                              <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                <TextBlock Text="Export" FontSize="11.5" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                <TextBlock Text="▾" FontSize="10" Opacity="0.85" VerticalAlignment="Center" />
+                              </StackPanel>
+                              <Button.Flyout>
+                                <MenuFlyout Placement="TopEdgeAlignedRight">
+                                  <MenuItem Header="Export Mesh as glTF Binary (.glb)" Click="OnExportGltfClick" />
+                                  <MenuItem Header="Export Mesh as ActorX (.psk / .pskx)" Click="OnExportPskClick" />
+                                  <Separator IsVisible="{Binding HasActiveAnimation}" />
+                                  <MenuItem Header="Export Active Animation (.psa)" Click="OnExportPsaClick" IsVisible="{Binding HasActiveAnimation}" />
+                                </MenuFlyout>
+                              </Button.Flyout>
+                            </Button>
+                          </StackPanel>
+                        </Border>
+                      </Viewbox>
+                    </Grid>
 
-                      <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
-                        <ItemsControl ItemsSource="{Binding SceneMeshes}" Margin="6,6">
-                          <ItemsControl.ItemTemplate>
-                            <DataTemplate DataType="models:SceneMeshEntry">
-                              <Border Background="#111722"
-                                      BorderBrush="#1C2433"
-                                      BorderThickness="1"
-                                      CornerRadius="6"
-                                      Padding="8,6"
-                                      Margin="0,0,0,5">
-                                <Grid ColumnDefinitions="Auto,*,Auto">
-                                  <CheckBox Grid.Column="0"
-                                            IsChecked="{Binding IsVisible}"
-                                            VerticalAlignment="Center"
-                                            Margin="0,0,6,0"
-                                            ToolTip.Tip="Show / hide part" />
-                                  <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center" Margin="0,0,4,0">
-                                    <TextBlock Text="{Binding Name}"
-                                               FontSize="11.5"
-                                               FontWeight="SemiBold"
-                                               Foreground="#E2E8F0"
-                                               TextTrimming="CharacterEllipsis"
-                                               ToolTip.Tip="{Binding Id}" />
-                                    <TextBlock Text="{Binding SummaryText}"
-                                               FontSize="10"
-                                               Foreground="#64748B" />
-                                  </StackPanel>
-                                  <Button Grid.Column="2"
+                    <!-- Docked Right Panel: Scene Parts & Animations Composer -->
+                    <Border Grid.Column="1"
+                            Width="240"
+                            Background="#0E131B"
+                            BorderBrush="#1C2433"
+                            BorderThickness="1,0,0,0"
+                            IsVisible="{Binding ShowScenePartsPanel}">
+                      <Grid RowDefinitions="Auto,*,Auto">
+                        <Border Grid.Row="0" Background="#0B0F16" BorderBrush="#1C2433" BorderThickness="0,0,0,1" Padding="10,8">
+                          <Grid ColumnDefinitions="*,Auto,Auto">
+                            <TextBlock Grid.Column="0"
+                                       Text="{Binding ScenePartsHeader}"
+                                       FontSize="10.5"
+                                       FontWeight="Bold"
+                                       LetterSpacing="0.8"
+                                       Foreground="#94A3B8"
+                                       VerticalAlignment="Center" />
+                            <Button Grid.Column="1"
+                                    Classes="ghost"
+                                    Content="Clear"
+                                    Command="{Binding ClearScenePartsCommand}"
+                                    FontSize="10.5"
+                                    Padding="6,2"
+                                    Margin="0,0,2,0" />
+                            <Button Grid.Column="2"
+                                    Classes="ghost"
+                                    Content="✕"
+                                    Command="{Binding ToggleScenePartsPanelCommand}"
+                                    FontSize="11"
+                                    Padding="5,2" />
+                          </Grid>
+                        </Border>
+
+                        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+                          <StackPanel>
+                            <ItemsControl ItemsSource="{Binding SceneMeshes}" Margin="6,6">
+                              <ItemsControl.ItemTemplate>
+                                <DataTemplate DataType="models:SceneMeshEntry">
+                                  <Border Background="#111722"
+                                          BorderBrush="#1C2433"
+                                          BorderThickness="1"
+                                          CornerRadius="6"
+                                          Padding="8,6"
+                                          Margin="0,0,0,5">
+                                    <Grid ColumnDefinitions="Auto,*,Auto">
+                                      <CheckBox Grid.Column="0"
+                                                IsChecked="{Binding IsVisible}"
+                                                VerticalAlignment="Center"
+                                                Margin="0,0,6,0"
+                                                ToolTip.Tip="Show / hide part" />
+                                      <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center" Margin="0,0,4,0">
+                                        <TextBlock Text="{Binding Name}"
+                                                   FontSize="11.5"
+                                                   FontWeight="SemiBold"
+                                                   Foreground="#E2E8F0"
+                                                   TextTrimming="CharacterEllipsis"
+                                                   ToolTip.Tip="{Binding Id}" />
+                                        <TextBlock Text="{Binding SummaryText}"
+                                                   FontSize="10"
+                                                   Foreground="#64748B" />
+                                      </StackPanel>
+                                      <Button Grid.Column="2"
+                                              Classes="ghost"
+                                              Content="✕"
+                                              FontSize="10.5"
+                                              Padding="5,2"
+                                              VerticalAlignment="Center"
+                                              ToolTip.Tip="Remove part from scene"
+                                              Command="{Binding $parent[Window].DataContext.RemoveScenePartCommand}"
+                                              CommandParameter="{Binding}" />
+                                    </Grid>
+                                  </Border>
+                                </DataTemplate>
+                              </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+
+                            <!-- Queued Animations Section -->
+                            <StackPanel IsVisible="{Binding HasSceneAnimations}" Margin="0,4,0,0">
+                              <Border Background="#0B0F16" BorderBrush="#1C2433" BorderThickness="0,1,0,1" Padding="10,6">
+                                <Grid ColumnDefinitions="*,Auto">
+                                  <TextBlock Grid.Column="0"
+                                             Text="{Binding SceneAnimationsHeader}"
+                                             FontSize="10"
+                                             FontWeight="Bold"
+                                             LetterSpacing="0.8"
+                                             Foreground="#C084FC"
+                                             VerticalAlignment="Center" />
+                                  <Button Grid.Column="1"
                                           Classes="ghost"
-                                          Content="✕"
-                                          FontSize="10.5"
-                                          Padding="5,2"
-                                          VerticalAlignment="Center"
-                                          ToolTip.Tip="Remove part from scene"
-                                          Command="{Binding $parent[Window].DataContext.RemoveScenePartCommand}"
-                                          CommandParameter="{Binding}" />
+                                          Content="Clear"
+                                          Command="{Binding ClearSceneAnimationsCommand}"
+                                          FontSize="10"
+                                          Padding="5,1.5" />
                                 </Grid>
                               </Border>
-                            </DataTemplate>
-                          </ItemsControl.ItemTemplate>
-                        </ItemsControl>
-                      </ScrollViewer>
+                              <ItemsControl ItemsSource="{Binding SceneAnimations}" Margin="6,6">
+                                <ItemsControl.ItemTemplate>
+                                  <DataTemplate DataType="models:SceneAnimationEntry">
+                                    <Border Background="{Binding RowBackground}"
+                                            BorderBrush="{Binding RowBorderBrush}"
+                                            BorderThickness="1"
+                                            CornerRadius="6"
+                                            Padding="6,5"
+                                            Margin="0,0,0,5">
+                                      <Grid ColumnDefinitions="Auto,*,Auto">
+                                        <TextBlock Grid.Column="0"
+                                                   Text="{Binding IndicatorText}"
+                                                   Foreground="{Binding IndicatorColor}"
+                                                   FontSize="10"
+                                                   VerticalAlignment="Center"
+                                                   Margin="3,0,5,0" />
+                                        <Button Grid.Column="1"
+                                                Classes="ghost"
+                                                HorizontalAlignment="Stretch"
+                                                HorizontalContentAlignment="Left"
+                                                Padding="3,2"
+                                                Command="{Binding $parent[Window].DataContext.SelectSceneAnimationCommand}"
+                                                CommandParameter="{Binding}">
+                                          <StackPanel Spacing="1">
+                                            <TextBlock Text="{Binding Name}"
+                                                       FontSize="11"
+                                                       FontWeight="SemiBold"
+                                                       Foreground="{Binding TitleForeground}"
+                                                       TextTrimming="CharacterEllipsis"
+                                                       ToolTip.Tip="{Binding Id}" />
+                                            <TextBlock Text="{Binding SummaryText}"
+                                                       FontSize="9.5"
+                                                       Foreground="#94A3B8" />
+                                          </StackPanel>
+                                        </Button>
+                                        <Button Grid.Column="2"
+                                                Classes="ghost"
+                                                Content="✕"
+                                                FontSize="10"
+                                                Padding="5,2"
+                                                VerticalAlignment="Center"
+                                                ToolTip.Tip="Remove animation"
+                                                Command="{Binding $parent[Window].DataContext.RemoveSceneAnimationCommand}"
+                                                CommandParameter="{Binding}" />
+                                      </Grid>
+                                    </Border>
+                                  </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                              </ItemsControl>
+                            </StackPanel>
+                          </StackPanel>
+                        </ScrollViewer>
 
-                      <Border Grid.Row="2" Background="#0B0F16" BorderBrush="#1C2433" BorderThickness="0,1,0,0" Padding="10,8">
-                        <StackPanel Spacing="6">
-                          <Grid ColumnDefinitions="*,Auto">
-                            <TextBlock Grid.Column="0" Text="EXPOSURE" FontSize="10" FontWeight="Bold" LetterSpacing="0.8" Foreground="#64748B" VerticalAlignment="Center" />
-                            <TextBlock Grid.Column="1" Text="{Binding MeshExposureLabel}" FontSize="10.5" FontWeight="SemiBold" Foreground="#38BDF8" VerticalAlignment="Center" />
-                          </Grid>
-                          <Slider Minimum="0.4" Maximum="2.0" Value="{Binding MeshExposure}" TickFrequency="0.1" />
-                          <TextBlock Text="Tip: Enable '+ Append' or right-click any mesh → Add to 3D Scene to combine Body, Head &amp; Legs."
-                                     FontSize="10"
-                                     Foreground="#64748B"
-                                     TextWrapping="Wrap" />
-                        </StackPanel>
-                      </Border>
+                        <Border Grid.Row="2" Background="#0B0F16" BorderBrush="#1C2433" BorderThickness="0,1,0,0" Padding="10,8">
+                          <StackPanel Spacing="6">
+                            <Grid ColumnDefinitions="*,Auto">
+                              <TextBlock Grid.Column="0" Text="EXPOSURE" FontSize="10" FontWeight="Bold" LetterSpacing="0.8" Foreground="#64748B" VerticalAlignment="Center" />
+                              <TextBlock Grid.Column="1" Text="{Binding MeshExposureLabel}" FontSize="10.5" FontWeight="SemiBold" Foreground="#38BDF8" VerticalAlignment="Center" />
+                            </Grid>
+                            <Slider Minimum="0.4" Maximum="2.0" Value="{Binding MeshExposure}" TickFrequency="0.1" />
+                            <TextBlock Text="Tip: Select multiple meshes or animations → right-click → Add to 3D Scene."
+                                       FontSize="10"
+                                       Foreground="#64748B"
+                                       TextWrapping="Wrap" />
+                          </StackPanel>
+                        </Border>
+                      </Grid>
+                    </Border>
+                  </Grid>
+
+                  <!-- Row 1: Docked Edge-to-Edge Animation Timeline Strip (visible when an animation is active) -->
+                  <Border Grid.Row="1"
+                          Background="#0B0F17"
+                          BorderBrush="#1C2433"
+                          BorderThickness="0,1,0,0"
+                          Padding="14,7,14,8"
+                          IsVisible="{Binding HasActiveAnimation}">
+                    <Grid ColumnDefinitions="Auto,*,Auto" VerticalAlignment="Center">
+                      <!-- Left: Transport Controls Capsule -->
+                      <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="6" Margin="0,0,14,0" VerticalAlignment="Center">
+                        <Border Background="#070A10" BorderBrush="#1E293B" BorderThickness="1" CornerRadius="7" Padding="3">
+                          <StackPanel Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+                            <Button Classes="ghost"
+                                    Content="⏮"
+                                    Command="{Binding JumpAnimationStartCommand}"
+                                    Padding="6,3"
+                                    FontSize="11"
+                                    ToolTip.Tip="Jump to first frame" />
+                            <Button Classes="ghost"
+                                    Content="‹"
+                                    Command="{Binding StepAnimationPrevFrameCommand}"
+                                    Padding="7,3"
+                                    FontSize="13"
+                                    ToolTip.Tip="Previous frame (-1)" />
+                            <Button Classes="accent"
+                                    Content="{Binding PlayPauseLabel}"
+                                    Command="{Binding ToggleAnimationPlayCommand}"
+                                    Width="32"
+                                    Padding="0,3"
+                                    FontSize="12"
+                                    ToolTip.Tip="Play / Pause animation" />
+                            <Button Classes="ghost"
+                                    Content="›"
+                                    Command="{Binding StepAnimationNextFrameCommand}"
+                                    Padding="7,3"
+                                    FontSize="13"
+                                    ToolTip.Tip="Next frame (+1)" />
+                          </StackPanel>
+                        </Border>
+                        <ToggleButton Content="Loop"
+                                      IsChecked="{Binding IsAnimationLooping}"
+                                      Padding="8,4"
+                                      FontSize="11"
+                                      ToolTip.Tip="Toggle loop playback" />
+                      </StackPanel>
+
+                      <!-- Center: Active Animation Title + Monospace Timecode + Wide Precision Scrubber -->
+                      <Grid Grid.Column="1" RowDefinitions="Auto,Auto" Margin="0,0,14,0" VerticalAlignment="Center">
+                        <Grid Grid.Row="0" ColumnDefinitions="Auto,*,Auto" Margin="0,0,0,2">
+                          <Border Grid.Column="0" Background="#1E1B4B" BorderBrush="#4C1D95" BorderThickness="1" CornerRadius="4" Padding="5,1" Margin="0,0,8,0" VerticalAlignment="Center">
+                            <TextBlock Text="ANIM" FontSize="9" FontWeight="Bold" Foreground="#C084FC" />
+                          </Border>
+                          <TextBlock Grid.Column="1"
+                                     Text="{Binding ActiveAnimationName}"
+                                     FontSize="11.5"
+                                     FontWeight="SemiBold"
+                                     Foreground="#F8FAFC"
+                                     TextTrimming="CharacterEllipsis"
+                                     VerticalAlignment="Center"
+                                     Margin="0,0,10,0" />
+                          <TextBlock Grid.Column="2"
+                                     Text="{Binding AnimationTimeLabel}"
+                                     FontFamily="Cascadia Mono, Consolas, monospace"
+                                     FontSize="10.5"
+                                     Foreground="#94A3B8"
+                                     VerticalAlignment="Center" />
+                        </Grid>
+                        <Slider Grid.Row="1"
+                                Minimum="0"
+                                Maximum="{Binding AnimationMaxFrame}"
+                                Value="{Binding AnimationFrame}"
+                                VerticalAlignment="Center" />
+                      </Grid>
+
+                      <!-- Right: Playback Speed + Bind Pose Reset -->
+                      <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                        <ComboBox Width="68"
+                                  ItemsSource="{Binding AnimationSpeeds}"
+                                  SelectedItem="{Binding AnimationSpeed}"
+                                  FontSize="11"
+                                  ToolTip.Tip="Playback speed multiplier" />
+                        <Button Classes="subtle"
+                                Content="Bind Pose"
+                                Command="{Binding StopAndResetPoseCommand}"
+                                Padding="9,4"
+                                FontSize="11"
+                                ToolTip.Tip="Stop animation and return to Bind Pose" />
+                      </StackPanel>
                     </Grid>
                   </Border>
                 </Grid>

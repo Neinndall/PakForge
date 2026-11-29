@@ -121,4 +121,123 @@ public class MeshModelsTests
         Assert.Equal(new Vector3(0f, 90f, 0f), center);
         Assert.True(radius > 93f && radius < 94f);
     }
+
+    [Fact]
+    public void AnimationTrackData_InterpolatesPositionAndRotationBetweenFrames()
+    {
+        var track = new AnimationTrackData
+        {
+            BoneName = "root",
+            PositionsUe = [new Vector3(0, 0, 0), new Vector3(10, 20, 30)],
+            RotationsUe = [Quaternion.Identity, Quaternion.CreateFromAxisAngle(Vector3.UnitZ, MathF.PI / 2f)],
+            ScalesUe = [Vector3.One, new Vector3(2, 2, 2)]
+        };
+
+        var (pos, rot, scale) = track.Sample(0.5f, Vector3.Zero, Quaternion.Identity, Vector3.One);
+
+        Assert.Equal(5f, pos.X, 2);
+        Assert.Equal(10f, pos.Y, 2);
+        Assert.Equal(15f, pos.Z, 2);
+        Assert.Equal(1.5f, scale.X, 2);
+        Assert.True(MathF.Abs(rot.Length() - 1f) < 0.001f);
+    }
+
+    [Fact]
+    public void ComputeSkinMatricesOpenGl_ReturnsIdentityForBindPose()
+    {
+        var bindGlobal = Matrix4x4.CreateTranslation(0, 0, 100);
+        Matrix4x4.Invert(bindGlobal, out var invBind);
+
+        var mesh = new MeshPreviewData
+        {
+            Name = "TestSkel",
+            AssetPath = "Content/TestSkel.uasset",
+            MeshKind = "SkeletalMesh",
+            BoneCount = 1,
+            Bones =
+            [
+                new MeshBoneData
+                {
+                    Index = 0,
+                    Name = "root",
+                    ParentIndex = -1,
+                    BindPositionUe = new Vector3(0, 0, 100),
+                    BindRotationUe = Quaternion.Identity,
+                    BindScaleUe = Vector3.One,
+                    InverseBindUe = invBind
+                }
+            ],
+            Lods = [],
+            Materials = [],
+            BoundsMin = Vector3.Zero,
+            BoundsMax = Vector3.One,
+            BoundsCenter = Vector3.Zero,
+            BoundsRadius = 1f
+        };
+
+        var mats = mesh.ComputeSkinMatricesOpenGl(null, 0f);
+        Assert.Single(mats);
+        Assert.Equal(Matrix4x4.Identity, mats[0]);
+    }
+
+    [Fact]
+    public void ComputeSkinMatricesOpenGl_MapsUnrealZDeltaToOpenGlYDelta()
+    {
+        var bindPos = new Vector3(0, 0, 100);
+        Matrix4x4.Invert(Matrix4x4.CreateTranslation(bindPos), out var invBind);
+
+        var mesh = new MeshPreviewData
+        {
+            Name = "TestSkel",
+            AssetPath = "Content/TestSkel.uasset",
+            MeshKind = "SkeletalMesh",
+            BoneCount = 1,
+            Bones =
+            [
+                new MeshBoneData
+                {
+                    Index = 0,
+                    Name = "root",
+                    ParentIndex = -1,
+                    BindPositionUe = bindPos,
+                    BindRotationUe = Quaternion.Identity,
+                    BindScaleUe = Vector3.One,
+                    InverseBindUe = invBind
+                }
+            ],
+            Lods = [],
+            Materials = [],
+            BoundsMin = Vector3.Zero,
+            BoundsMax = Vector3.One,
+            BoundsCenter = Vector3.Zero,
+            BoundsRadius = 1f
+        };
+
+        var clip = new AnimationClipData
+        {
+            Name = "Jump",
+            AssetPath = "Content/Jump.uasset",
+            FrameCount = 2,
+            FrameRate = 30f,
+            Duration = 1f / 30f,
+            TracksByBone = new Dictionary<string, AnimationTrackData>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["root"] = new AnimationTrackData
+                {
+                    BoneName = "root",
+                    PositionsUe = [bindPos, new Vector3(0, 0, 125)],
+                    RotationsUe = [Quaternion.Identity],
+                    ScalesUe = [Vector3.One]
+                }
+            }
+        };
+
+        var mats = mesh.ComputeSkinMatricesOpenGl(clip, 1f);
+        var vertGl = MeshPreviewData.UnrealPositionToOpenGl(0, 0, 100); // (0, 100, 0)
+        var skinnedGl = Vector3.Transform(vertGl, mats[0]);
+
+        Assert.Equal(0f, skinnedGl.X, 2);
+        Assert.Equal(125f, skinnedGl.Y, 2); // +25 in UE Z became +25 in OpenGL Y
+        Assert.Equal(0f, skinnedGl.Z, 2);
+    }
 }

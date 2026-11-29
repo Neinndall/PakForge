@@ -15,7 +15,11 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <AvaloniaResource Include="Resources\**" />
+    <AvaloniaResource Include="Resources\**" Exclude="Resources\Natives\**" />
+    <Content Include="Resources\Natives\*.dll" Condition="Exists('Resources\Natives')">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <Link>%(Filename)%(Extension)</Link>
+    </Content>
   </ItemGroup>
 
   <ItemGroup>

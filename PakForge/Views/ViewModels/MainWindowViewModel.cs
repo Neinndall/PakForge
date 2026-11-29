@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -8,6 +9,7 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using Avalonia.Media.Imaging;
+using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using CUE4Parse_Conversion.Options;
@@ -154,6 +156,59 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     [ObservableProperty] private bool _showMeshWireframeOverlay;
     [ObservableProperty] private bool _showMeshGrid = true;
 
+    // 3D Animation Playback State
+    public ObservableCollection<SceneAnimationEntry> SceneAnimations { get; } = [];
+    [ObservableProperty] private AnimationClipData? _activeAnimation;
+    [ObservableProperty] private bool _hasActiveAnimation;
+    [ObservableProperty] private bool _isAnimationPlaying;
+    [ObservableProperty] private bool _isAnimationLooping = true;
+    [ObservableProperty] private double _animationFrame;
+    [ObservableProperty] private double _animationMaxFrame = 1.0;
+    [ObservableProperty] private double _animationSpeed = 1.0;
+    public IReadOnlyList<double> AnimationSpeeds { get; } = [0.25, 0.5, 1.0, 1.5, 2.0];
+    public string SceneAnimationsHeader => $"ANIMATIONS ({SceneAnimations.Count})";
+    public bool HasSceneAnimations => SceneAnimations.Count > 0;
+    public string ActiveAnimationName => ActiveAnimation?.Name ?? "Bind Pose";
+    public string PlayPauseLabel => IsAnimationPlaying ? "⏸" : "▶";
+    public string AnimationTimeLabel
+    {
+        get
+        {
+            if (ActiveAnimation == null) return string.Empty;
+            float fps = Math.Max(ActiveAnimation.FrameRate, 1f);
+            double curSec = AnimationFrame / fps;
+            int curFrame = (int)Math.Round(AnimationFrame);
+            return $"{curSec:0.00}s / {ActiveAnimation.Duration:0.00}s  •  Frame {curFrame} / {Math.Max(0, ActiveAnimation.FrameCount - 1)}  •  {fps:0.#} fps";
+        }
+    }
+
+    private readonly DispatcherTimer _animTimer;
+    private readonly Stopwatch _animStopwatch = new();
+
+    partial void OnAnimationFrameChanged(double value) => OnPropertyChanged(nameof(AnimationTimeLabel));
+    partial void OnIsAnimationPlayingChanged(bool value)
+    {
+        OnPropertyChanged(nameof(PlayPauseLabel));
+        if (value && ActiveAnimation != null)
+        {
+            _animStopwatch.Restart();
+            _animTimer.Start();
+        }
+        else
+        {
+            _animTimer.Stop();
+            _animStopwatch.Reset();
+        }
+    }
+
+    partial void OnActiveAnimationChanged(AnimationClipData? value)
+    {
+        HasActiveAnimation = value != null;
+        AnimationMaxFrame = value != null ? Math.Max(1.0, value.FrameCount - 1) : 1.0;
+        OnPropertyChanged(nameof(ActiveAnimationName));
+        OnPropertyChanged(nameof(AnimationTimeLabel));
+    }
+
     // DataTable / StringTable State
     [ObservableProperty] private bool _hasTable;
     [ObservableProperty] private string _tableInfo = "No DataTable or StringTable in selected asset.";
@@ -187,6 +242,9 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
     public MainWindowViewModel()
     {
+        _animTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(16) };
+        _animTimer.Tick += OnAnimationTimerTick;
+
         var saved = _profileStore.LoadProfiles();
         foreach (var p in saved.OrderByDescending(x => x.LastOpenedUtc))
             Profiles.Add(p);
@@ -750,7 +808,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
                 TextureInfo = "No Texture2D export found in this asset.";
             }
 
-            // 3D Mesh (StaticMesh / SkeletalMesh)
+            // 3D Mesh (StaticMesh / SkeletalMesh) & 3D Animation (AnimSequence / AnimMontage / AnimComposite)
             if (result.Mesh != null && result.Mesh.Lods.Count > 0)
             {
                 if (IsMeshAppendMode && SceneMeshes.Count > 0)
@@ -761,6 +819,11 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
                 {
                     SetSingleMeshSceneInternal(result.Mesh);
                 }
+            }
+            else if (result.Animation != null)
+            {
+                // Keep existing 3D scene intact when selecting an animation so it plays right on the loaded character
+                AddAndPlayAnimationInternal(result.Animation, autoOpenPartsPanel: SceneMeshes.Count > 0);
             }
             else if (!IsMeshAppendMode || SceneMeshes.Count == 0)
             {
@@ -803,6 +866,10 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             else if (HasTexture)
             {
                 SelectedInspectorTab = 1; // Texture2D Studio
+            }
+            else if (HasMesh && (result.Mesh != null || result.Animation != null))
+            {
+                SelectedInspectorTab = 2; // 3D Mesh Studio
             }
             else if (HasMesh)
             {
@@ -1176,6 +1243,220 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         {
             StatusText = $"Mesh export failed: {ex.Message}";
             AddLog($"[ERROR] Mesh export: {ex.Message}");
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    private void OnAnimationTimerTick(object? sender, EventArgs e)
+    {
+        if (!IsAnimationPlaying || ActiveAnimation == null || ActiveAnimation.FrameCount <= 1)
+            return;
+
+        double dt = _animStopwatch.Elapsed.TotalSeconds;
+        _animStopwatch.Restart();
+        if (dt <= 0 || dt > 0.25)
+            dt = 0.016;
+
+        double maxFrame = Math.Max(1.0, ActiveAnimation.FrameCount - 1);
+        double next = AnimationFrame + dt * ActiveAnimation.FrameRate * AnimationSpeed;
+        if (next >= maxFrame)
+        {
+            if (IsAnimationLooping)
+                next %= maxFrame;
+            else
+            {
+                next = maxFrame;
+                IsAnimationPlaying = false;
+            }
+        }
+
+        AnimationFrame = next;
+    }
+
+    private void AddAndPlayAnimationInternal(AnimationClipData clip, bool autoOpenPartsPanel)
+    {
+        var existing = SceneAnimations.FirstOrDefault(a => a.Id.Equals(clip.AssetPath, StringComparison.OrdinalIgnoreCase));
+        if (existing == null)
+        {
+            existing = new SceneAnimationEntry { Clip = clip };
+            SceneAnimations.Add(existing);
+            OnPropertyChanged(nameof(SceneAnimationsHeader));
+            OnPropertyChanged(nameof(HasSceneAnimations));
+        }
+
+        ActivateAnimationEntry(existing);
+        if (autoOpenPartsPanel)
+            ShowScenePartsPanel = true;
+    }
+
+    private void ActivateAnimationEntry(SceneAnimationEntry entry)
+    {
+        foreach (var item in SceneAnimations)
+            item.IsActive = ReferenceEquals(item, entry);
+
+        ActiveAnimation = entry.Clip;
+        AnimationFrame = 0.0;
+        IsAnimationPlaying = entry.Clip.FrameCount > 1;
+    }
+
+    [RelayCommand]
+    private void ToggleAnimationPlay()
+    {
+        if (ActiveAnimation == null) return;
+        if (!IsAnimationPlaying && AnimationFrame >= AnimationMaxFrame - 0.01)
+            AnimationFrame = 0.0;
+        IsAnimationPlaying = !IsAnimationPlaying;
+    }
+
+    [RelayCommand]
+    private void JumpAnimationStart()
+    {
+        if (ActiveAnimation == null) return;
+        AnimationFrame = 0.0;
+    }
+
+    [RelayCommand]
+    private void StepAnimationPrevFrame()
+    {
+        if (ActiveAnimation == null) return;
+        IsAnimationPlaying = false;
+        AnimationFrame = Math.Max(0.0, Math.Floor(AnimationFrame) - 1.0);
+    }
+
+    [RelayCommand]
+    private void StepAnimationNextFrame()
+    {
+        if (ActiveAnimation == null) return;
+        IsAnimationPlaying = false;
+        AnimationFrame = Math.Min(AnimationMaxFrame, Math.Floor(AnimationFrame) + 1.0);
+    }
+
+    [RelayCommand]
+    private void SelectSceneAnimation(SceneAnimationEntry? entry)
+    {
+        if (entry == null) return;
+        ActivateAnimationEntry(entry);
+        StatusText = $"Playing animation '{entry.Name}' ({entry.SummaryText}).";
+    }
+
+    [RelayCommand]
+    private void RemoveSceneAnimation(SceneAnimationEntry? entry)
+    {
+        if (entry == null) return;
+        bool wasActive = ReferenceEquals(ActiveAnimation, entry.Clip);
+        SceneAnimations.Remove(entry);
+        OnPropertyChanged(nameof(SceneAnimationsHeader));
+        OnPropertyChanged(nameof(HasSceneAnimations));
+
+        if (wasActive)
+        {
+            if (SceneAnimations.Count > 0)
+            {
+                ActivateAnimationEntry(SceneAnimations[0]);
+            }
+            else
+            {
+                StopAndResetPose();
+            }
+        }
+    }
+
+    [RelayCommand]
+    private void StopAndResetPose()
+    {
+        IsAnimationPlaying = false;
+        AnimationFrame = 0.0;
+        ActiveAnimation = null;
+        foreach (var item in SceneAnimations)
+            item.IsActive = false;
+    }
+
+    [RelayCommand]
+    private void ClearSceneAnimations()
+    {
+        StopAndResetPose();
+        SceneAnimations.Clear();
+        OnPropertyChanged(nameof(SceneAnimationsHeader));
+        OnPropertyChanged(nameof(HasSceneAnimations));
+    }
+
+    public async Task AppendAssetsToSceneAsync(IReadOnlyList<VirtualFileItem> items)
+    {
+        if (!_workspace.IsLoaded || items.Count == 0) return;
+
+        IsBusy = true;
+        int addedMeshes = 0;
+        int addedAnims = 0;
+        try
+        {
+            foreach (var item in items)
+            {
+                var result = await _workspace.InspectAssetAsync(item);
+                if (result.Mesh != null && result.Mesh.Lods.Count > 0)
+                {
+                    if (SceneMeshes.Count == 0)
+                    {
+                        SetSingleMeshSceneInternal(result.Mesh);
+                        ShowScenePartsPanel = true;
+                    }
+                    else
+                    {
+                        AddMeshToSceneInternal(result.Mesh, autoOpenPartsPanel: true);
+                    }
+                    addedMeshes++;
+                }
+                else if (result.Animation != null)
+                {
+                    AddAndPlayAnimationInternal(result.Animation, autoOpenPartsPanel: true);
+                    addedAnims++;
+                }
+                else if (!string.IsNullOrEmpty(result.WarningMessage))
+                {
+                    AddLog($"[WARN] {item.Name}: {result.WarningMessage}");
+                    StatusText = result.WarningMessage;
+                }
+            }
+
+            if (addedMeshes > 0 || addedAnims > 0)
+            {
+                HasSelectedAsset = true;
+                if (HasMesh)
+                    SelectedInspectorTab = 2;
+                StatusText = $"Added {addedMeshes} mesh(es) and {addedAnims} animation(s) to 3D scene.";
+                AddLog(StatusText);
+            }
+        }
+        catch (Exception ex)
+        {
+            StatusText = $"Failed to add asset(s) to 3D scene: {ex.Message}";
+            AddLog($"[ERROR] Add to 3D scene: {ex.Message}");
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    public async Task ExportCurrentAnimationAsync(string filePath)
+    {
+        if (ActiveAnimation == null) return;
+        IsBusy = true;
+        StatusText = "Exporting animation (.psa)...";
+        try
+        {
+            var written = await _workspace.ExportAnimationAsync(ActiveAnimation.AssetPath, filePath);
+            StatusText = written.Count == 1
+                ? $"Exported animation → {written[0]}"
+                : $"Exported {written.Count} animation file(s) → {Path.GetDirectoryName(filePath)}";
+            AddLog(StatusText);
+        }
+        catch (Exception ex)
+        {
+            StatusText = $"Animation export failed: {ex.Message}";
+            AddLog($"[ERROR] Animation export: {ex.Message}");
         }
         finally
         {

@@ -2,23 +2,26 @@
 
 PakForge | v1.1.0
 
-MINOR UPDATE
-This update introduces a native GPU-accelerated 3D Mesh Viewer for StaticMesh and SkeletalMesh assets with full PBR material rendering, multi-part character scene composition, translucent and alpha-cutout support, exposure controls, and direct glTF/GLB and ActorX PSK export.
+MAJOR UPDATE
+This update introduces a native GPU-accelerated 3D Mesh & Animation Viewer for StaticMesh, SkeletalMesh, and Animation assets with full PBR material rendering, GPU skeletal skinning, multi-part character scene composition, a docked animation timeline, and centralized glTF/GLB, ActorX PSK, and PSA export.
 
 New Features
   - 3D Mesh Viewer / Add a contextual GPU-accelerated 3D Mesh tab for StaticMesh and SkeletalMesh assets with orbit, pan, zoom, and double-click camera reset.
+  - 3D Skeletal Animations / Play AnimSequence, AnimMontage, and AnimComposite assets directly on loaded characters with real-time GPU skinning, synchronized multi-part bone animation (Head, Body, Legs, Accessories), and bundled native ACL decompression support.
+  - Docked Animation Timeline / Add a full-width edge-to-edge bottom timeline bar with transport controls (first frame, step -1/+1 frame, Play/Pause, Loop), precision frame scrubber, monospace timecode readout, playback speed selector (0.25x-2.0x), and instant Bind Pose reset.
+  - Animation Queue / Add a dedicated Animations list inside the right-side Scene Composer panel with active playback highlighting to queue and switch between multiple animations in one click.
   - PBR Rendering Engine / Render meshes with physically based lighting, tangent-space Normal Maps, ORM/Roughness/Metallic/AO maps, Emissive, ACES Filmic tone mapping, trilinear mipmaps, and specialized Hair, Subsurface Skin, Foliage, ClearCoat/Eye, and Unlit profiles.
-  - Multi-Part 3D Scene / Add '+ Append' mode, right-click 'Add to 3D Scene' in the asset list, and a docked right-side Scene Parts panel to assemble modular characters (Body, Head, Legs, Accessories) with per-part visibility toggles, removal, and an Exposure slider.
+  - Multi-Part 3D Scene / Add '+ Append' mode, multi-select right-click 'Add to 3D Scene (Meshes / Animations)' in the asset list, and a docked right-side Scene Parts panel to assemble modular characters with per-part visibility toggles, removal, and an Exposure slider.
   - Material & Texture Support / Automatically resolve BaseColor, Normal, ORM, Opacity, and Emissive textures across parent material layers with dedicated translucent and alpha-cutout passes for eye corneas, eyelashes, hair, and foliage.
   - Shading & LOD Controls / Switch between Textured, Unlit, Clay, Wireframe, and Normals shading modes, toggle Wireframe overlay and ground grid, and inspect individual mesh LOD levels.
-  - 3D Mesh Export / Export inspected StaticMesh and SkeletalMesh assets directly to .glb/.glTF and .psk/.pskx formats from the studio dock.
+  - Centralized 3D Export / Consolidate glTF Binary (.glb), ActorX Mesh (.psk / .pskx), and ActorX Animation (.psa) exports into a single 'Export' dropdown menu in the 3D studio dock.
 
 Improvements
   - Explorer Tree / Upgrade directory tree icons to multi-layer filled vector icons with semantic folder artwork (Config, Audio, Blueprints, Localization, Materials, Movies, Textures, Meshes, Maps, Effects, Animations, Data, Characters, and Plugins) and refine expand/collapse chevrons and row spacing for a tighter IDE layout.
-  - Smart Inspector / Automatically open the 3D Mesh tab when clicking StaticMesh or SkeletalMesh assets, display live scene metrics (parts, vertices, triangles, PBR map count, and bone count), and separate the inspector header into a clean two-tier bar with segmented Path / /Game copy buttons, a dedicated folder breadcrumb strip, and right-aligned size and archive chips.
-  - Studio Dock / Auto-scale the bottom 3D control dock when the viewport narrows so Export buttons never clip while the Scene Parts panel is open.
-  - Asset List / Add a right-click context menu with quick actions to append meshes to the 3D scene or copy full and /Game paths.
-  - Automated Tests / Expand the unit test suite with coverage for 3D bounding box computation, coordinate conversion, wireframe edge generation, ORM channel layouts, and multi-part scene bounds.
+  - Smart Inspector / Automatically open the 3D Mesh tab when clicking StaticMesh, SkeletalMesh, or Animation assets, display live scene metrics (parts, vertices, triangles, PBR map count, and bone count), and separate the inspector header into a clean two-tier bar with segmented Path / /Game copy buttons, a dedicated folder breadcrumb strip, and right-aligned size and archive chips.
+  - Studio Dock / Compact and auto-scale the bottom 3D control dock with a centralized Export menu so controls stay balanced and never clip while the Scene Parts panel is open.
+  - Asset List / Enable multi-selection (Ctrl/Shift) and a right-click context menu to batch-add meshes or animations to the 3D scene and copy full or /Game paths.
+  - Automated Tests / Expand the unit test suite with coverage for 3D bounding box computation, coordinate conversion, wireframe edge generation, ORM channel layouts, skeletal keyframe interpolation, GPU skinning matrices, and multi-part scene bounds.
 
 Bug Fixes
   - 3D Texture Decoding / Fix BGRA-to-RGBA channel swizzling for BC5 normal maps and uncompressed textures so normals and tinted materials (such as eyelashes) render with accurate colors and surface detail.

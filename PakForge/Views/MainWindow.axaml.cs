@@ -210,8 +210,36 @@ public partial class MainWindow : Window
 
     private async void OnAddAssetTo3DSceneClick(object? sender, RoutedEventArgs e)
     {
-        if (Vm?.SelectedFile == null) return;
-        await Vm.AppendAssetToSceneAsync(Vm.SelectedFile);
+        if (Vm == null) return;
+        var selected = AssetDataGrid?.SelectedItems?.OfType<VirtualFileItem>().ToList();
+        if (selected is { Count: > 0 })
+        {
+            await Vm.AppendAssetsToSceneAsync(selected);
+        }
+        else if (Vm.SelectedFile != null)
+        {
+            await Vm.AppendAssetsToSceneAsync([Vm.SelectedFile]);
+        }
+    }
+
+    private async void OnExportPsaClick(object? sender, RoutedEventArgs e)
+    {
+        if (Vm?.ActiveAnimation == null) return;
+        var suggested = System.IO.Path.ChangeExtension(Vm.ActiveAnimation.Name, ".psa");
+        var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        {
+            Title = "Export Animation as ActorX (.psa)",
+            SuggestedFileName = suggested,
+            DefaultExtension = "psa",
+            FileTypeChoices =
+            [
+                new FilePickerFileType("ActorX Animation (.psa)") { Patterns = ["*.psa"] }
+            ]
+        });
+
+        var path = file?.TryGetLocalPath();
+        if (!string.IsNullOrEmpty(path))
+            await Vm.ExportCurrentAnimationAsync(path);
     }
 
     private async void OnExportGltfClick(object? sender, RoutedEventArgs e)

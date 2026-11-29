@@ -89,6 +89,8 @@ public sealed class MeshViewportControl : OpenGlControlBase, ICustomHitTest
         public int UploadedLodIndex { get; set; } = -1;
         public int Vao { get; set; }
         public int Vbo { get; set; }
+        public int BoneVbo { get; set; }
+        public bool HasSkinning { get; set; }
         public int Ebo { get; set; }
         public int WireEbo { get; set; }
         public int WireIndexCount { get; set; }
@@ -119,6 +121,12 @@ public sealed class MeshViewportControl : OpenGlControlBase, ICustomHitTest
 
     public static readonly StyledProperty<double> ExposureProperty =
         AvaloniaProperty.Register<MeshViewportControl, double>(nameof(Exposure), 1.0);
+
+    public static readonly StyledProperty<AnimationClipData?> ActiveAnimationProperty =
+        AvaloniaProperty.Register<MeshViewportControl, AnimationClipData?>(nameof(ActiveAnimation));
+
+    public static readonly StyledProperty<double> AnimationFrameProperty =
+        AvaloniaProperty.Register<MeshViewportControl, double>(nameof(AnimationFrame), 0.0);
 
     public MeshPreviewData? MeshData
     {
@@ -168,6 +176,20 @@ public sealed class MeshViewportControl : OpenGlControlBase, ICustomHitTest
         set => SetValue(ExposureProperty, value);
     }
 
+    public AnimationClipData? ActiveAnimation
+    {
+        get => GetValue(ActiveAnimationProperty);
+        set => SetValue(ActiveAnimationProperty, value);
+    }
+
+    public double AnimationFrame
+    {
+        get => GetValue(AnimationFrameProperty);
+        set => SetValue(AnimationFrameProperty, value);
+    }
+
+    private const int MaxSkinBones = 220;
+
     // GL state
     private bool _glReady;
     private GlUniform1iDelegate? _glUniform1i;
@@ -179,6 +201,8 @@ public sealed class MeshViewportControl : OpenGlControlBase, ICustomHitTest
 
     private int _meshProgram;
     private int _uMvp = -1;
+    private int _uHasSkinning = -1;
+    private int _uBoneMatrices = -1;
     private int _uCameraPos = -1;
     private int _uKeyDir = -1;
     private int _uFillDir = -1;
@@ -244,6 +268,8 @@ public sealed class MeshViewportControl : OpenGlControlBase, ICustomHitTest
         ShowWireframeOverlayProperty.Changed.AddClassHandler<MeshViewportControl>((ctrl, _) => ctrl.RequestNextFrameRendering());
         ShowGridProperty.Changed.AddClassHandler<MeshViewportControl>((ctrl, _) => ctrl.RequestNextFrameRendering());
         ExposureProperty.Changed.AddClassHandler<MeshViewportControl>((ctrl, _) => ctrl.RequestNextFrameRendering());
+        ActiveAnimationProperty.Changed.AddClassHandler<MeshViewportControl>((ctrl, _) => ctrl.RequestNextFrameRendering());
+        AnimationFrameProperty.Changed.AddClassHandler<MeshViewportControl>((ctrl, _) => ctrl.RequestNextFrameRendering());
     }
 
     public MeshViewportControl()
@@ -376,8 +402,12 @@ public sealed class MeshViewportControl : OpenGlControlBase, ICustomHitTest
             layout(location = 1) in vec3 aNormal;
             layout(location = 2) in vec4 aTangent;
             layout(location = 3) in vec2 aUv;
+            layout(location = 4) in vec4 aBoneIds;
+            layout(location = 5) in vec4 aBoneWeights;
 
             uniform mat4 uMvp;
+            uniform int uHasSkinning;
+            uniform mat4 uBoneMatrices[220];
 
             out vec3 vWorldPos;
             out vec3 vNormal;
@@ -386,11 +416,31 @@ public sealed class MeshViewportControl : OpenGlControlBase, ICustomHitTest
 
             void main()
             {
-                vWorldPos = aPos;
-                vNormal = aNormal;
-                vTangent = aTangent;
+                vec3 pos = aPos;
+                vec3 nrm = aNormal;
+                vec3 tng = aTangent.xyz;
+
+                if (uHasSkinning == 1)
+                {
+                    mat4 skin = mat4(0.0);
+                    if (aBoneWeights.x > 0.0) skin += uBoneMatrices[clamp(int(aBoneIds.x + 0.5), 0, 219)] * aBoneWeights.x;
+                    if (aBoneWeights.y > 0.0) skin += uBoneMatrices[clamp(int(aBoneIds.y + 0.5), 0, 219)] * aBoneWeights.y;
+                    if (aBoneWeights.z > 0.0) skin += uBoneMatrices[clamp(int(aBoneIds.z + 0.5), 0, 219)] * aBoneWeights.z;
+                    if (aBoneWeights.w > 0.0) skin += uBoneMatrices[clamp(int(aBoneIds.w + 0.5), 0, 219)] * aBoneWeights.w;
+
+                    pos = (skin * vec4(aPos, 1.0)).xyz;
+                    mat3 skin3 = mat3(skin);
+                    vec3 sn = skin3 * aNormal;
+                    vec3 st = skin3 * aTangent.xyz;
+                    nrm = length(sn) > 0.0001 ? normalize(sn) : aNormal;
+                    tng = length(st) > 0.0001 ? normalize(st) : aTangent.xyz;
+                }
+
+                vWorldPos = pos;
+                vNormal = nrm;
+                vTangent = vec4(tng, aTangent.w);
                 vUv = aUv;
-                gl_Position = uMvp * vec4(aPos, 1.0);
+                gl_Position = uMvp * vec4(pos, 1.0);
             }
             """;
 
@@ -732,6 +782,10 @@ public sealed class MeshViewportControl : OpenGlControlBase, ICustomHitTest
         if (_meshProgram != 0)
         {
             _uMvp = gl.GetUniformLocationString(_meshProgram, "uMvp");
+            _uHasSkinning = gl.GetUniformLocationString(_meshProgram, "uHasSkinning");
+            _uBoneMatrices = gl.GetUniformLocationString(_meshProgram, "uBoneMatrices[0]");
+            if (_uBoneMatrices < 0)
+                _uBoneMatrices = gl.GetUniformLocationString(_meshProgram, "uBoneMatrices");
             _uCameraPos = gl.GetUniformLocationString(_meshProgram, "uCameraPos");
             _uKeyDir = gl.GetUniformLocationString(_meshProgram, "uKeyDir");
             _uFillDir = gl.GetUniformLocationString(_meshProgram, "uFillDir");
@@ -884,6 +938,20 @@ public sealed class MeshViewportControl : OpenGlControlBase, ICustomHitTest
         };
         gl.Uniform1f(_uExposure, (float)Math.Clamp(Exposure, 0.2, 3.0));
 
+        // Precompute GPU skinning matrices once per visible mesh for this frame (shared across opaque & translucent passes)
+        var activeAnim = ActiveAnimation;
+        float animFrame = (float)AnimationFrame;
+        Dictionary<string, Matrix4x4[]>? frameSkinMatrices = null;
+        if (activeAnim != null)
+        {
+            frameSkinMatrices = new Dictionary<string, Matrix4x4[]>(StringComparer.OrdinalIgnoreCase);
+            foreach (var entry in entries)
+            {
+                if (!entry.IsVisible || entry.Mesh.Bones.Count == 0) continue;
+                frameSkinMatrices[entry.Id] = entry.Mesh.ComputeSkinMatricesOpenGl(activeAnim, animFrame);
+            }
+        }
+
         // Pass 0 = Opaque & Masked, Pass 1 = Translucent (eye cornea, glass, veils)
         for (int pass = 0; pass < 2; pass++)
         {
@@ -905,6 +973,22 @@ public sealed class MeshViewportControl : OpenGlControlBase, ICustomHitTest
                 if (!entry.IsVisible) continue;
                 if (!_gpuMeshes.TryGetValue(entry.Id, out var res) || res.Vao == 0 || res.Sections.Count == 0)
                     continue;
+
+                if (res.HasSkinning && _uBoneMatrices >= 0 &&
+                    frameSkinMatrices != null &&
+                    frameSkinMatrices.TryGetValue(entry.Id, out var mats) && mats.Length > 0)
+                {
+                    int boneUploadCount = Math.Min(mats.Length, MaxSkinBones);
+                    fixed (Matrix4x4* mPtr = mats)
+                    {
+                        gl.UniformMatrix4fv(_uBoneMatrices, boneUploadCount, false, &mPtr->M11);
+                    }
+                    _glUniform1i?.Invoke(_uHasSkinning, 1);
+                }
+                else
+                {
+                    _glUniform1i?.Invoke(_uHasSkinning, 0);
+                }
 
                 if (drawWire && !translucentPass)
                 {
@@ -1060,6 +1144,43 @@ public sealed class MeshViewportControl : OpenGlControlBase, ICustomHitTest
         gl.EnableVertexAttribArray(3);
         gl.VertexAttribPointer(3, 2, GL_FLOAT, 0, stride, (IntPtr)(10 * sizeof(float)));
 
+        if (lod.HasSkinning && lod.BoneIndices != null && lod.BoneWeights != null)
+        {
+            int vertCount = lod.VertexCount;
+            var boneData = new float[vertCount * 8];
+            for (int v = 0; v < vertCount; v++)
+            {
+                int src = v * 4;
+                int dst = v * 8;
+                boneData[dst + 0] = lod.BoneIndices[src + 0];
+                boneData[dst + 1] = lod.BoneIndices[src + 1];
+                boneData[dst + 2] = lod.BoneIndices[src + 2];
+                boneData[dst + 3] = lod.BoneIndices[src + 3];
+                boneData[dst + 4] = lod.BoneWeights[src + 0];
+                boneData[dst + 5] = lod.BoneWeights[src + 1];
+                boneData[dst + 6] = lod.BoneWeights[src + 2];
+                boneData[dst + 7] = lod.BoneWeights[src + 3];
+            }
+
+            res.BoneVbo = gl.GenBuffer();
+            gl.BindBuffer(GL_ARRAY_BUFFER, res.BoneVbo);
+            fixed (float* bPtr = boneData)
+            {
+                gl.BufferData(GL_ARRAY_BUFFER, (IntPtr)(boneData.Length * sizeof(float)), (IntPtr)bPtr, GL_STATIC_DRAW);
+            }
+
+            int boneStride = 8 * sizeof(float);
+            gl.EnableVertexAttribArray(4);
+            gl.VertexAttribPointer(4, 4, GL_FLOAT, 0, boneStride, IntPtr.Zero);
+            gl.EnableVertexAttribArray(5);
+            gl.VertexAttribPointer(5, 4, GL_FLOAT, 0, boneStride, (IntPtr)(4 * sizeof(float)));
+            res.HasSkinning = true;
+        }
+        else
+        {
+            res.HasSkinning = false;
+        }
+
         gl.BindBuffer(GL_ELEMENT_ARRAY_BUFFER, res.Ebo);
         fixed (uint* iPtr = lod.Indices)
         {
@@ -1178,6 +1299,8 @@ public sealed class MeshViewportControl : OpenGlControlBase, ICustomHitTest
     {
         if (res.Vao != 0) { gl.DeleteVertexArray(res.Vao); res.Vao = 0; }
         if (res.Vbo != 0) { gl.DeleteBuffer(res.Vbo); res.Vbo = 0; }
+        if (res.BoneVbo != 0) { gl.DeleteBuffer(res.BoneVbo); res.BoneVbo = 0; }
+        res.HasSkinning = false;
         if (res.Ebo != 0) { gl.DeleteBuffer(res.Ebo); res.Ebo = 0; }
         if (res.WireEbo != 0) { gl.DeleteBuffer(res.WireEbo); res.WireEbo = 0; }
         res.WireIndexCount = 0;

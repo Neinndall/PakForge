@@ -79,6 +79,7 @@ public sealed class AssetInspectionResult
     public List<string> ExportTypes { get; init; } = [];
     public TexturePreviewData? Texture { get; set; }
     public MeshPreviewData? Mesh { get; set; }
+    public AnimationClipData? Animation { get; set; }
     public StructuredTableData? Table { get; set; }
     public string? WarningMessage { get; set; }
 }

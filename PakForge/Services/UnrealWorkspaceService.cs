@@ -6,6 +6,7 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Numerics;
+using System.Runtime.InteropServices;
 using CUE4Parse.Encryption.Aes;
 using CUE4Parse.FileProvider;
 using CUE4Parse.FileProvider.Objects;
@@ -13,6 +14,7 @@ using CUE4Parse.FileProvider.Vfs;
 using CUE4Parse.MappingsProvider;
 using CUE4Parse.MappingsProvider.Usmap;
 using CUE4Parse.UE4.Assets.Exports;
+using CUE4Parse.UE4.Assets.Exports.Animation;
 using CUE4Parse.UE4.Assets.Exports.Engine;
 using CUE4Parse.UE4.Assets.Exports.Internationalization;
 using CUE4Parse.UE4.Assets.Exports.Material;
@@ -24,8 +26,11 @@ using CUE4Parse.UE4.Objects.Core.Misc;
 using CUE4Parse.UE4.Readers;
 using CUE4Parse.UE4.Versions;
 using CUE4Parse.UE4.VirtualFileSystem;
+using CUE4Parse.Utils;
 using CUE4Parse_Conversion;
+using CUE4Parse_Conversion.Animations;
 using CUE4Parse_Conversion.Dto;
+using CUE4Parse_Conversion.Formats.Animations;
 using CUE4Parse_Conversion.Formats.Meshes;
 using CUE4Parse_Conversion.Meshes;
 using CUE4Parse_Conversion.Options;
@@ -50,6 +55,50 @@ public sealed class UnrealWorkspaceService : IDisposable
 {
     private DefaultFileProvider? _provider;
     private readonly object _gate = new();
+    private static bool _nativeResolverRegistered;
+
+    static UnrealWorkspaceService()
+    {
+        EnsureNativeResolver();
+    }
+
+    private static void EnsureNativeResolver()
+    {
+        if (_nativeResolverRegistered) return;
+        _nativeResolverRegistered = true;
+
+        try
+        {
+            NativeLibrary.SetDllImportResolver(typeof(CUE4ParseNatives).Assembly, (libraryName, assembly, searchPath) =>
+            {
+                if (!libraryName.Contains("CUE4Parse-Natives", StringComparison.OrdinalIgnoreCase))
+                    return IntPtr.Zero;
+
+                string fileName = libraryName.EndsWith(".dll", StringComparison.OrdinalIgnoreCase)
+                    ? libraryName
+                    : libraryName + ".dll";
+
+                string[] candidates =
+                [
+                    Path.Combine(AppContext.BaseDirectory, fileName),
+                    Path.Combine(AppContext.BaseDirectory, "Resources", "Natives", fileName),
+                    Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "PakForge", "Natives", fileName)
+                ];
+
+                foreach (var candidate in candidates)
+                {
+                    if (File.Exists(candidate) && NativeLibrary.TryLoad(candidate, out var handle))
+                        return handle;
+                }
+
+                return IntPtr.Zero;
+            });
+        }
+        catch
+        {
+            // Ignore if resolver was already registered by host
+        }
+    }
 
     public bool IsLoaded => _provider != null;
 
@@ -373,6 +422,7 @@ public sealed class UnrealWorkspaceService : IDisposable
         var exportTypes = new List<string>();
         TexturePreviewData? texturePreview = null;
         MeshPreviewData? meshPreview = null;
+        AnimationClipData? animationClip = null;
         StructuredTableData? tableData = null;
         string? warning = null;
 
@@ -417,6 +467,15 @@ public sealed class UnrealWorkspaceService : IDisposable
                 }
             }
 
+            // Check for AnimationAsset (AnimSequence / AnimMontage / AnimComposite)
+            var animAsset = exports.OfType<UAnimationAsset>().FirstOrDefault();
+            if (animAsset != null)
+            {
+                animationClip = TryDecodeAnimation(animAsset, item.Path, out var animWarning);
+                if (!string.IsNullOrEmpty(animWarning))
+                    warning = string.IsNullOrEmpty(warning) ? animWarning : $"{warning} | {animWarning}";
+            }
+
             // Check for DataTable or StringTable
             var dataTable = exports.OfType<UDataTable>().FirstOrDefault();
             if (dataTable != null)
@@ -447,6 +506,7 @@ public sealed class UnrealWorkspaceService : IDisposable
             ExportTypes = exportTypes.Distinct().ToList(),
             Texture = texturePreview,
             Mesh = meshPreview,
+            Animation = animationClip,
             Table = tableData,
             WarningMessage = warning
         };
@@ -549,6 +609,7 @@ public sealed class UnrealWorkspaceService : IDisposable
 
             using var dto = new SkeletalMeshDto(skeletalMesh, options);
             var materials = ResolveMeshMaterials(dto.Materials);
+            var bones = BuildBoneHierarchy(dto.Bones);
             var lods = new List<MeshLodData>();
 
             for (int i = 0; i < dto.LODs.Count; i++)
@@ -557,7 +618,7 @@ public sealed class UnrealWorkspaceService : IDisposable
                 if (lod.Vertices == null || lod.Vertices.Length == 0 || lod.Indices == null || lod.Indices.Length < 3)
                     continue;
 
-                lods.Add(BuildSkinnedLod(i, lod, materials));
+                lods.Add(BuildSkinnedLod(i, lod, materials, bones.Count));
             }
 
             if (lods.Count == 0)
@@ -572,7 +633,8 @@ public sealed class UnrealWorkspaceService : IDisposable
                 Name = skeletalMesh.Name,
                 AssetPath = assetPath,
                 MeshKind = "SkeletalMesh",
-                BoneCount = dto.Bones?.Length ?? 0,
+                BoneCount = bones.Count,
+                Bones = bones,
                 Lods = lods,
                 Materials = materials,
                 BoundsMin = min,
@@ -627,11 +689,135 @@ public sealed class UnrealWorkspaceService : IDisposable
         };
     }
 
-    private static MeshLodData BuildSkinnedLod(int lodIndex, MeshLodDto<SkinnedMeshVertex> lod, List<MeshMaterialData> materials)
+    private static List<MeshBoneData> BuildBoneHierarchy(MeshBoneDto[]? dtoBones)
+    {
+        var result = new List<MeshBoneData>();
+        if (dtoBones == null || dtoBones.Length == 0)
+            return result;
+
+        var globalUe = new Matrix4x4[dtoBones.Length];
+        for (int i = 0; i < dtoBones.Length; i++)
+        {
+            var b = dtoBones[i];
+            var pos = new Vector3(b.Transform.Translation.X, b.Transform.Translation.Y, b.Transform.Translation.Z);
+            var rot = new Quaternion(b.Transform.Rotation.X, b.Transform.Rotation.Y, b.Transform.Rotation.Z, b.Transform.Rotation.W);
+            if (rot.LengthSquared() < 1e-8f) rot = Quaternion.Identity;
+            else rot = Quaternion.Normalize(rot);
+
+            var scale = new Vector3(b.Transform.Scale3D.X, b.Transform.Scale3D.Y, b.Transform.Scale3D.Z);
+            if (scale.LengthSquared() < 1e-8f) scale = Vector3.One;
+
+            var local = Matrix4x4.CreateScale(scale)
+                      * Matrix4x4.CreateFromQuaternion(rot)
+                      * Matrix4x4.CreateTranslation(pos);
+
+            globalUe[i] = b.ParentIndex >= 0 && b.ParentIndex < i
+                ? local * globalUe[b.ParentIndex]
+                : local;
+
+            var invBind = Matrix4x4.Invert(globalUe[i], out var inv) ? inv : Matrix4x4.Identity;
+
+            result.Add(new MeshBoneData
+            {
+                Index = i,
+                Name = string.IsNullOrWhiteSpace(b.Name) ? $"Bone_{i}" : b.Name,
+                ParentIndex = b.ParentIndex,
+                BindPositionUe = pos,
+                BindRotationUe = rot,
+                BindScaleUe = scale,
+                InverseBindUe = invBind
+            });
+        }
+
+        return result;
+    }
+
+    private static AnimationClipData? TryDecodeAnimation(UAnimationAsset animAsset, string assetPath, out string? warning)
+    {
+        warning = null;
+        try
+        {
+            var animSet = animAsset.ConvertAnims();
+            if (animSet == null || animSet.Sequences.Count == 0)
+            {
+                warning = "Animation asset contains no playable sequences.";
+                return null;
+            }
+
+            var seq = animSet.Sequences[0];
+            var refBones = animSet.Skeleton?.ReferenceSkeleton?.FinalRefBoneInfo;
+            int numFrames = Math.Max(1, seq.NumFrames);
+            float fps = seq.FramesPerSecond > 0.01f ? seq.FramesPerSecond : 30f;
+            float duration = numFrames > 1 ? (numFrames - 1) / fps : 1f / fps;
+
+            var tracks = new Dictionary<string, AnimationTrackData>(StringComparer.OrdinalIgnoreCase);
+            int trackCount = seq.Tracks.Count;
+            for (int i = 0; i < trackCount; i++)
+            {
+                var tr = seq.Tracks[i];
+                if (tr == null || !tr.HasKeys())
+                    continue;
+
+                string boneName = refBones != null && i < refBones.Length
+                    ? refBones[i].Name.Text
+                    : $"Bone_{i}";
+
+                var posKeys = new Vector3[tr.KeyPos.Length];
+                for (int k = 0; k < tr.KeyPos.Length; k++)
+                    posKeys[k] = new Vector3(tr.KeyPos[k].X, tr.KeyPos[k].Y, tr.KeyPos[k].Z);
+
+                var rotKeys = new Quaternion[tr.KeyQuat.Length];
+                for (int k = 0; k < tr.KeyQuat.Length; k++)
+                {
+                    var q = new Quaternion(tr.KeyQuat[k].X, tr.KeyQuat[k].Y, tr.KeyQuat[k].Z, tr.KeyQuat[k].W);
+                    rotKeys[k] = q.LengthSquared() > 1e-8f ? Quaternion.Normalize(q) : Quaternion.Identity;
+                }
+
+                var scaleKeys = new Vector3[tr.KeyScale.Length];
+                for (int k = 0; k < tr.KeyScale.Length; k++)
+                    scaleKeys[k] = new Vector3(tr.KeyScale[k].X, tr.KeyScale[k].Y, tr.KeyScale[k].Z);
+
+                tracks[boneName] = new AnimationTrackData
+                {
+                    BoneName = boneName,
+                    PositionsUe = posKeys,
+                    RotationsUe = rotKeys,
+                    ScalesUe = scaleKeys
+                };
+            }
+
+            return new AnimationClipData
+            {
+                Name = string.IsNullOrWhiteSpace(seq.Name) ? animAsset.Name : seq.Name,
+                AssetPath = assetPath,
+                SkeletonName = animSet.Skeleton?.Name ?? string.Empty,
+                FrameCount = numFrames,
+                FrameRate = fps,
+                Duration = duration,
+                IsAdditive = seq.IsAdditive,
+                TracksByBone = tracks
+            };
+        }
+        catch (DllNotFoundException ex) when (ex.Message.Contains("CUE4Parse-Natives", StringComparison.OrdinalIgnoreCase))
+        {
+            warning = "ACL animation decompression requires CUE4Parse-Natives.dll next to PakForge.exe or in %AppData%\\PakForge\\Natives\\.";
+            return null;
+        }
+        catch (Exception ex)
+        {
+            warning = $"Animation decode failed: {ex.Message}";
+            return null;
+        }
+    }
+
+    private static MeshLodData BuildSkinnedLod(int lodIndex, MeshLodDto<SkinnedMeshVertex> lod, List<MeshMaterialData> materials, int boneCount)
     {
         var verts = lod.Vertices;
         const int stride = MeshLodData.VertexStrideFloats;
         var interleaved = new float[verts.Length * stride];
+        float[]? boneIndices = boneCount > 0 ? new float[verts.Length * 4] : null;
+        float[]? boneWeights = boneCount > 0 ? new float[verts.Length * 4] : null;
+
         for (int v = 0; v < verts.Length; v++)
         {
             var mv = verts[v];
@@ -652,6 +838,58 @@ public sealed class UnrealWorkspaceService : IDisposable
             interleaved[o + 9] = t.W;
             interleaved[o + 10] = mv.Uv.U;
             interleaved[o + 11] = mv.Uv.V;
+
+            if (boneIndices != null && boneWeights != null)
+            {
+                int bo = v * 4;
+                var infs = mv.Influences;
+                if (infs is { Length: > 0 })
+                {
+                    // Pick top 4 bone influences by weight and normalize
+                    float wSum = 0f;
+                    int count = Math.Min(4, infs.Length);
+                    if (infs.Length <= 4)
+                    {
+                        for (int k = 0; k < count; k++)
+                        {
+                            int bIdx = Math.Clamp(infs[k].Bone, 0, boneCount - 1);
+                            float w = Math.Max(0f, infs[k].Weight);
+                            boneIndices[bo + k] = bIdx;
+                            boneWeights[bo + k] = w;
+                            wSum += w;
+                        }
+                    }
+                    else
+                    {
+                        var top4 = infs.OrderByDescending(x => x.Weight).Take(4).ToArray();
+                        for (int k = 0; k < top4.Length; k++)
+                        {
+                            int bIdx = Math.Clamp(top4[k].Bone, 0, boneCount - 1);
+                            float w = Math.Max(0f, top4[k].Weight);
+                            boneIndices[bo + k] = bIdx;
+                            boneWeights[bo + k] = w;
+                            wSum += w;
+                        }
+                    }
+
+                    if (wSum > 1e-6f)
+                    {
+                        float invW = 1f / wSum;
+                        boneWeights[bo + 0] *= invW;
+                        boneWeights[bo + 1] *= invW;
+                        boneWeights[bo + 2] *= invW;
+                        boneWeights[bo + 3] *= invW;
+                    }
+                    else
+                    {
+                        boneWeights[bo] = 1f;
+                    }
+                }
+                else
+                {
+                    boneWeights[bo] = 1f;
+                }
+            }
         }
 
         var indices = (uint[])lod.Indices.Clone();
@@ -662,7 +900,9 @@ public sealed class UnrealWorkspaceService : IDisposable
             Label = $"LOD{lodIndex} ({indices.Length / 3:N0} tris)",
             InterleavedVertices = interleaved,
             Indices = indices,
-            Sections = sections
+            Sections = sections,
+            BoneIndices = boneIndices,
+            BoneWeights = boneWeights
         };
     }
 
@@ -1287,6 +1527,57 @@ public sealed class UnrealWorkspaceService : IDisposable
                     var ext = ef.Extension.StartsWith('.') ? ef.Extension : "." + ef.Extension;
                     var suffix = string.IsNullOrEmpty(ef.NameSuffix) ? (i == 0 ? string.Empty : $"_{i}") : ef.NameSuffix;
                     targetPath = Path.Combine(outDir, $"{baseName}{suffix}{ext}");
+                }
+
+                File.WriteAllBytes(targetPath, ef.Data);
+                written.Add(targetPath);
+            }
+
+            return written;
+        }, ct);
+    }
+
+    public Task<List<string>> ExportAnimationAsync(string assetPath, string outputFilePath, CancellationToken ct = default)
+    {
+        return Task.Run(() =>
+        {
+            DefaultFileProvider? provider;
+            lock (_gate) provider = _provider;
+            if (provider == null)
+                throw new InvalidOperationException("No game workspace is currently loaded.");
+
+            var pkg = provider.LoadPackage(assetPath);
+            ct.ThrowIfCancellationRequested();
+
+            var animAsset = pkg.GetExports().OfType<UAnimationAsset>().FirstOrDefault()
+                ?? throw new InvalidOperationException("No AnimationAsset export found in this package.");
+
+            var animSet = animAsset.ConvertAnims();
+            var options = new ExportOptions();
+            var format = new ActorXAnimFormat();
+            var files = format.Build(animAsset.Name, assetPath, options, animSet);
+
+            var outDir = Path.GetDirectoryName(outputFilePath);
+            if (!string.IsNullOrEmpty(outDir))
+                Directory.CreateDirectory(outDir);
+
+            var baseName = Path.GetFileNameWithoutExtension(outputFilePath);
+            var written = new List<string>();
+            for (int i = 0; i < files.Count; i++)
+            {
+                var ef = files[i];
+                if (ef.Data == null || ef.Data.Length == 0) continue;
+
+                string targetPath;
+                if (files.Count == 1)
+                {
+                    targetPath = outputFilePath;
+                }
+                else
+                {
+                    var ext = ef.Extension.StartsWith('.') ? ef.Extension : "." + ef.Extension;
+                    var suffix = string.IsNullOrEmpty(ef.NameSuffix) ? (i == 0 ? string.Empty : $"_{i}") : ef.NameSuffix;
+                    targetPath = Path.Combine(outDir ?? string.Empty, $"{baseName}{suffix}{ext}");
                 }
 
                 File.WriteAllBytes(targetPath, ef.Data);

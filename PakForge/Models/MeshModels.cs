@@ -82,6 +82,99 @@ public sealed class MeshSectionData
     public required string MaterialName { get; init; }
 }
 
+public sealed partial class SceneAnimationEntry : ObservableObject
+{
+    public required AnimationClipData Clip { get; init; }
+    public string Id => Clip.AssetPath;
+    public string Name => Clip.Name;
+    public string SummaryText => $"{Clip.FrameCount}f • {Clip.FrameRate:0.#} fps • {Clip.Duration:0.00}s";
+
+    [ObservableProperty] private bool _isActive;
+
+    public string RowBackground => IsActive ? "#1A1633" : "#111722";
+    public string RowBorderBrush => IsActive ? "#7C3AED" : "#1C2433";
+    public string TitleForeground => IsActive ? "#F8FAFC" : "#CBD5E1";
+    public string IndicatorText => IsActive ? "▶" : "•";
+    public string IndicatorColor => IsActive ? "#C084FC" : "#475569";
+
+    partial void OnIsActiveChanged(bool value)
+    {
+        OnPropertyChanged(nameof(RowBackground));
+        OnPropertyChanged(nameof(RowBorderBrush));
+        OnPropertyChanged(nameof(TitleForeground));
+        OnPropertyChanged(nameof(IndicatorText));
+        OnPropertyChanged(nameof(IndicatorColor));
+    }
+}
+
+public sealed class MeshBoneData
+{
+    public required int Index { get; init; }
+    public required string Name { get; init; }
+    public required int ParentIndex { get; init; }
+    public required Vector3 BindPositionUe { get; init; }
+    public required Quaternion BindRotationUe { get; init; }
+    public required Vector3 BindScaleUe { get; init; }
+    public required Matrix4x4 InverseBindUe { get; init; }
+}
+
+public sealed class AnimationTrackData
+{
+    public required string BoneName { get; init; }
+    public required Vector3[] PositionsUe { get; init; }
+    public required Quaternion[] RotationsUe { get; init; }
+    public required Vector3[] ScalesUe { get; init; }
+
+    public (Vector3 Pos, Quaternion Rot, Vector3 Scale) Sample(
+        float frame,
+        Vector3 fallbackPos,
+        Quaternion fallbackRot,
+        Vector3 fallbackScale)
+    {
+        var pos = SampleVector(PositionsUe, frame, fallbackPos);
+        var rot = SampleQuaternion(RotationsUe, frame, fallbackRot);
+        var scale = SampleVector(ScalesUe, frame, fallbackScale);
+        return (pos, rot, scale);
+    }
+
+    private static Vector3 SampleVector(Vector3[] keys, float frame, Vector3 fallback)
+    {
+        if (keys.Length == 0) return fallback;
+        if (keys.Length == 1) return keys[0];
+
+        float clamped = Math.Clamp(frame, 0f, keys.Length - 1);
+        int i0 = (int)MathF.Floor(clamped);
+        int i1 = Math.Min(i0 + 1, keys.Length - 1);
+        float t = clamped - i0;
+        return Vector3.Lerp(keys[i0], keys[i1], t);
+    }
+
+    private static Quaternion SampleQuaternion(Quaternion[] keys, float frame, Quaternion fallback)
+    {
+        if (keys.Length == 0) return fallback;
+        if (keys.Length == 1) return Quaternion.Normalize(keys[0]);
+
+        float clamped = Math.Clamp(frame, 0f, keys.Length - 1);
+        int i0 = (int)MathF.Floor(clamped);
+        int i1 = Math.Min(i0 + 1, keys.Length - 1);
+        float t = clamped - i0;
+        return Quaternion.Slerp(keys[i0], keys[i1], t);
+    }
+}
+
+public sealed class AnimationClipData
+{
+    public required string Name { get; init; }
+    public required string AssetPath { get; init; }
+    public string SkeletonName { get; init; } = string.Empty;
+    public required int FrameCount { get; init; }
+    public required float FrameRate { get; init; }
+    public required float Duration { get; init; }
+    public bool IsAdditive { get; init; }
+    public required Dictionary<string, AnimationTrackData> TracksByBone { get; init; }
+    public int TrackCount => TracksByBone.Count;
+}
+
 public sealed class MeshLodData
 {
     public const int VertexStrideFloats = 12;
@@ -95,22 +188,95 @@ public sealed class MeshLodData
     public required float[] InterleavedVertices { get; init; }
     public required uint[] Indices { get; init; }
     public required List<MeshSectionData> Sections { get; init; }
+
+    /// <summary>
+    /// Optional GPU skinning data: 4 bone indices and 4 normalized weights per vertex.
+    /// </summary>
+    public float[]? BoneIndices { get; init; }
+    public float[]? BoneWeights { get; init; }
+    public bool HasSkinning => BoneIndices != null && BoneWeights != null;
+
     public int VertexCount => InterleavedVertices.Length / VertexStrideFloats;
     public int TriangleCount => Indices.Length / 3;
 }
 
 public sealed class MeshPreviewData
 {
+    public static readonly Matrix4x4 UnrealToOpenGlBasis = new(
+        1, 0, 0, 0,
+        0, 0, 1, 0,
+        0, 1, 0, 0,
+        0, 0, 0, 1);
+
     public required string Name { get; init; }
     public required string AssetPath { get; init; }
     public required string MeshKind { get; init; }
     public int BoneCount { get; init; }
+    public List<MeshBoneData> Bones { get; init; } = [];
     public required List<MeshLodData> Lods { get; init; }
     public required List<MeshMaterialData> Materials { get; init; }
     public required Vector3 BoundsMin { get; init; }
     public required Vector3 BoundsMax { get; init; }
     public required Vector3 BoundsCenter { get; init; }
     public required float BoundsRadius { get; init; }
+
+    /// <summary>
+    /// Evaluates GPU skinning matrices in OpenGL Y-up space for all bones in this mesh at the given animation frame.
+    /// Uses similarity transform (C * SkinUE * C) to preserve exact Unreal bone rotations and scales without handedness artifacts.
+    /// </summary>
+    public Matrix4x4[] ComputeSkinMatricesOpenGl(AnimationClipData? clip, float frame)
+    {
+        int count = Bones.Count;
+        if (count == 0)
+            return [];
+
+        var result = new Matrix4x4[count];
+        if (clip == null || clip.TracksByBone.Count == 0)
+        {
+            for (int i = 0; i < count; i++)
+                result[i] = Matrix4x4.Identity;
+            return result;
+        }
+
+        var globalUe = new Matrix4x4[count];
+        for (int i = 0; i < count; i++)
+        {
+            var bone = Bones[i];
+            Vector3 pos = bone.BindPositionUe;
+            Quaternion rot = bone.BindRotationUe;
+            Vector3 scale = bone.BindScaleUe;
+
+            if (clip.TracksByBone.TryGetValue(bone.Name, out var track))
+            {
+                var (sPos, sRot, sScale) = track.Sample(frame, pos, rot, scale);
+                if (clip.IsAdditive)
+                {
+                    pos += sPos;
+                    rot = Quaternion.Normalize(sRot * rot);
+                    scale *= sScale;
+                }
+                else
+                {
+                    pos = sPos;
+                    rot = sRot;
+                    scale = sScale;
+                }
+            }
+
+            var local = Matrix4x4.CreateScale(scale)
+                      * Matrix4x4.CreateFromQuaternion(Quaternion.Normalize(rot))
+                      * Matrix4x4.CreateTranslation(pos);
+
+            globalUe[i] = bone.ParentIndex >= 0 && bone.ParentIndex < i
+                ? local * globalUe[bone.ParentIndex]
+                : local;
+
+            var skinUe = bone.InverseBindUe * globalUe[i];
+            result[i] = UnrealToOpenGlBasis * skinUe * UnrealToOpenGlBasis;
+        }
+
+        return result;
+    }
 
     public static (Vector3 Min, Vector3 Max, Vector3 Center, float Radius) ComputeBounds(float[] interleavedVertices)
     {
