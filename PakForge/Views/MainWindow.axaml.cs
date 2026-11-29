@@ -21,6 +21,10 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         SetupJsonEditor();
+        MeshViewport.ActorPicked += entry =>
+        {
+            Dispatcher.UIThread.Post(() => Vm?.SelectSceneEntryCommand.Execute(entry));
+        };
         DataContextChanged += OnDataContextChanged;
     }
 
@@ -52,6 +56,11 @@ public partial class MainWindow : Window
         Vm.TableDataUpdated += table =>
         {
             Dispatcher.UIThread.Post(() => BindStructuredTable(table));
+        };
+
+        Vm.FocusSceneEntryRequested += entry =>
+        {
+            Dispatcher.UIThread.Post(() => MeshViewport?.FocusOnEntry(entry));
         };
 
         Vm.PropertyChanged += (_, args) =>

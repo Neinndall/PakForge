@@ -240,4 +240,56 @@ public class MeshModelsTests
         Assert.Equal(125f, skinnedGl.Y, 2); // +25 in UE Z became +25 in OpenGL Y
         Assert.Equal(0f, skinnedGl.Z, 2);
     }
+
+    [Fact]
+    public void CombineSceneBounds_AppliesActorWorldTransformsForWorldMaps()
+    {
+        var rockMesh = new MeshPreviewData
+        {
+            Name = "Rock",
+            AssetPath = "Content/Rock.uasset",
+            MeshKind = "StaticMesh",
+            Lods = [],
+            Materials = [],
+            BoundsMin = new Vector3(-5f, -5f, -5f),
+            BoundsMax = new Vector3(5f, 5f, 5f),
+            BoundsCenter = Vector3.Zero,
+            BoundsRadius = 8.66f
+        };
+
+        // Actor placed at Unreal (100, 200, 50) -> OpenGL (100, 50, 200)
+        var worldGl = MeshPreviewData.UnrealTransformToOpenGlMatrix(
+            new Vector3(100f, 200f, 50f),
+            Quaternion.Identity,
+            Vector3.One);
+
+        var entry = new SceneMeshEntry
+        {
+            Mesh = rockMesh,
+            CustomId = "Map#0",
+            CustomName = "RockActor",
+            WorldMatrixOpenGl = worldGl
+        };
+
+        var (min, max, center, _) = MeshPreviewData.CombineSceneBounds([entry]);
+        Assert.Equal(100f, center.X, 2);
+        Assert.Equal(50f, center.Y, 2);
+        Assert.Equal(200f, center.Z, 2);
+        Assert.Equal(95f, min.X, 2);
+        Assert.Equal(55f, max.Y, 2);
+    }
+
+    [Fact]
+    public void RayIntersectsAabb_DetectsDirectHitAndMissAccurately()
+    {
+        var min = new Vector3(-10, -10, -10);
+        var max = new Vector3(10, 10, 10);
+
+        bool hit = MeshPreviewData.RayIntersectsAabb(new Vector3(0, 0, -50), Vector3.UnitZ, min, max, out float dist);
+        Assert.True(hit);
+        Assert.Equal(40f, dist, 2);
+
+        bool miss = MeshPreviewData.RayIntersectsAabb(new Vector3(25, 0, -50), Vector3.UnitZ, min, max, out _);
+        Assert.False(miss);
+    }
 }

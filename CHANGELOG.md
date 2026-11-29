@@ -3,10 +3,14 @@
 PakForge | v1.1.0
 
 MAJOR UPDATE
-This update introduces a native GPU-accelerated 3D Mesh & Animation Viewer for StaticMesh, SkeletalMesh, and Animation assets with full PBR material rendering, GPU skeletal skinning, multi-part character scene composition, a docked animation timeline, and centralized glTF/GLB, ActorX PSK, and PSA export.
+This update introduces a native GPU-accelerated 3D World, Mesh & Animation Viewer for .umap levels, StaticMesh, SkeletalMesh, and Animation assets with full PBR material rendering, real-time directional soft shadows, 3D click selection, GPU skeletal skinning, a Hierarchy & Actor Inspector panel, a docked animation timeline, and centralized glTF/GLB, ActorX PSK, and PSA export.
 
 New Features
-  - 3D Mesh Viewer / Add a contextual GPU-accelerated 3D Mesh tab for StaticMesh and SkeletalMesh assets with orbit, pan, zoom, and double-click camera reset.
+  - 3D World Viewer (.umap) / Open Unreal .umap levels directly in the 3D viewport with full actor placement, attachment hierarchies, instanced foliage/props, per-component material overrides, shared mesh/texture deduplication, and automatic framing on the main playable area.
+  - 3D Mesh Viewer / Add a contextual GPU-accelerated 3D Mesh tab for StaticMesh and SkeletalMesh assets with smooth 60 FPS WASD/QE free-fly navigation, free-look in worlds, orbit/pan/zoom on models, and double-click camera reset.
+  - Real-Time Soft Shadows & Scene Lights / Render 3072x3072 directional shadow maps with 5x5 PCF soft filtering across worlds, static meshes, and animated characters, plus real .umap PointLight, SpotLight, and DirectionalLight illumination with dedicated Shadows and Scene Lights toggles in the studio dock.
+  - 3D Viewport Picking & Selection Highlight / Click any actor or mesh directly in the 3D viewport to select it with a crisp orange Fresnel highlight and synchronize with the Hierarchy and Actor Inspector.
+  - Hierarchy & Actor Inspector / Upgrade the right-side 3D panel into a searchable Hierarchy with semantic mesh icons, eye visibility toggles, and a live Inspector showing actor name, mesh asset, world coordinates (X/Y/Z), geometry/PBR metrics, and one-click camera Focus.
   - 3D Skeletal Animations / Play AnimSequence, AnimMontage, and AnimComposite assets directly on loaded characters with real-time GPU skinning, synchronized multi-part bone animation (Head, Body, Legs, Accessories), and bundled native ACL decompression support.
   - Docked Animation Timeline / Add a full-width edge-to-edge bottom timeline bar with transport controls (first frame, step -1/+1 frame, Play/Pause, Loop), precision frame scrubber, monospace timecode readout, playback speed selector (0.25x-2.0x), and instant Bind Pose reset.
   - Animation Queue / Add a dedicated Animations list inside the right-side Scene Composer panel with active playback highlighting to queue and switch between multiple animations in one click.
@@ -18,14 +22,14 @@ New Features
 
 Improvements
   - Explorer Tree / Upgrade directory tree icons to multi-layer filled vector icons with semantic folder artwork (Config, Audio, Blueprints, Localization, Materials, Movies, Textures, Meshes, Maps, Effects, Animations, Data, Characters, and Plugins) and refine expand/collapse chevrons and row spacing for a tighter IDE layout.
-  - Smart Inspector / Automatically open the 3D Mesh tab when clicking StaticMesh, SkeletalMesh, or Animation assets, display live scene metrics (parts, vertices, triangles, PBR map count, and bone count), and separate the inspector header into a clean two-tier bar with segmented Path / /Game copy buttons, a dedicated folder breadcrumb strip, and right-aligned size and archive chips.
-  - Studio Dock / Compact and auto-scale the bottom 3D control dock with crisp vector SVG icon toggles (Wireframe, Grid, Append Mode, Scene Panel, Reset Camera), wider LOD selector, and a centralized Export menu alongside vector SVG transport and Loop controls in the animation timeline.
+  - Smart Inspector / Automatically open the 3D Mesh tab when clicking .umap levels, StaticMesh, SkeletalMesh, or Animation assets, display live scene metrics (actors/parts, vertices, triangles, PBR map count, and bone count), and separate the inspector header into a clean two-tier bar with segmented Path / /Game copy buttons, a dedicated folder breadcrumb strip, and right-aligned size and archive chips.
+  - Studio Dock / Compact and auto-scale the bottom 3D control dock with crisp vector SVG icon toggles (Wireframe, Grid, Shadows, Scene Lights, Append Mode, Scene Panel, Reset Camera), wider LOD selector, and a centralized Export menu alongside vector SVG transport and Loop controls in the animation timeline.
   - Asset List / Enable multi-selection (Ctrl/Shift) and a right-click context menu to batch-add meshes or animations to the 3D scene and copy full or /Game paths.
-  - Automated Tests / Expand the unit test suite with coverage for 3D bounding box computation, coordinate conversion, wireframe edge generation, ORM channel layouts, skeletal keyframe interpolation, GPU skinning matrices, and multi-part scene bounds.
+  - Automated Tests / Expand the unit test suite with coverage for 3D bounding box computation, coordinate conversion, wireframe edge generation, ORM channel layouts, skeletal keyframe interpolation, GPU skinning matrices, ray-AABB picking, and multi-part scene bounds.
 
 Bug Fixes
   - 3D Texture Decoding / Fix BGRA-to-RGBA channel swizzling for BC5 normal maps and uncompressed textures so normals and tinted materials (such as eyelashes) render with accurate colors and surface detail.
-  - Material Resolution / Prioritize instance-level texture overrides and canonical material slots while skipping dummy placeholder textures (such as FlatNormal), and guard against non-ORM packed textures producing false metallic reflections on cloth or skin.
+  - Material Resolution / Prioritize primary canonical material slots and instance-level texture overrides while skipping dummy placeholder, utility/debug, and secondary blend-layer textures, preventing false emissives or opacity cutouts on opaque materials, and guarding against non-ORM packed textures producing false metallic reflections.
   - Hair & Eyelash Rendering / Apply roughness-attenuated Fresnel IBL and tuned alpha cutoffs for eyelashes and hair strands to eliminate paper-like edges, pixelated noise, and white specular blowout.
 
 >>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>

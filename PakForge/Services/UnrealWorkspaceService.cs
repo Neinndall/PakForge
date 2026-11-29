@@ -15,6 +15,10 @@ using CUE4Parse.MappingsProvider;
 using CUE4Parse.MappingsProvider.Usmap;
 using CUE4Parse.UE4.Assets.Exports;
 using CUE4Parse.UE4.Assets.Exports.Animation;
+using CUE4Parse.UE4.Assets.Exports.Component;
+using CUE4Parse.UE4.Assets.Exports.Component.Lights;
+using CUE4Parse.UE4.Assets.Exports.Component.SkeletalMesh;
+using CUE4Parse.UE4.Assets.Exports.Component.StaticMesh;
 using CUE4Parse.UE4.Assets.Exports.Engine;
 using CUE4Parse.UE4.Assets.Exports.Internationalization;
 using CUE4Parse.UE4.Assets.Exports.Material;
@@ -22,7 +26,9 @@ using CUE4Parse.UE4.Assets.Exports.SkeletalMesh;
 using CUE4Parse.UE4.Assets.Exports.StaticMesh;
 using CUE4Parse.UE4.Assets.Exports.Texture;
 using CUE4Parse.UE4.Localization;
+using CUE4Parse.UE4.Objects.Core.Math;
 using CUE4Parse.UE4.Objects.Core.Misc;
+using CUE4Parse.UE4.Objects.UObject;
 using CUE4Parse.UE4.Readers;
 using CUE4Parse.UE4.Versions;
 using CUE4Parse.UE4.VirtualFileSystem;
@@ -422,6 +428,8 @@ public sealed class UnrealWorkspaceService : IDisposable
         var exportTypes = new List<string>();
         TexturePreviewData? texturePreview = null;
         MeshPreviewData? meshPreview = null;
+        List<SceneMeshEntry>? worldSceneMeshes = null;
+        List<SceneLightData>? worldSceneLights = null;
         AnimationClipData? animationClip = null;
         StructuredTableData? tableData = null;
         string? warning = null;
@@ -467,6 +475,15 @@ public sealed class UnrealWorkspaceService : IDisposable
                 }
             }
 
+            // Check for World / Level (.umap) with StaticMesh / InstancedStaticMesh / SkeletalMesh components & lights
+            if (meshPreview == null && item.Path.EndsWith(".umap", StringComparison.OrdinalIgnoreCase))
+            {
+                worldSceneMeshes = TryDecodeWorldMap(exports, item.Path, ct, out var worldWarning);
+                worldSceneLights = ExtractWorldLights(exports);
+                if (!string.IsNullOrEmpty(worldWarning))
+                    warning = string.IsNullOrEmpty(warning) ? worldWarning : $"{warning} | {worldWarning}";
+            }
+
             // Check for AnimationAsset (AnimSequence / AnimMontage / AnimComposite)
             var animAsset = exports.OfType<UAnimationAsset>().FirstOrDefault();
             if (animAsset != null)
@@ -506,6 +523,8 @@ public sealed class UnrealWorkspaceService : IDisposable
             ExportTypes = exportTypes.Distinct().ToList(),
             Texture = texturePreview,
             Mesh = meshPreview,
+            WorldSceneMeshes = worldSceneMeshes,
+            WorldSceneLights = worldSceneLights,
             Animation = animationClip,
             Table = tableData,
             WarningMessage = warning
@@ -550,7 +569,364 @@ public sealed class UnrealWorkspaceService : IDisposable
         }
     }
 
-    private static MeshPreviewData? TryDecodeStaticMesh(UStaticMesh staticMesh, string assetPath, out string? warning)
+    private static List<SceneMeshEntry>? TryDecodeWorldMap(
+        IReadOnlyList<UObject> exports,
+        string mapPath,
+        CancellationToken ct,
+        out string? warning)
+    {
+        warning = null;
+        var entries = new List<SceneMeshEntry>();
+        var meshCache = new Dictionary<string, MeshPreviewData?>(StringComparer.OrdinalIgnoreCase);
+        var textureCache = new Dictionary<string, MeshTextureMap?>(StringComparer.OrdinalIgnoreCase);
+        int actorIdx = 0;
+
+        try
+        {
+            foreach (var export in exports)
+            {
+                ct.ThrowIfCancellationRequested();
+
+                if (export is UStaticMeshComponent smComp)
+                {
+                    if (!smComp.GetOrDefault("bVisible", true) || smComp.GetOrDefault("bHiddenInGame", false))
+                        continue;
+
+                    var smAsset = ResolveStaticMeshFromComponent(smComp);
+                    if (smAsset == null)
+                        continue;
+
+                    var overrideMats = ExtractOverrideMaterials(smComp);
+                    string meshKey = BuildMeshCacheKey(smAsset.GetPathName(), overrideMats);
+                    if (!meshCache.TryGetValue(meshKey, out var meshData))
+                    {
+                        meshData = TryDecodeStaticMesh(smAsset, meshKey, out _, textureCache, lod0Only: true, overrideMaterials: overrideMats);
+                        meshCache[meshKey] = meshData;
+                    }
+
+                    if (meshData == null || meshData.Lods.Count == 0)
+                        continue;
+
+                    var compWorldUe = ComputeComponentWorldMatrixUe(smComp);
+                    var compWorldGl = MeshPreviewData.UnrealToOpenGlBasis * compWorldUe * MeshPreviewData.UnrealToOpenGlBasis;
+
+                    string? outerName = smComp.Outer?.Name.Text;
+                    string actorName = !string.IsNullOrWhiteSpace(outerName) && !outerName.Equals("PersistentLevel", StringComparison.OrdinalIgnoreCase)
+                        ? outerName
+                        : smComp.Name;
+
+                    List<Matrix4x4>? instMatricesGl = null;
+                    if (smComp is UInstancedStaticMeshComponent ism && ism.PerInstanceSMData is { Length: > 0 } instData)
+                    {
+                        instMatricesGl = new List<Matrix4x4>(instData.Length);
+                        foreach (var inst in instData)
+                        {
+                            var t = inst.TransformData;
+                            var pos = new Vector3(t.Translation.X, t.Translation.Y, t.Translation.Z);
+                            var rot = new Quaternion(t.Rotation.X, t.Rotation.Y, t.Rotation.Z, t.Rotation.W);
+                            if (rot.LengthSquared() < 1e-8f) rot = Quaternion.Identity;
+                            else rot = Quaternion.Normalize(rot);
+                            var scl = new Vector3(t.Scale3D.X, t.Scale3D.Y, t.Scale3D.Z);
+                            if (scl.LengthSquared() < 1e-8f) scl = Vector3.One;
+
+                            var instLocalUe = Matrix4x4.CreateScale(scl) * Matrix4x4.CreateFromQuaternion(rot) * Matrix4x4.CreateTranslation(pos);
+                            var instWorldUe = instLocalUe * compWorldUe;
+                            instMatricesGl.Add(MeshPreviewData.UnrealToOpenGlBasis * instWorldUe * MeshPreviewData.UnrealToOpenGlBasis);
+                        }
+                    }
+
+                    entries.Add(new SceneMeshEntry
+                    {
+                        Mesh = meshData,
+                        CustomId = $"{mapPath}#{actorIdx++}",
+                        CustomName = actorName,
+                        WorldMatrixOpenGl = compWorldGl,
+                        InstanceMatricesOpenGl = instMatricesGl
+                    });
+                }
+                else if (export is USkeletalMeshComponent skComp)
+                {
+                    if (!skComp.GetOrDefault("bVisible", true) || skComp.GetOrDefault("bHiddenInGame", false))
+                        continue;
+
+                    var skAsset = ResolveSkeletalMeshFromComponent(skComp);
+                    if (skAsset == null)
+                        continue;
+
+                    var overrideMats = ExtractOverrideMaterials(skComp);
+                    string meshKey = BuildMeshCacheKey(skAsset.GetPathName(), overrideMats);
+                    if (!meshCache.TryGetValue(meshKey, out var meshData))
+                    {
+                        meshData = TryDecodeSkeletalMesh(skAsset, meshKey, out _, textureCache, lod0Only: true, overrideMaterials: overrideMats);
+                        meshCache[meshKey] = meshData;
+                    }
+
+                    if (meshData == null || meshData.Lods.Count == 0)
+                        continue;
+
+                    var compWorldUe = ComputeComponentWorldMatrixUe(skComp);
+                    var compWorldGl = MeshPreviewData.UnrealToOpenGlBasis * compWorldUe * MeshPreviewData.UnrealToOpenGlBasis;
+
+                    string? outerName = skComp.Outer?.Name.Text;
+                    string actorName = !string.IsNullOrWhiteSpace(outerName) && !outerName.Equals("PersistentLevel", StringComparison.OrdinalIgnoreCase)
+                        ? outerName
+                        : skComp.Name;
+
+                    entries.Add(new SceneMeshEntry
+                    {
+                        Mesh = meshData,
+                        CustomId = $"{mapPath}#{actorIdx++}",
+                        CustomName = actorName,
+                        WorldMatrixOpenGl = compWorldGl
+                    });
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            warning = $"Map decode partial/failed: {ex.Message}";
+        }
+
+        return entries.Count > 0 ? entries : null;
+    }
+
+    private static UStaticMesh? ResolveStaticMeshFromComponent(UStaticMeshComponent comp)
+    {
+        try
+        {
+            var idx = comp.GetStaticMesh();
+            if (idx != null && idx.TryLoad<UStaticMesh>(out var sm) && sm != null)
+                return sm;
+
+            if (comp.Template != null && comp.Template.TryLoad<UStaticMeshComponent>(out var tmpl) && tmpl != null)
+            {
+                var tmplIdx = tmpl.GetStaticMesh();
+                if (tmplIdx != null && tmplIdx.TryLoad<UStaticMesh>(out var tmplSm) && tmplSm != null)
+                    return tmplSm;
+            }
+        }
+        catch
+        {
+            // Skip unresolvable mesh reference
+        }
+        return null;
+    }
+
+    private static USkeletalMesh? ResolveSkeletalMeshFromComponent(USkeletalMeshComponent comp)
+    {
+        try
+        {
+            if (comp.TryGetValue(out FPackageIndex? idx, "SkeletalMesh") || comp.TryGetValue(out idx, "SkinnedAsset"))
+            {
+                if (idx != null && idx.TryLoad<USkeletalMesh>(out var sk) && sk != null)
+                    return sk;
+            }
+
+            if (comp.Template != null && comp.Template.TryLoad<USkeletalMeshComponent>(out var tmpl) && tmpl != null)
+            {
+                if (tmpl.TryGetValue(out FPackageIndex? tIdx, "SkeletalMesh") || tmpl.TryGetValue(out tIdx, "SkinnedAsset"))
+                {
+                    if (tIdx != null && tIdx.TryLoad<USkeletalMesh>(out var tmplSk) && tmplSk != null)
+                        return tmplSk;
+                }
+            }
+        }
+        catch
+        {
+            // Skip unresolvable mesh reference
+        }
+        return null;
+    }
+
+    private static Matrix4x4 ComputeComponentWorldMatrixUe(USceneComponent comp)
+    {
+        var chain = new List<USceneComponent>();
+        var visited = new HashSet<UObject>();
+        USceneComponent? cur = comp;
+
+        while (cur != null && chain.Count < 16 && visited.Add(cur))
+        {
+            chain.Add(cur);
+            if (cur.TryGetValue(out FPackageIndex? parentIdx, "AttachParent") &&
+                parentIdx != null &&
+                parentIdx.TryLoad<USceneComponent>(out var parentComp) &&
+                parentComp != null)
+            {
+                cur = parentComp;
+            }
+            else
+            {
+                break;
+            }
+        }
+
+        Matrix4x4 world = Matrix4x4.Identity;
+        for (int i = chain.Count - 1; i >= 0; i--)
+        {
+            var c = chain[i];
+            var loc = c.GetOrDefault("RelativeLocation", FVector.ZeroVector);
+            var rot = c.GetOrDefault("RelativeRotation", FRotator.ZeroRotator);
+            var scl = c.GetOrDefault("RelativeScale3D", FVector.OneVector);
+
+            var fq = rot.Quaternion();
+            var q = new Quaternion(fq.X, fq.Y, fq.Z, fq.W);
+            if (q.LengthSquared() < 1e-8f) q = Quaternion.Identity;
+            else q = Quaternion.Normalize(q);
+
+            var s = new Vector3(scl.X, scl.Y, scl.Z);
+            if (s.LengthSquared() < 1e-8f) s = Vector3.One;
+
+            var local = Matrix4x4.CreateScale(s)
+                      * Matrix4x4.CreateFromQuaternion(q)
+                      * Matrix4x4.CreateTranslation(loc.X, loc.Y, loc.Z);
+
+            world = local * world;
+        }
+
+        return world;
+    }
+
+    private static List<SceneLightData>? ExtractWorldLights(List<UObject> exports)
+    {
+        var lights = new List<SceneLightData>();
+        foreach (var exp in exports)
+        {
+            if (exp is not ULightComponentBase lightComp) continue;
+            if (!lightComp.GetOrDefault("bVisible", true)) continue;
+            if (!lightComp.GetOrDefault("bAffectsWorld", true)) continue;
+
+            string typeName = exp.ExportType ?? string.Empty;
+            SceneLightKind? kind = null;
+            if (typeName.Contains("DirectionalLight", StringComparison.OrdinalIgnoreCase))
+                kind = SceneLightKind.Directional;
+            else if (typeName.Contains("SpotLight", StringComparison.OrdinalIgnoreCase))
+                kind = SceneLightKind.Spot;
+            else if (typeName.Contains("PointLight", StringComparison.OrdinalIgnoreCase))
+                kind = SceneLightKind.Point;
+
+            if (kind == null) continue;
+
+            float rawIntensity = lightComp.GetOrDefault("Intensity", kind == SceneLightKind.Directional ? 3.0f : 5.0f);
+            if (!float.IsFinite(rawIntensity) || rawIntensity <= 0.001f) continue;
+
+            var fColor = lightComp.GetOrDefault("LightColor", new FColor(255, 255, 255, 255));
+            if (fColor.R == 0 && fColor.G == 0 && fColor.B == 0) continue;
+
+            var colorLin = new Vector3(
+                MathF.Pow(fColor.R / 255f, 2.2f),
+                MathF.Pow(fColor.G / 255f, 2.2f),
+                MathF.Pow(fColor.B / 255f, 2.2f));
+
+            var worldUe = lightComp is USceneComponent sc ? ComputeComponentWorldMatrixUe(sc) : Matrix4x4.Identity;
+            var worldGl = MeshPreviewData.UnrealToOpenGlBasis * worldUe * MeshPreviewData.UnrealToOpenGlBasis;
+            var posGl = worldGl.Translation;
+            var dirGl = Vector3.TransformNormal(Vector3.UnitX, worldGl);
+            dirGl = dirGl.LengthSquared() > 1e-6f ? Vector3.Normalize(dirGl) : new Vector3(0f, -1f, 0f);
+
+            float radius = Math.Clamp(lightComp.GetOrDefault("AttenuationRadius", 1200f), 150f, 6000f);
+            float outerCos = -2.0f;
+            float innerCos = -2.0f;
+            if (kind == SceneLightKind.Spot)
+            {
+                float outerDeg = Math.Clamp(lightComp.GetOrDefault("OuterConeAngle", 44f), 2f, 89f);
+                float innerDeg = Math.Clamp(lightComp.GetOrDefault("InnerConeAngle", outerDeg * 0.5f), 0f, outerDeg - 0.5f);
+                outerCos = MathF.Cos(outerDeg * (MathF.PI / 180f));
+                innerCos = MathF.Cos(innerDeg * (MathF.PI / 180f));
+            }
+
+            // Compress Unreal's wide physical intensity range into balanced PBR radiance
+            float pbrIntensity = Math.Clamp(MathF.Log2(1f + rawIntensity) * 0.65f, 0.25f, 3.0f);
+
+            lights.Add(new SceneLightData
+            {
+                Name = lightComp.Outer?.Name.Text ?? lightComp.Name,
+                Kind = kind.Value,
+                PositionOpenGl = posGl,
+                DirectionOpenGl = dirGl,
+                Color = colorLin,
+                Intensity = pbrIntensity,
+                AttenuationRadius = radius,
+                OuterConeCos = outerCos,
+                InnerConeCos = innerCos
+            });
+        }
+
+        if (lights.Count == 0) return null;
+
+        // Keep directional lights first, followed by strongest local lights (up to 32)
+        return lights
+            .OrderBy(l => l.Kind == SceneLightKind.Directional ? 0 : 1)
+            .ThenByDescending(l => l.Intensity)
+            .Take(33)
+            .ToList();
+    }
+
+    private static FPackageIndex?[]? ExtractOverrideMaterials(UObject comp)
+    {
+        try
+        {
+            if (comp.TryGetValue(out FPackageIndex[]? overrides, "OverrideMaterials") && overrides is { Length: > 0 })
+            {
+                if (overrides.Any(o => o != null && !o.IsNull))
+                    return overrides;
+            }
+        }
+        catch
+        {
+            // Ignore malformed OverrideMaterials
+        }
+        return null;
+    }
+
+    private static string BuildMeshCacheKey(string baseMeshPath, FPackageIndex?[]? overrideMaterials)
+    {
+        if (overrideMaterials == null || overrideMaterials.Length == 0)
+            return baseMeshPath;
+
+        var sb = new StringBuilder(baseMeshPath);
+        sb.Append("|ov:");
+        for (int i = 0; i < overrideMaterials.Length; i++)
+        {
+            if (i > 0) sb.Append(',');
+            sb.Append(overrideMaterials[i]?.Name ?? string.Empty);
+        }
+        return sb.ToString();
+    }
+
+    private static MeshMaterialDto[] ApplyOverrideMaterials(MeshMaterialDto[]? baseMaterials, FPackageIndex?[]? overrideMaterials)
+    {
+        if (baseMaterials == null || baseMaterials.Length == 0)
+            return [];
+        if (overrideMaterials == null || overrideMaterials.Length == 0)
+            return baseMaterials;
+
+        var merged = new MeshMaterialDto[baseMaterials.Length];
+        for (int i = 0; i < baseMaterials.Length; i++)
+        {
+            var orig = baseMaterials[i];
+            if (i < overrideMaterials.Length && overrideMaterials[i] is { IsNull: false } ov)
+            {
+                merged[i] = new MeshMaterialDto(orig.SlotName, ov);
+            }
+            else
+            {
+                merged[i] = orig;
+            }
+        }
+        return merged;
+    }
+
+    private static MeshPreviewData? TryDecodeStaticMesh(
+        UStaticMesh staticMesh,
+        string assetPath,
+        out string? warning,
+        Dictionary<string, MeshTextureMap?>? sharedTextureCache = null,
+        bool lod0Only = false,
+        FPackageIndex?[]? overrideMaterials = null)
     {
         warning = null;
         try
@@ -560,10 +936,12 @@ public sealed class UnrealWorkspaceService : IDisposable
                 meshQuality: EMeshQuality.All);
 
             using var dto = new StaticMeshDto(staticMesh, options);
-            var materials = ResolveMeshMaterials(dto.Materials);
+            var effectiveMats = ApplyOverrideMaterials(dto.Materials, overrideMaterials);
+            var materials = ResolveMeshMaterials(effectiveMats, sharedTextureCache);
             var lods = new List<MeshLodData>();
 
-            for (int i = 0; i < dto.LODs.Count; i++)
+            int maxLod = lod0Only ? Math.Min(1, dto.LODs.Count) : dto.LODs.Count;
+            for (int i = 0; i < maxLod; i++)
             {
                 var lod = dto.LODs[i];
                 if (lod.Vertices == null || lod.Vertices.Length == 0 || lod.Indices == null || lod.Indices.Length < 3)
@@ -600,7 +978,13 @@ public sealed class UnrealWorkspaceService : IDisposable
         }
     }
 
-    private static MeshPreviewData? TryDecodeSkeletalMesh(USkeletalMesh skeletalMesh, string assetPath, out string? warning)
+    private static MeshPreviewData? TryDecodeSkeletalMesh(
+        USkeletalMesh skeletalMesh,
+        string assetPath,
+        out string? warning,
+        Dictionary<string, MeshTextureMap?>? sharedTextureCache = null,
+        bool lod0Only = false,
+        FPackageIndex?[]? overrideMaterials = null)
     {
         warning = null;
         try
@@ -608,11 +992,13 @@ public sealed class UnrealWorkspaceService : IDisposable
             var options = new ExportOptions(meshQuality: EMeshQuality.All);
 
             using var dto = new SkeletalMeshDto(skeletalMesh, options);
-            var materials = ResolveMeshMaterials(dto.Materials);
+            var effectiveMats = ApplyOverrideMaterials(dto.Materials, overrideMaterials);
+            var materials = ResolveMeshMaterials(effectiveMats, sharedTextureCache);
             var bones = BuildBoneHierarchy(dto.Bones);
             var lods = new List<MeshLodData>();
 
-            for (int i = 0; i < dto.LODs.Count; i++)
+            int maxLod = lod0Only ? Math.Min(1, dto.LODs.Count) : dto.LODs.Count;
+            for (int i = 0; i < maxLod; i++)
             {
                 var lod = dto.LODs[i];
                 if (lod.Vertices == null || lod.Vertices.Length == 0 || lod.Indices == null || lod.Indices.Length < 3)
@@ -947,13 +1333,15 @@ public sealed class UnrealWorkspaceService : IDisposable
         return result;
     }
 
-    private static List<MeshMaterialData> ResolveMeshMaterials(MeshMaterialDto[]? dtoMaterials)
+    private static List<MeshMaterialData> ResolveMeshMaterials(
+        MeshMaterialDto[]? dtoMaterials,
+        Dictionary<string, MeshTextureMap?>? sharedTextureCache = null)
     {
         var list = new List<MeshMaterialData>();
         if (dtoMaterials == null || dtoMaterials.Length == 0)
             return list;
 
-        var decodedCache = new Dictionary<string, MeshTextureMap?>(StringComparer.OrdinalIgnoreCase);
+        var decodedCache = sharedTextureCache ?? new Dictionary<string, MeshTextureMap?>(StringComparer.OrdinalIgnoreCase);
 
         for (int i = 0; i < dtoMaterials.Length; i++)
         {
@@ -995,6 +1383,7 @@ public sealed class UnrealWorkspaceService : IDisposable
                         }
                     }
 
+                    bool explicitOpaque = false;
                     // Tier 2: CMaterialParams2 inspection (ShadingModel + BlendMode + canonical PM_* & custom params)
                     var loadedTexDict = new Dictionary<string, UTexture>(StringComparer.OrdinalIgnoreCase);
                     try
@@ -1004,6 +1393,7 @@ public sealed class UnrealWorkspaceService : IDisposable
 
                         shadingProfile = MapShadingModel(matParams.ShadingModel);
 
+                        explicitOpaque = matParams.BlendMode == EBlendMode.BLEND_Opaque;
                         if (matParams.BlendMode is EBlendMode.BLEND_Masked or EBlendMode.BLEND_Translucent)
                             useAlphaCutout = true;
                         if (matParams.BlendMode is EBlendMode.BLEND_Translucent or EBlendMode.BLEND_AlphaComposite)
@@ -1015,9 +1405,11 @@ public sealed class UnrealWorkspaceService : IDisposable
                                 loadedTexDict[kvp.Key] = t2d;
                         }
 
-                        // Prefer canonical CUE4Parse PM_* slots first, skipping dummy placeholder textures
+                        // Prefer canonical CUE4Parse PM_* and standard primary Diffuse/Normal/ORM slots first
                         if (loadedTexDict.TryGetValue("PM_Diffuse", out var pmDiff) && pmDiff is UTexture2D pmDiff2d && !IsPlaceholderTexture(pmDiff2d) && !IsNonColorDiffuseName(pmDiff2d.Name))
                             diffuseTex = pmDiff2d;
+                        if (diffuseTex == null && matParams.TryGetTexture2d(out var standardDiff, CMaterialParams2.Diffuse[0]) && standardDiff is UTexture2D stdTex && !IsPlaceholderTexture(stdTex) && !IsNonColorDiffuseName(stdTex.Name))
+                            diffuseTex = stdTex;
                         if (loadedTexDict.TryGetValue("PM_Normals", out var pmNorm) && pmNorm is UTexture2D pmNorm2d && !IsPlaceholderTexture(pmNorm2d))
                             normalTex = pmNorm2d;
                         if (loadedTexDict.TryGetValue("PM_SpecularMasks", out var pmOrm) && pmOrm is UTexture2D pmOrm2d && !IsPlaceholderTexture(pmOrm2d))
@@ -1040,9 +1432,7 @@ public sealed class UnrealWorkspaceService : IDisposable
                             emissiveTex ??= PickBestEmissiveTexture(micTexDict);
                         }
 
-                        // Standard CMaterialParams2 fallbacks (ignoring dummy placeholders like FlatNormal / Black / White)
-                        if (diffuseTex == null && matParams.TryGetTexture2d(out var standardDiff, CMaterialParams2.Diffuse[0]) && standardDiff is UTexture2D stdTex && !IsPlaceholderTexture(stdTex))
-                            diffuseTex = stdTex;
+                        // Standard CMaterialParams2 fallbacks (ignoring dummy placeholders & debug/flowmap textures)
                         if (normalTex == null && matParams.TryGetTexture2d(out var standardNorm, CMaterialParams2.Normals[0]) && standardNorm is UTexture2D stdNorm && !IsPlaceholderTexture(stdNorm))
                             normalTex = stdNorm;
                         if (ormTex == null && matParams.TryGetTexture2d(out var standardOrm, CMaterialParams2.SpecularMasks[0]) && standardOrm is UTexture2D stdOrm && !IsPlaceholderTexture(stdOrm))
@@ -1094,7 +1484,6 @@ public sealed class UnrealWorkspaceService : IDisposable
                                     ormParamHint = ormTex?.Name;
                                 }
                                 opacityTex ??= PickBestOpacityTexture(refDict);
-                                emissiveTex ??= PickBestEmissiveTexture(refDict);
                             }
                         }
                         catch
@@ -1141,8 +1530,16 @@ public sealed class UnrealWorkspaceService : IDisposable
                         useAlphaCutout = true;
                     }
 
-                    if (opacityTex != null)
+                    // Never apply opacity cutout to explicitly BLEND_Opaque materials (prevents unused debug/mask textures punching holes in floors/rocks)
+                    if (explicitOpaque && shadingProfile != MaterialShadingProfile.Hair && shadingProfile != MaterialShadingProfile.Foliage)
+                    {
+                        opacityTex = null;
+                        useAlphaCutout = false;
+                    }
+                    else if (opacityTex != null)
+                    {
                         useAlphaCutout = true;
+                    }
                 }
             }
             catch
@@ -1240,6 +1637,9 @@ public sealed class UnrealWorkspaceService : IDisposable
     {
         if (tex == null) return true;
         string name = (tex.Name ?? string.Empty).ToLowerInvariant();
+        if (name.EndsWith("_default") || name.Contains("colorbars") || name.Contains("rgbmask"))
+            return true;
+
         return name is "flatnormal" or "defaulttexture" or "defaultdiffuse" or "black" or "black_linear"
             or "white" or "white_linear" or "green_linear" or "blue" or "none" or "t_deafult_black_mask"
             or "t_ev_blankwhite_01" or "t_base_n";
@@ -1250,6 +1650,10 @@ public sealed class UnrealWorkspaceService : IDisposable
         if (string.IsNullOrEmpty(texName)) return false;
         string name = texName.ToLowerInvariant();
         return name.Contains("height") || name.Contains("heigth") || name.Contains("normal") ||
+               name.Contains("emissive") || name.Contains("flow") || name.Contains("debug") || name.Contains("flipbook") ||
+               name.Contains("numberstrip") || name.Contains("numberperiod") || name.Contains("halftone") ||
+               name.Contains("decalproj") || name.Contains("ramp") || name.Contains("gradient") ||
+               name.Contains("heatmap") || name.Contains("idgad") || name.EndsWith("_fe") ||
                name.EndsWith("_n") || name.EndsWith("_orm") || name.EndsWith("_m") || name.EndsWith("_a");
     }
 
@@ -1377,7 +1781,8 @@ public sealed class UnrealWorkspaceService : IDisposable
 
             if (key.Contains("opacity") || key.Contains("alpha") || key == "a" || key.EndsWith("_a")) score += 100;
             if (name.EndsWith("_o") || name.EndsWith("_a") || name.Contains("opacity") || name.Contains("alpha")) score += 90;
-            if (key.Contains("normal") || key.Contains("blood") || name.Contains("blood") || name.Contains("noise")) score -= 100;
+            if (key.Contains("normal") || key.Contains("blood") || name.Contains("blood") || name.Contains("noise") ||
+                name.Contains("debug") || name.Contains("numberstrip") || name.Contains("flow")) score -= 120;
 
             if (score > bestScore)
             {
@@ -1398,10 +1803,16 @@ public sealed class UnrealWorkspaceService : IDisposable
             if (kvp.Value is not UTexture2D tex || IsPlaceholderTexture(tex)) continue;
             string key = kvp.Key.ToLowerInvariant();
             string name = (tex.Name ?? string.Empty).ToLowerInvariant();
-            int score = 0;
 
-            if (key.Contains("emissive") || key.Contains("glow")) score += 100;
-            if (name.EndsWith("_e") || name.Contains("_emissive") || name.Contains("glow")) score += 90;
+            // Must be an explicit primary emissive/glow slot — never hijack BaseColor/Diffuse or secondary blend layers ("..")
+            if (!key.Contains("emissive") && !key.Contains("glow")) continue;
+            if (key.Contains("..") || key.Contains("basecolor") || key.Contains("diffuse") || key.Contains("albedo")) continue;
+            if ((name.EndsWith("_bc") || name.EndsWith("_d") || name.EndsWith("_albedo")) &&
+                !name.Contains("emissive") && !name.Contains("glow"))
+                continue;
+
+            int score = 100;
+            if (name.EndsWith("_e") || name.EndsWith("_em") || name.Contains("_emissive") || name.Contains("glow")) score += 90;
             if (key.Contains("flow") || name.EndsWith("_fe") || name.Contains("vomit") || name.Contains("blood") || name.Contains("dirt") || name.Contains("tile") || name.Contains("noise")) score -= 150;
 
             if (score > bestScore)
@@ -1436,18 +1847,22 @@ public sealed class UnrealWorkspaceService : IDisposable
             else if (name.Contains("color") || name.Contains("diff"))
                 score += 40;
 
-            // Negative indicators (Normal / ORM / Roughness / Metallic / Mask / AO / Emissive / Opacity / Specular / Height)
+            // Negative indicators (Normal / ORM / Roughness / Metallic / Mask / AO / Emissive / Opacity / Specular / Height / Flow / Debug)
             if (key.Contains("normal") || key.Contains("bump") || key.Contains("rough") || key.Contains("metal") ||
                 key.Contains("orm") || key.Contains("mask") || key.Contains("ao") || key.Contains("ambient") ||
                 key.Contains("emissive") || key.Contains("opacity") || key.Contains("spec") || key.Contains("height") || key.Contains("heigth") ||
-                key.Contains("blood") || key.Contains("detail") || key.Contains("noise") || key.Contains("grunge"))
+                key.Contains("blood") || key.Contains("detail") || key.Contains("noise") || key.Contains("grunge") ||
+                key.Contains("flow") || key.Contains("debug") || key.Contains("flipbook") || key.Contains("ramp") ||
+                key.Contains("gradient") || key.Contains("halftone") || key.Contains("decalproj") || key.Contains("distortion"))
                 score -= 120;
 
             if (name.EndsWith("_n") || name.Contains("_n_") || name.EndsWith("_nm") || name.Contains("normal") ||
                 name.EndsWith("_orm") || name.EndsWith("_m") || name.EndsWith("_r") || name.EndsWith("_s") ||
-                name.EndsWith("_e") || name.EndsWith("_a") || name.EndsWith("_ao") || name.Contains("mask") || name.Contains("rough") ||
-                name.Contains("metal") || name.Contains("emissive") || name.Contains("noise") || name.Contains("lut") ||
-                name.Contains("height") || name.Contains("heigth"))
+                name.EndsWith("_e") || name.EndsWith("_a") || name.EndsWith("_ao") || name.EndsWith("_fe") ||
+                name.Contains("mask") || name.Contains("rough") || name.Contains("metal") || name.Contains("emissive") ||
+                name.Contains("noise") || name.Contains("lut") || name.Contains("height") || name.Contains("heigth") ||
+                name.Contains("flow") || name.Contains("debug") || name.Contains("flipbook") || name.Contains("ramp") ||
+                name.Contains("gradient") || name.Contains("heatmap") || name.Contains("halftone") || name.Contains("decalproj") || name.Contains("idgad"))
                 score -= 120;
 
             if (score > bestScore)
@@ -1457,8 +1872,8 @@ public sealed class UnrealWorkspaceService : IDisposable
             }
         }
 
-        // Only return if it's not clearly a normal/mask/utility map
-        return bestScore >= 0 ? best : null;
+        // Only return a texture with an explicit positive diffuse/color signal (never blindly pick utility maps)
+        return bestScore > 0 ? best : null;
     }
 
     public Task<List<string>> ExportMeshAsync(string assetPath, string outputFilePath, EMeshFormat format, CancellationToken ct = default)

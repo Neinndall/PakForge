@@ -635,10 +635,14 @@
                                                 MeshData="{Binding CurrentMeshData}"
                                                 SceneMeshes="{Binding SceneMeshes}"
                                                 SceneVersion="{Binding SceneVersion}"
+                                                SelectedEntryId="{Binding SelectedSceneEntryId}"
                                                 SelectedLodIndex="{Binding SelectedMeshLodIndex}"
                                                 ShadingMode="{Binding SelectedMeshShadingMode}"
                                                 ShowWireframeOverlay="{Binding ShowMeshWireframeOverlay}"
                                                 ShowGrid="{Binding ShowMeshGrid}"
+                                                ShowShadows="{Binding ShowMeshShadows}"
+                                                SceneLights="{Binding SceneLights}"
+                                                ShowSceneLights="{Binding ShowSceneLights}"
                                                 Exposure="{Binding MeshExposure}"
                                                 ActiveAnimation="{Binding ActiveAnimation}"
                                                 AnimationFrame="{Binding AnimationFrame}" />
@@ -662,7 +666,7 @@
                             <TextBlock Text="{Binding MeshBonesBadge}" FontSize="11" Foreground="#C084FC" />
                           </Border>
                         </StackPanel>
-                        <TextBlock Text="LMB Orbit  •  RMB Pan  •  Wheel Zoom  •  Double-Click Reset" FontSize="10.5" Foreground="#64748B" Margin="2,0,0,0" />
+                        <TextBlock Text="LMB Orbit/Look  •  Click Pick  •  WASD/QE Fly  •  Wheel Zoom  •  Double-Click Reset" FontSize="10.5" Foreground="#64748B" Margin="2,0,0,0" />
                       </StackPanel>
 
                       <!-- Floating Bottom-Center Studio Dock (clean single pill with centralized Export menu) -->
@@ -709,6 +713,35 @@
                                   <Path Data="M3 3H21V21H3ZM9 3V21M15 3V21M3 9H21M3 15H21"
                                         Stroke="{Binding $parent[ToggleButton].Foreground}"
                                         StrokeThickness="1.7"
+                                        StrokeLineCap="Round"
+                                        StrokeJoin="Round" />
+                                </Canvas>
+                              </Viewbox>
+                            </ToggleButton>
+                            <ToggleButton IsChecked="{Binding ShowMeshShadows}"
+                                          Width="30" Height="28" Padding="0"
+                                          HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                                          ToolTip.Tip="Real-Time Soft Shadows">
+                              <Viewbox Width="14" Height="14">
+                                <Canvas Width="24" Height="24">
+                                  <Path Data="M12 17A5 5 0 1 0 12 7A5 5 0 1 0 12 17ZM12 2V4M12 20V22M4.93 4.93L6.34 6.34M17.66 17.66L19.07 19.07M2 12H4M20 12H22M6.34 17.66L4.93 19.07M19.07 4.93L17.66 6.34"
+                                        Stroke="{Binding $parent[ToggleButton].Foreground}"
+                                        StrokeThickness="1.8"
+                                        StrokeLineCap="Round"
+                                        StrokeJoin="Round" />
+                                </Canvas>
+                              </Viewbox>
+                            </ToggleButton>
+                            <ToggleButton IsChecked="{Binding ShowSceneLights}"
+                                          IsVisible="{Binding HasSceneLights}"
+                                          Width="30" Height="28" Padding="0"
+                                          HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                                          ToolTip.Tip="World Scene Lights (.umap Point / Spot / Directional)">
+                              <Viewbox Width="14" Height="14">
+                                <Canvas Width="24" Height="24">
+                                  <Path Data="M9 18H15M10 22H14M12 2A7 7 0 0 0 7.5 14.3C8.3 15 9 16 9 17V18H15V17C15 16 15.7 15 16.5 14.3A7 7 0 0 0 12 2Z"
+                                        Stroke="{Binding $parent[ToggleButton].Foreground}"
+                                        StrokeThickness="1.8"
                                         StrokeLineCap="Round"
                                         StrokeJoin="Round" />
                                 </Canvas>
@@ -778,15 +811,16 @@
                       </Viewbox>
                     </Grid>
 
-                    <!-- Docked Right Panel: Scene Parts & Animations Composer -->
+                    <!-- Docked Right Panel: Hierarchy + Actor Inspector + Animations + Studio Exposure -->
                     <Border Grid.Column="1"
-                            Width="240"
+                            Width="264"
                             Background="#0E131B"
                             BorderBrush="#1C2433"
                             BorderThickness="1,0,0,0"
                             IsVisible="{Binding ShowScenePartsPanel}">
-                      <Grid RowDefinitions="Auto,*,Auto">
-                        <Border Grid.Row="0" Background="#0B0F16" BorderBrush="#1C2433" BorderThickness="0,0,0,1" Padding="10,8">
+                      <Grid RowDefinitions="Auto,Auto,*,Auto,Auto">
+                        <!-- Row 0: Hierarchy Header -->
+                        <Border Grid.Row="0" Background="#0B0F16" BorderBrush="#1C2433" BorderThickness="0,0,0,1" Padding="10,7">
                           <Grid ColumnDefinitions="*,Auto,Auto">
                             <TextBlock Grid.Column="0"
                                        Text="{Binding ScenePartsHeader}"
@@ -811,41 +845,81 @@
                           </Grid>
                         </Border>
 
-                        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+                        <!-- Row 1: Filter Actors Search Box -->
+                        <Border Grid.Row="1" Background="#0B0F16" BorderBrush="#1C2433" BorderThickness="0,0,0,1" Padding="8,6">
+                          <TextBox Text="{Binding HierarchySearchQuery}"
+                                   Watermark="Filter actors..."
+                                   FontSize="11.5"
+                                   Padding="8,4" />
+                        </Border>
+
+                        <!-- Row 2: Compact Hierarchy List + Queued Animations -->
+                        <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
                           <StackPanel>
-                            <ItemsControl ItemsSource="{Binding SceneMeshes}" Margin="6,6">
+                            <ItemsControl ItemsSource="{Binding FilteredSceneMeshes}" Margin="5,5">
                               <ItemsControl.ItemTemplate>
                                 <DataTemplate DataType="models:SceneMeshEntry">
-                                  <Border Background="#111722"
-                                          BorderBrush="#1C2433"
+                                  <Border Background="{Binding RowBackground}"
+                                          BorderBrush="{Binding RowBorderBrush}"
                                           BorderThickness="1"
-                                          CornerRadius="6"
-                                          Padding="8,6"
-                                          Margin="0,0,0,5">
-                                    <Grid ColumnDefinitions="Auto,*,Auto">
-                                      <CheckBox Grid.Column="0"
-                                                IsChecked="{Binding IsVisible}"
-                                                VerticalAlignment="Center"
-                                                Margin="0,0,6,0"
-                                                ToolTip.Tip="Show / hide part" />
-                                      <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center" Margin="0,0,4,0">
+                                          CornerRadius="5"
+                                          Padding="5,3.5"
+                                          Margin="0,0,0,2"
+                                          Opacity="{Binding RowOpacity}">
+                                    <Grid ColumnDefinitions="Auto,*,Auto,Auto">
+                                      <!-- Semantic 3D Mesh Cube Icon -->
+                                      <Viewbox Grid.Column="0" Width="12" Height="12" Margin="2,0,6,0" VerticalAlignment="Center">
+                                        <Canvas Width="24" Height="24">
+                                          <Path Data="M12 2L3 7V17L12 22L21 17V7L12 2ZM3 7L12 12L21 7M12 12V22"
+                                                Stroke="#38BDF8"
+                                                StrokeThickness="1.9"
+                                                StrokeLineCap="Round"
+                                                StrokeJoin="Round" />
+                                        </Canvas>
+                                      </Viewbox>
+
+                                      <!-- Clickable Actor Name -->
+                                      <Button Grid.Column="1"
+                                              Classes="ghost"
+                                              HorizontalAlignment="Stretch"
+                                              HorizontalContentAlignment="Left"
+                                              Padding="2,1"
+                                              Command="{Binding $parent[Window].DataContext.SelectSceneEntryCommand}"
+                                              CommandParameter="{Binding}"
+                                              ToolTip.Tip="{Binding Id}">
                                         <TextBlock Text="{Binding Name}"
                                                    FontSize="11.5"
-                                                   FontWeight="SemiBold"
                                                    Foreground="#E2E8F0"
-                                                   TextTrimming="CharacterEllipsis"
-                                                   ToolTip.Tip="{Binding Id}" />
-                                        <TextBlock Text="{Binding SummaryText}"
-                                                   FontSize="10"
-                                                   Foreground="#64748B" />
-                                      </StackPanel>
+                                                   TextTrimming="CharacterEllipsis" />
+                                      </Button>
+
+                                      <!-- Eye Visibility Toggle -->
                                       <Button Grid.Column="2"
                                               Classes="ghost"
+                                              Width="22" Height="22" Padding="0"
+                                              HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                                              ToolTip.Tip="Toggle visibility"
+                                              Command="{Binding $parent[Window].DataContext.ToggleSceneEntryVisibilityCommand}"
+                                              CommandParameter="{Binding}">
+                                        <Viewbox Width="12" Height="12">
+                                          <Canvas Width="24" Height="24">
+                                            <Path Data="M2 12C4.5 7 8 5 12 5C16 5 19.5 7 22 12C19.5 17 16 19 12 19C8 19 4.5 17 2 12Z"
+                                                  Stroke="{Binding EyeColor}"
+                                                  StrokeThickness="2"
+                                                  StrokeJoin="Round" />
+                                            <Ellipse Width="6" Height="6" Canvas.Left="9" Canvas.Top="9" Fill="{Binding EyeColor}" />
+                                          </Canvas>
+                                        </Viewbox>
+                                      </Button>
+
+                                      <!-- Remove Part -->
+                                      <Button Grid.Column="3"
+                                              Classes="ghost"
                                               Content="✕"
-                                              FontSize="10.5"
-                                              Padding="5,2"
-                                              VerticalAlignment="Center"
-                                              ToolTip.Tip="Remove part from scene"
+                                              FontSize="9.5"
+                                              Width="20" Height="20" Padding="0"
+                                              HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                                              ToolTip.Tip="Remove from scene"
                                               Command="{Binding $parent[Window].DataContext.RemoveScenePartCommand}"
                                               CommandParameter="{Binding}" />
                                     </Grid>
@@ -926,17 +1000,56 @@
                           </StackPanel>
                         </ScrollViewer>
 
-                        <Border Grid.Row="2" Background="#0B0F16" BorderBrush="#1C2433" BorderThickness="0,1,0,0" Padding="10,8">
+                        <!-- Row 3: Actor Inspector Panel -->
+                        <Border Grid.Row="3" Background="#0A0E16" BorderBrush="#1C2433" BorderThickness="0,1,0,0" Padding="10,8">
                           <StackPanel Spacing="6">
+                            <Grid ColumnDefinitions="*,Auto">
+                              <TextBlock Grid.Column="0" Text="INSPECTOR" FontSize="10" FontWeight="Bold" LetterSpacing="0.8" Foreground="#94A3B8" VerticalAlignment="Center" />
+                              <Button Grid.Column="1"
+                                      Classes="subtle"
+                                      Content="Focus"
+                                      Command="{Binding FocusSelectedSceneEntryCommand}"
+                                      IsVisible="{Binding HasSelectedSceneEntry}"
+                                      FontSize="10"
+                                      Padding="7,2"
+                                      ToolTip.Tip="Focus camera on selected actor" />
+                            </Grid>
+
+                            <TextBlock Text="Select an actor in the hierarchy to inspect transform and materials."
+                                       FontSize="10.5"
+                                       Foreground="#475569"
+                                       TextWrapping="Wrap"
+                                       IsVisible="{Binding !HasSelectedSceneEntry}" />
+
+                            <StackPanel Spacing="4" IsVisible="{Binding HasSelectedSceneEntry}">
+                              <TextBlock Text="{Binding SelectedSceneEntry.Name}"
+                                         FontSize="12"
+                                         FontWeight="SemiBold"
+                                         Foreground="#F8FAFC"
+                                         TextTrimming="CharacterEllipsis" />
+                              <TextBlock Text="{Binding SelectedSceneEntry.Mesh.Name}"
+                                         FontSize="10.5"
+                                         Foreground="#38BDF8"
+                                         TextTrimming="CharacterEllipsis" />
+                              <TextBlock Text="{Binding SelectedSceneEntry.PositionText}"
+                                         FontFamily="Cascadia Mono, Consolas, monospace"
+                                         FontSize="10"
+                                         Foreground="#94A3B8" />
+                              <TextBlock Text="{Binding SelectedSceneEntry.GeometryDetailsText}"
+                                         FontSize="10"
+                                         Foreground="#64748B" />
+                            </StackPanel>
+                          </StackPanel>
+                        </Border>
+
+                        <!-- Row 4: Studio Exposure -->
+                        <Border Grid.Row="4" Background="#0B0F16" BorderBrush="#1C2433" BorderThickness="0,1,0,0" Padding="10,7">
+                          <StackPanel Spacing="4">
                             <Grid ColumnDefinitions="*,Auto">
                               <TextBlock Grid.Column="0" Text="EXPOSURE" FontSize="10" FontWeight="Bold" LetterSpacing="0.8" Foreground="#64748B" VerticalAlignment="Center" />
                               <TextBlock Grid.Column="1" Text="{Binding MeshExposureLabel}" FontSize="10.5" FontWeight="SemiBold" Foreground="#38BDF8" VerticalAlignment="Center" />
                             </Grid>
                             <Slider Minimum="0.4" Maximum="2.0" Value="{Binding MeshExposure}" TickFrequency="0.1" />
-                            <TextBlock Text="Tip: Select multiple meshes or animations → right-click → Add to 3D Scene."
-                                       FontSize="10"
-                                       Foreground="#64748B"
-                                       TextWrapping="Wrap" />
                           </StackPanel>
                         </Border>
                       </Grid>

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
 using System.Numerics;
 using System.Runtime.InteropServices;
@@ -8,6 +9,7 @@ using Avalonia.Input;
 using Avalonia.OpenGL;
 using Avalonia.OpenGL.Controls;
 using Avalonia.Rendering;
+using Avalonia.Threading;
 using PakForge.Models;
 
 namespace PakForge.Controls;
@@ -30,12 +32,20 @@ public sealed class MeshViewportControl : OpenGlControlBase, ICustomHitTest
     private const int GL_UNSIGNED_INT = 0x1405;
     private const int GL_FLOAT = 0x1406;
     private const int GL_RGBA = 0x1908;
+    private const int GL_DEPTH_COMPONENT = 0x1902;
+    private const int GL_DEPTH_COMPONENT24 = 0x81A6;
+    private const int GL_NEAREST = 0x2600;
     private const int GL_LINEAR = 0x2601;
     private const int GL_LINEAR_MIPMAP_LINEAR = 0x2703;
+    private const int GL_CLAMP_TO_EDGE = 0x812F;
     private const int GL_TEXTURE_MAG_FILTER = 0x2800;
     private const int GL_TEXTURE_MIN_FILTER = 0x2801;
     private const int GL_TEXTURE_WRAP_S = 0x2802;
     private const int GL_TEXTURE_WRAP_T = 0x2803;
+    private const int GL_FRAMEBUFFER = 0x8D40;
+    private const int GL_DEPTH_ATTACHMENT = 0x8D00;
+    private const int GL_FRAMEBUFFER_COMPLETE = 0x8CD5;
+    private const int ShadowMapSize = 3072;
     private const int GL_REPEAT = 0x2901;
     private const int GL_POLYGON_OFFSET_FILL = 0x8037;
     private const int GL_TEXTURE0 = 0x84C0;
@@ -62,6 +72,15 @@ public sealed class MeshViewportControl : OpenGlControlBase, ICustomHitTest
 
     [UnmanagedFunctionPointer(CallingConvention.Winapi)]
     private delegate void GlGenerateMipmapDelegate(int target);
+
+    [UnmanagedFunctionPointer(CallingConvention.Winapi)]
+    private delegate void GlColorMaskDelegate(byte r, byte g, byte b, byte a);
+
+    [UnmanagedFunctionPointer(CallingConvention.Winapi)]
+    private delegate void GlBufferModeDelegate(int mode);
+
+    [UnmanagedFunctionPointer(CallingConvention.Winapi)]
+    private unsafe delegate void GlUniform4fvDelegate(int location, int count, float* value);
 
     private sealed class GpuMaterialTextures
     {
@@ -128,6 +147,20 @@ public sealed class MeshViewportControl : OpenGlControlBase, ICustomHitTest
     public static readonly StyledProperty<double> AnimationFrameProperty =
         AvaloniaProperty.Register<MeshViewportControl, double>(nameof(AnimationFrame), 0.0);
 
+    public static readonly StyledProperty<string?> SelectedEntryIdProperty =
+        AvaloniaProperty.Register<MeshViewportControl, string?>(nameof(SelectedEntryId));
+
+    public static readonly StyledProperty<bool> ShowShadowsProperty =
+        AvaloniaProperty.Register<MeshViewportControl, bool>(nameof(ShowShadows), true);
+
+    public static readonly StyledProperty<IReadOnlyList<SceneLightData>?> SceneLightsProperty =
+        AvaloniaProperty.Register<MeshViewportControl, IReadOnlyList<SceneLightData>?>(nameof(SceneLights));
+
+    public static readonly StyledProperty<bool> ShowSceneLightsProperty =
+        AvaloniaProperty.Register<MeshViewportControl, bool>(nameof(ShowSceneLights), true);
+
+    public event Action<SceneMeshEntry?>? ActorPicked;
+
     public MeshPreviewData? MeshData
     {
         get => GetValue(MeshDataProperty);
@@ -188,6 +221,30 @@ public sealed class MeshViewportControl : OpenGlControlBase, ICustomHitTest
         set => SetValue(AnimationFrameProperty, value);
     }
 
+    public string? SelectedEntryId
+    {
+        get => GetValue(SelectedEntryIdProperty);
+        set => SetValue(SelectedEntryIdProperty, value);
+    }
+
+    public bool ShowShadows
+    {
+        get => GetValue(ShowShadowsProperty);
+        set => SetValue(ShowShadowsProperty, value);
+    }
+
+    public IReadOnlyList<SceneLightData>? SceneLights
+    {
+        get => GetValue(SceneLightsProperty);
+        set => SetValue(SceneLightsProperty, value);
+    }
+
+    public bool ShowSceneLights
+    {
+        get => GetValue(ShowSceneLightsProperty);
+        set => SetValue(ShowSceneLightsProperty, value);
+    }
+
     private const int MaxSkinBones = 220;
 
     // GL state
@@ -198,11 +255,22 @@ public sealed class MeshViewportControl : OpenGlControlBase, ICustomHitTest
     private GlBlendFuncDelegate? _glBlendFunc;
     private GlPolygonOffsetDelegate? _glPolygonOffset;
     private GlGenerateMipmapDelegate? _glGenerateMipmap;
+    private GlColorMaskDelegate? _glColorMask;
+    private GlUniform4fvDelegate? _glUniform4fv;
 
     private int _meshProgram;
     private int _uMvp = -1;
+    private int _uModel = -1;
+    private int _uLightSpaceMatrix = -1;
     private int _uHasSkinning = -1;
     private int _uBoneMatrices = -1;
+    private int _uIsSelected = -1;
+    private int _uEnableShadows = -1;
+    private int _uShadowMap = -1;
+    private int _uLocalLightCount = -1;
+    private int _uLocalLightPosRadius = -1;
+    private int _uLocalLightColorInt = -1;
+    private int _uLocalLightDirCone = -1;
     private int _uCameraPos = -1;
     private int _uKeyDir = -1;
     private int _uFillDir = -1;
@@ -235,6 +303,14 @@ public sealed class MeshViewportControl : OpenGlControlBase, ICustomHitTest
     private int _gridProgram;
     private int _uGridMvp = -1;
 
+    private int _shadowProgram;
+    private int _uShadowMvp = -1;
+    private int _uShadowHasSkinning = -1;
+    private int _uShadowBoneMatrices = -1;
+    private int _shadowFbo;
+    private int _shadowDepthTex;
+    private bool _shadowReady;
+
     private int _whiteTexture;
     private readonly Dictionary<string, GpuMeshResource> _gpuMeshes = new(StringComparer.OrdinalIgnoreCase);
 
@@ -252,11 +328,21 @@ public sealed class MeshViewportControl : OpenGlControlBase, ICustomHitTest
     private float _distance = 250f;
     private Vector3 _target = Vector3.Zero;
     private float _boundsRadius = 100f;
+    private Vector3 _sceneCenter = Vector3.Zero;
+    private float _sceneShadowRadius = 100f;
 
-    // Pointer interaction
+    // Pointer & smooth 60 FPS keyboard fly interaction
     private bool _isOrbiting;
     private bool _isPanning;
+    private bool _isFreeLooking;
+    private bool _isWorldFreeCamera;
     private Point _lastPointerPos;
+    private Point _pressPointerPos;
+    private Matrix4x4 _lastViewProj = Matrix4x4.Identity;
+    private Vector3 _lastCamPos = Vector3.Zero;
+    private readonly HashSet<Key> _heldKeys = [];
+    private readonly DispatcherTimer _flyTimer;
+    private readonly Stopwatch _flyStopwatch = new();
 
     static MeshViewportControl()
     {
@@ -270,6 +356,10 @@ public sealed class MeshViewportControl : OpenGlControlBase, ICustomHitTest
         ExposureProperty.Changed.AddClassHandler<MeshViewportControl>((ctrl, _) => ctrl.RequestNextFrameRendering());
         ActiveAnimationProperty.Changed.AddClassHandler<MeshViewportControl>((ctrl, _) => ctrl.RequestNextFrameRendering());
         AnimationFrameProperty.Changed.AddClassHandler<MeshViewportControl>((ctrl, _) => ctrl.RequestNextFrameRendering());
+        SelectedEntryIdProperty.Changed.AddClassHandler<MeshViewportControl>((ctrl, _) => ctrl.RequestNextFrameRendering());
+        ShowShadowsProperty.Changed.AddClassHandler<MeshViewportControl>((ctrl, _) => ctrl.RequestNextFrameRendering());
+        SceneLightsProperty.Changed.AddClassHandler<MeshViewportControl>((ctrl, _) => ctrl.RequestNextFrameRendering());
+        ShowSceneLightsProperty.Changed.AddClassHandler<MeshViewportControl>((ctrl, _) => ctrl.RequestNextFrameRendering());
     }
 
     public MeshViewportControl()
@@ -277,6 +367,9 @@ public sealed class MeshViewportControl : OpenGlControlBase, ICustomHitTest
         Focusable = true;
         ClipToBounds = true;
         Cursor = new Cursor(StandardCursorType.Hand);
+
+        _flyTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(16) };
+        _flyTimer.Tick += OnFlyTimerTick;
     }
 
     public bool HitTest(Point point) => true;
@@ -297,19 +390,36 @@ public sealed class MeshViewportControl : OpenGlControlBase, ICustomHitTest
         var entries = GetActiveEntries();
         if (entries.Count > 0)
         {
-            var (_, _, center, radius) = MeshPreviewData.CombineBounds(entries.Select(e => e.Mesh));
+            var (_, _, center, radius) = MeshPreviewData.ComputeFramingBounds(entries);
             _target = center;
             _boundsRadius = Math.Max(radius, 0.5f);
+            _sceneCenter = center;
+            _sceneShadowRadius = _boundsRadius;
         }
         else
         {
             _target = Vector3.Zero;
             _boundsRadius = 100f;
+            _sceneCenter = Vector3.Zero;
+            _sceneShadowRadius = 100f;
         }
 
+        _isWorldFreeCamera = entries.Count > 8;
         _yaw = 0.65f;
-        _pitch = 0.30f;
-        _distance = _boundsRadius * 2.55f;
+        _pitch = _isWorldFreeCamera ? 0.35f : 0.30f;
+        _distance = _isWorldFreeCamera
+            ? Math.Max(_boundsRadius * 1.15f, 100f)
+            : Math.Max(_boundsRadius * 2.55f, 1.5f);
+        RequestNextFrameRendering();
+    }
+
+    public void FocusOnEntry(SceneMeshEntry entry)
+    {
+        _isWorldFreeCamera = false;
+        var (_, _, center, radius) = MeshPreviewData.CombineSceneBounds([entry]);
+        _target = center;
+        _boundsRadius = Math.Max(radius, 0.5f);
+        _distance = Math.Max(_boundsRadius * 2.4f, 40f);
         RequestNextFrameRendering();
     }
 
@@ -331,13 +441,16 @@ public sealed class MeshViewportControl : OpenGlControlBase, ICustomHitTest
         }
         else if (entries.Count > 1)
         {
-            var (_, _, center, radius) = MeshPreviewData.CombineBounds(entries.Select(e => e.Mesh));
+            var (_, _, center, radius) = MeshPreviewData.ComputeFramingBounds(entries);
             var safeRadius = Math.Max(radius, 0.5f);
-            if (entries.Count != _lastMeshCount && (safeRadius > _boundsRadius * 1.2f || Vector3.Distance(center, _target) > _boundsRadius * 0.6f))
+            _sceneCenter = center;
+            _sceneShadowRadius = safeRadius;
+            if (entries.Count != _lastMeshCount && (entries.Count > 8 || safeRadius > _boundsRadius * 1.2f || Vector3.Distance(center, _target) > _boundsRadius * 0.6f))
             {
-                _target = center;
-                _boundsRadius = safeRadius;
-                _distance = _boundsRadius * 2.55f;
+                _lastSingleMeshId = null;
+                _lastMeshCount = entries.Count;
+                ResetCamera();
+                return;
             }
             else
             {
@@ -391,6 +504,8 @@ public sealed class MeshViewportControl : OpenGlControlBase, ICustomHitTest
         _glBlendFunc = GetProc<GlBlendFuncDelegate>(gl, "glBlendFunc");
         _glPolygonOffset = GetProc<GlPolygonOffsetDelegate>(gl, "glPolygonOffset");
         _glGenerateMipmap = GetProc<GlGenerateMipmapDelegate>(gl, "glGenerateMipmap");
+        _glColorMask = GetProc<GlColorMaskDelegate>(gl, "glColorMask");
+        _glUniform4fv = GetProc<GlUniform4fvDelegate>(gl, "glUniform4fv");
 
         bool isEs = GlVersion.Type == GlProfileType.OpenGLES;
         string header = isEs
@@ -406,6 +521,8 @@ public sealed class MeshViewportControl : OpenGlControlBase, ICustomHitTest
             layout(location = 5) in vec4 aBoneWeights;
 
             uniform mat4 uMvp;
+            uniform mat4 uModel;
+            uniform mat4 uLightSpaceMatrix;
             uniform int uHasSkinning;
             uniform mat4 uBoneMatrices[220];
 
@@ -413,6 +530,7 @@ public sealed class MeshViewportControl : OpenGlControlBase, ICustomHitTest
             out vec3 vNormal;
             out vec4 vTangent;
             out vec2 vUv;
+            out vec4 vLightSpacePos;
 
             void main()
             {
@@ -436,10 +554,16 @@ public sealed class MeshViewportControl : OpenGlControlBase, ICustomHitTest
                     tng = length(st) > 0.0001 ? normalize(st) : aTangent.xyz;
                 }
 
-                vWorldPos = pos;
-                vNormal = nrm;
-                vTangent = vec4(tng, aTangent.w);
+                vec4 worldPos = uModel * vec4(pos, 1.0);
+                mat3 model3 = mat3(uModel);
+                vec3 wn = model3 * nrm;
+                vec3 wt = model3 * tng;
+
+                vWorldPos = worldPos.xyz;
+                vNormal = length(wn) > 0.0001 ? normalize(wn) : nrm;
+                vTangent = vec4(length(wt) > 0.0001 ? normalize(wt) : tng, aTangent.w);
                 vUv = aUv;
+                vLightSpacePos = uLightSpaceMatrix * worldPos;
                 gl_Position = uMvp * vec4(pos, 1.0);
             }
             """;
@@ -449,6 +573,7 @@ public sealed class MeshViewportControl : OpenGlControlBase, ICustomHitTest
             in vec3 vNormal;
             in vec4 vTangent;
             in vec2 vUv;
+            in vec4 vLightSpacePos;
 
             uniform vec3 uCameraPos;
             uniform vec3 uKeyDir;
@@ -471,12 +596,19 @@ public sealed class MeshViewportControl : OpenGlControlBase, ICustomHitTest
             uniform int uHasOpacityTex;
             uniform int uUseAlphaCutout;
             uniform int uIsTranslucent;
+            uniform int uIsSelected;
+            uniform int uEnableShadows;
+            uniform int uLocalLightCount;
+            uniform vec4 uLocalLightPosRadius[32];
+            uniform vec4 uLocalLightColorInt[32];
+            uniform vec4 uLocalLightDirCone[32];
             uniform sampler2D uAlbedoTex;
             uniform sampler2D uNormalTex;
             uniform sampler2D uOrmTex;
             uniform sampler2D uOcclusionTex;
             uniform sampler2D uEmissiveTex;
             uniform sampler2D uOpacityTex;
+            uniform sampler2D uShadowMap;
             uniform vec4 uWireColor;
 
             out vec4 FragColor;
@@ -681,12 +813,13 @@ public sealed class MeshViewportControl : OpenGlControlBase, ICustomHitTest
                     return;
                 }
 
-                vec3 keyRad  = vec3(2.15, 2.10, 2.04);
-                vec3 fillRad = vec3(0.45, 0.48, 0.54);
-                vec3 rimRad  = vec3(0.70, 0.76, 0.86);
+                vec3 keyRad  = vec3(2.35, 2.28, 2.18);
+                vec3 fillRad = vec3(0.38, 0.42, 0.49);
+                vec3 rimRad  = vec3(0.55, 0.62, 0.72);
 
                 vec3 F0 = mix(vec3(0.04), albedo, metallic);
-                vec3 lo = vec3(0.0);
+                vec3 keyLo = vec3(0.0);
+                vec3 fillRimLo = vec3(0.0);
 
                 if (uShadingProfile == 1)
                 {
@@ -697,58 +830,161 @@ public sealed class MeshViewportControl : OpenGlControlBase, ICustomHitTest
                     float fWrap = clamp((dot(N, fillDir) + 0.45) / 1.45, 0.0, 1.0);
                     float kMask = max(dot(N, keyDir), 0.0);
 
-                    vec3 diff = albedo * (kWrap * keyRad * 0.46 + fWrap * fillRad * 0.40);
                     float spec1 = strandSpec(hairT, V, keyDir, 84.0) * 0.07 * kMask;
                     float spec2 = strandSpec(hairT2, V, keyDir, 36.0) * 0.09 * kMask;
                     vec3 specCol = mix(vec3(1.0), albedo, 0.55) * spec1 + albedo * spec2;
-                    lo = (diff + specCol) * mix(0.50, 1.0, ao);
+                    keyLo = (albedo * (kWrap * keyRad * 0.46) + specCol) * mix(0.50, 1.0, ao);
+                    fillRimLo = (albedo * (fWrap * fillRad * 0.40)) * mix(0.50, 1.0, ao);
                 }
                 else
                 {
-                    lo += evalPbrLight(N, V, keyDir,  keyRad,  albedo, roughness, metallic, F0);
-                    lo += evalPbrLight(N, V, fillDir, fillRad, albedo, roughness, metallic, F0);
-                    lo += evalPbrLight(N, V, rimDir,  rimRad,  albedo, roughness, metallic, F0);
+                    keyLo += evalPbrLight(N, V, keyDir,  keyRad,  albedo, roughness, metallic, F0);
+                    fillRimLo += evalPbrLight(N, V, fillDir, fillRad, albedo, roughness, metallic, F0);
+                    fillRimLo += evalPbrLight(N, V, rimDir,  rimRad,  albedo, roughness, metallic, F0);
 
                     // Profile 2: Subsurface Skin wrap in shadow terminator
                     if (uShadingProfile == 2)
                     {
                         float NdotL = dot(N, keyDir);
                         float sssBand = clamp(1.0 - abs(NdotL), 0.0, 1.0) * clamp(NdotL + 0.40, 0.0, 1.0);
-                        lo += albedo * vec3(0.92, 0.34, 0.22) * sssBand * 0.16;
+                        keyLo += albedo * vec3(0.92, 0.34, 0.22) * sssBand * 0.16;
                     }
                     // Profile 3: Foliage backlit translucency
                     else if (uShadingProfile == 3)
                     {
                         float backLight = pow(clamp(dot(V, -keyDir), 0.0, 1.0), 3.0);
-                        lo += albedo * keyRad * backLight * 0.28;
+                        keyLo += albedo * keyRad * backLight * 0.28;
                     }
                     // Profile 5: ClearCoat secondary glossy lobe (eyes, lacquered surfaces)
                     else if (uShadingProfile == 5)
                     {
-                        lo += evalPbrLight(N, V, keyDir, keyRad * 0.55, vec3(0.0), 0.08, 0.0, vec3(0.05));
+                        keyLo += evalPbrLight(N, V, keyDir, keyRad * 0.55, vec3(0.0), 0.08, 0.0, vec3(0.05));
                     }
                 }
 
                 // Studio Hemisphere Ambient + Roughness-aware Specular IBL approximation
                 float hemi = N.y * 0.5 + 0.5;
-                vec3 skyCol = vec3(0.22, 0.23, 0.25);
-                vec3 groundCol = vec3(0.06, 0.06, 0.07);
+                vec3 skyCol = vec3(0.20, 0.22, 0.26);
+                vec3 groundCol = vec3(0.05, 0.055, 0.065);
                 vec3 envDiff = mix(groundCol, skyCol, hemi);
 
                 vec3 R = reflect(-V, N);
                 float rHemi = R.y * 0.5 + 0.5;
-                vec3 envSpec = mix(vec3(0.05, 0.05, 0.06), vec3(0.28, 0.29, 0.31), pow(rHemi, 1.4));
+                vec3 envSpec = mix(vec3(0.04, 0.045, 0.055), vec3(0.24, 0.26, 0.30), pow(rHemi, 1.4));
                 vec3 F_env = fresnelSchlickRoughness(max(dot(N, V), 0.0), F0, roughness);
                 vec3 kD_env = (vec3(1.0) - F_env) * (1.0 - metallic);
 
                 vec3 ambient = (kD_env * albedo * envDiff + F_env * envSpec * (1.0 - roughness * 0.85)) * ao;
-                vec3 color = lo + ambient + emissive;
+
+                // Crisp 5x5 PCF directional shadow attenuation (sun + subtle ambient occlusion in shadow)
+                float shadowLit = 1.0;
+                if (uEnableShadows == 1 && uIsTranslucent == 0)
+                {
+                    vec3 proj = vLightSpacePos.xyz / max(vLightSpacePos.w, 0.0001);
+                    proj = proj * 0.5 + 0.5;
+                    if (proj.x > 0.005 && proj.x < 0.995 && proj.y > 0.005 && proj.y < 0.995 && proj.z > 0.0 && proj.z < 1.0)
+                    {
+                        float ndotl = max(dot(N, keyDir), 0.0);
+                        float bias = max(0.0022 * (1.0 - ndotl), 0.00045);
+                        float texel = 1.0 / 3072.0;
+                        float occ = 0.0;
+                        for (int sx = -2; sx <= 2; sx++)
+                        {
+                            for (int sy = -2; sy <= 2; sy++)
+                            {
+                                float depthSample = texture(uShadowMap, proj.xy + vec2(float(sx), float(sy)) * texel).r;
+                                occ += (proj.z - bias > depthSample) ? 1.0 : 0.0;
+                            }
+                        }
+                        shadowLit = 1.0 - (occ / 25.0);
+                    }
+                }
+
+                float sunFactor = mix(0.08, 1.0, shadowLit);
+                float ambShadow = mix(0.62, 1.0, shadowLit);
+
+                // Local .umap Scene Lights (PointLight & SpotLight components)
+                vec3 localLo = vec3(0.0);
+                if (uLocalLightCount > 0)
+                {
+                    for (int li = 0; li < 32; li++)
+                    {
+                        if (li >= uLocalLightCount) break;
+                        vec3 lPos = uLocalLightPosRadius[li].xyz;
+                        float lRad = uLocalLightPosRadius[li].w;
+                        vec3 toLight = lPos - vWorldPos;
+                        float dist = length(toLight);
+                        if (dist >= lRad || dist < 0.001) continue;
+
+                        vec3 L = toLight / dist;
+                        float fall = clamp(1.0 - (dist / lRad), 0.0, 1.0);
+                        float atten = fall * fall;
+
+                        float outerCos = uLocalLightDirCone[li].w;
+                        if (outerCos > -1.5)
+                        {
+                            vec3 spotDir = normalize(uLocalLightDirCone[li].xyz);
+                            float theta = dot(-L, spotDir);
+                            float innerCos = min(outerCos + 0.14, 0.999);
+                            atten *= clamp((theta - outerCos) / max(innerCos - outerCos, 0.01), 0.0, 1.0);
+                        }
+
+                        if (atten > 0.001)
+                        {
+                            vec3 lRadiance = uLocalLightColorInt[li].rgb * uLocalLightColorInt[li].w * atten;
+                            localLo += evalPbrLight(N, V, L, lRadiance, albedo, roughness, metallic, F0);
+                        }
+                    }
+                }
+
+                vec3 color = keyLo * sunFactor + fillRimLo * mix(0.55, 1.0, shadowLit) + localLo + ambient * ambShadow + emissive;
 
                 color = acesFilmic(color * 0.90 * uExposure);
                 color = pow(color, vec3(1.0 / 2.2));
 
+                // Crisp Snooper-style Fresnel orange selection rim when picked in 3D or Hierarchy
+                if (uIsSelected == 1)
+                {
+                    float rim = pow(clamp(1.0 - max(dot(Ngeom, V), 0.0), 0.0, 1.0), 2.2);
+                    vec3 selCol = vec3(0.98, 0.58, 0.16);
+                    color = mix(color, selCol, clamp(rim * 0.78 + 0.12, 0.0, 0.88));
+                }
+
                 float finalAlpha = uIsTranslucent == 1 ? clamp(alpha * uBaseColor.a, 0.0, 1.0) : 1.0;
                 FragColor = vec4(color, finalAlpha);
+            }
+            """;
+
+        string shadowVert = header + """
+            layout(location = 0) in vec3 aPos;
+            layout(location = 4) in vec4 aBoneIds;
+            layout(location = 5) in vec4 aBoneWeights;
+
+            uniform mat4 uShadowMvp;
+            uniform int uHasSkinning;
+            uniform mat4 uBoneMatrices[220];
+
+            void main()
+            {
+                vec3 pos = aPos;
+                if (uHasSkinning == 1)
+                {
+                    mat4 skin = mat4(0.0);
+                    if (aBoneWeights.x > 0.0) skin += uBoneMatrices[clamp(int(aBoneIds.x + 0.5), 0, 219)] * aBoneWeights.x;
+                    if (aBoneWeights.y > 0.0) skin += uBoneMatrices[clamp(int(aBoneIds.y + 0.5), 0, 219)] * aBoneWeights.y;
+                    if (aBoneWeights.z > 0.0) skin += uBoneMatrices[clamp(int(aBoneIds.z + 0.5), 0, 219)] * aBoneWeights.z;
+                    if (aBoneWeights.w > 0.0) skin += uBoneMatrices[clamp(int(aBoneIds.w + 0.5), 0, 219)] * aBoneWeights.w;
+                    pos = (skin * vec4(aPos, 1.0)).xyz;
+                }
+                gl_Position = uShadowMvp * vec4(pos, 1.0);
+            }
+            """;
+
+        string shadowFrag = header + """
+            out vec4 FragColor;
+            void main()
+            {
+                FragColor = vec4(1.0);
             }
             """;
 
@@ -778,14 +1014,27 @@ public sealed class MeshViewportControl : OpenGlControlBase, ICustomHitTest
 
         _meshProgram = CompileProgram(gl, meshVert, meshFrag);
         _gridProgram = CompileProgram(gl, gridVert, gridFrag);
+        _shadowProgram = CompileProgram(gl, shadowVert, shadowFrag);
 
         if (_meshProgram != 0)
         {
             _uMvp = gl.GetUniformLocationString(_meshProgram, "uMvp");
+            _uModel = gl.GetUniformLocationString(_meshProgram, "uModel");
+            _uLightSpaceMatrix = gl.GetUniformLocationString(_meshProgram, "uLightSpaceMatrix");
             _uHasSkinning = gl.GetUniformLocationString(_meshProgram, "uHasSkinning");
             _uBoneMatrices = gl.GetUniformLocationString(_meshProgram, "uBoneMatrices[0]");
             if (_uBoneMatrices < 0)
                 _uBoneMatrices = gl.GetUniformLocationString(_meshProgram, "uBoneMatrices");
+            _uIsSelected = gl.GetUniformLocationString(_meshProgram, "uIsSelected");
+            _uEnableShadows = gl.GetUniformLocationString(_meshProgram, "uEnableShadows");
+            _uShadowMap = gl.GetUniformLocationString(_meshProgram, "uShadowMap");
+            _uLocalLightCount = gl.GetUniformLocationString(_meshProgram, "uLocalLightCount");
+            _uLocalLightPosRadius = gl.GetUniformLocationString(_meshProgram, "uLocalLightPosRadius[0]");
+            if (_uLocalLightPosRadius < 0) _uLocalLightPosRadius = gl.GetUniformLocationString(_meshProgram, "uLocalLightPosRadius");
+            _uLocalLightColorInt = gl.GetUniformLocationString(_meshProgram, "uLocalLightColorInt[0]");
+            if (_uLocalLightColorInt < 0) _uLocalLightColorInt = gl.GetUniformLocationString(_meshProgram, "uLocalLightColorInt");
+            _uLocalLightDirCone = gl.GetUniformLocationString(_meshProgram, "uLocalLightDirCone[0]");
+            if (_uLocalLightDirCone < 0) _uLocalLightDirCone = gl.GetUniformLocationString(_meshProgram, "uLocalLightDirCone");
             _uCameraPos = gl.GetUniformLocationString(_meshProgram, "uCameraPos");
             _uKeyDir = gl.GetUniformLocationString(_meshProgram, "uKeyDir");
             _uFillDir = gl.GetUniformLocationString(_meshProgram, "uFillDir");
@@ -821,6 +1070,40 @@ public sealed class MeshViewportControl : OpenGlControlBase, ICustomHitTest
             _uGridMvp = gl.GetUniformLocationString(_gridProgram, "uMvp");
         }
 
+        if (_shadowProgram != 0)
+        {
+            _uShadowMvp = gl.GetUniformLocationString(_shadowProgram, "uShadowMvp");
+            _uShadowHasSkinning = gl.GetUniformLocationString(_shadowProgram, "uHasSkinning");
+            _uShadowBoneMatrices = gl.GetUniformLocationString(_shadowProgram, "uBoneMatrices[0]");
+            if (_uShadowBoneMatrices < 0)
+                _uShadowBoneMatrices = gl.GetUniformLocationString(_shadowProgram, "uBoneMatrices");
+        }
+
+        // Shadow Map Depth FBO (2048x2048)
+        try
+        {
+            _shadowFbo = gl.GenFramebuffer();
+            _shadowDepthTex = gl.GenTexture();
+            gl.BindTexture(GL_TEXTURE_2D, _shadowDepthTex);
+            gl.TexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, ShadowMapSize, ShadowMapSize, 0, GL_DEPTH_COMPONENT, GL_UNSIGNED_INT, IntPtr.Zero);
+            gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+            gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+            gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+            gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+            gl.BindFramebuffer(GL_FRAMEBUFFER, _shadowFbo);
+            gl.FramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, _shadowDepthTex, 0);
+            // Required on Desktop OpenGL Core for depth-only FBO completeness (harmless/no-op on GLES)
+            GetProc<GlBufferModeDelegate>(gl, "glDrawBuffer")?.Invoke(0);
+            GetProc<GlBufferModeDelegate>(gl, "glReadBuffer")?.Invoke(0);
+            _shadowReady = _shadowProgram != 0 && gl.CheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+            gl.BindFramebuffer(GL_FRAMEBUFFER, 0);
+            gl.BindTexture(GL_TEXTURE_2D, 0);
+        }
+        catch
+        {
+            _shadowReady = false;
+        }
+
         // 1x1 white fallback texture
         _whiteTexture = gl.GenTexture();
         gl.BindTexture(GL_TEXTURE_2D, _whiteTexture);
@@ -843,6 +1126,10 @@ public sealed class MeshViewportControl : OpenGlControlBase, ICustomHitTest
         DisposeGridBuffers(gl);
 
         if (_whiteTexture != 0) { gl.DeleteTexture(_whiteTexture); _whiteTexture = 0; }
+        if (_shadowDepthTex != 0) { gl.DeleteTexture(_shadowDepthTex); _shadowDepthTex = 0; }
+        if (_shadowFbo != 0) { gl.DeleteFramebuffer(_shadowFbo); _shadowFbo = 0; }
+        if (_shadowProgram != 0) { gl.DeleteProgram(_shadowProgram); _shadowProgram = 0; }
+        _shadowReady = false;
         if (_meshProgram != 0) { gl.DeleteProgram(_meshProgram); _meshProgram = 0; }
         if (_gridProgram != 0) { gl.DeleteProgram(_gridProgram); _gridProgram = 0; }
 
@@ -885,60 +1172,16 @@ public sealed class MeshViewportControl : OpenGlControlBase, ICustomHitTest
         var camPos = _target + camOffset;
 
         float aspect = (float)width / height;
-        float nearPlane = Math.Max(_boundsRadius * 0.005f, 0.05f);
-        float farPlane = Math.Max(_boundsRadius * 80f, _distance * 10f);
+        float nearPlane = Math.Clamp(_boundsRadius * 0.002f, 0.05f, 50f);
+        float farPlane = Math.Max(_boundsRadius * 120f, _distance * 20f);
 
         var view = Matrix4x4.CreateLookAt(camPos, _target, Vector3.UnitY);
         var proj = Matrix4x4.CreatePerspectiveFieldOfView(MathF.PI / 4.0f, aspect, nearPlane, farPlane);
-        var mvp = view * proj;
+        var viewProj = view * proj;
+        _lastViewProj = viewProj;
+        _lastCamPos = camPos;
 
-        // 1. Ground Grid
-        if (ShowGrid && _gridVao != 0 && _gridVertexCount > 0)
-        {
-            gl.UseProgram(_gridProgram);
-            gl.UniformMatrix4fv(_uGridMvp, 1, false, &mvp.M11);
-            gl.Enable(GL_BLEND);
-            _glBlendFunc?.Invoke(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-            gl.BindVertexArray(_gridVao);
-            gl.DrawArrays(GL_LINES, 0, (IntPtr)_gridVertexCount);
-            gl.BindVertexArray(0);
-            gl.Disable(GL_BLEND);
-        }
-
-        // 2. Render all visible scene meshes with PBR shader (sculptural 3/4 camera-relative studio lighting)
-        var camForward = Vector3.Normalize(_target - camPos);
-        var camRight = Vector3.Normalize(Vector3.Cross(camForward, Vector3.UnitY));
-        var camUp = Vector3.Normalize(Vector3.Cross(camRight, camForward));
-        var keyDir = Vector3.Normalize(-camForward * 0.58f + camRight * 0.54f + camUp * 0.61f);
-        var fillDir = Vector3.Normalize(-camForward * 0.45f - camRight * 0.80f + camUp * 0.38f);
-        var rimDir = Vector3.Normalize(camForward * 0.72f - camRight * 0.38f + camUp * 0.58f);
-
-        gl.UseProgram(_meshProgram);
-        gl.UniformMatrix4fv(_uMvp, 1, false, &mvp.M11);
-        _glUniform3f?.Invoke(_uCameraPos, camPos.X, camPos.Y, camPos.Z);
-        _glUniform3f?.Invoke(_uKeyDir, keyDir.X, keyDir.Y, keyDir.Z);
-        _glUniform3f?.Invoke(_uFillDir, fillDir.X, fillDir.Y, fillDir.Z);
-        _glUniform3f?.Invoke(_uRimDir, rimDir.X, rimDir.Y, rimDir.Z);
-        _glUniform1i?.Invoke(_uAlbedoTex, 0);
-        _glUniform1i?.Invoke(_uNormalTex, 1);
-        _glUniform1i?.Invoke(_uOrmTex, 2);
-        _glUniform1i?.Invoke(_uOcclusionTex, 3);
-        _glUniform1i?.Invoke(_uEmissiveTex, 4);
-        _glUniform1i?.Invoke(_uOpacityTex, 5);
-
-        bool drawWire = ShadingMode == MeshShadingMode.Wireframe || ShowWireframeOverlay;
-        int shaderMode = ShadingMode switch
-        {
-            MeshShadingMode.Textured => 0,
-            MeshShadingMode.Clay => 1,
-            MeshShadingMode.Wireframe => 2,
-            MeshShadingMode.Normals => 3,
-            MeshShadingMode.Unlit => 5,
-            _ => 0
-        };
-        gl.Uniform1f(_uExposure, (float)Math.Clamp(Exposure, 0.2, 3.0));
-
-        // Precompute GPU skinning matrices once per visible mesh for this frame (shared across opaque & translucent passes)
+        // Precompute GPU skinning matrices once per visible mesh for this frame (shared across shadow, opaque & translucent passes)
         var activeAnim = ActiveAnimation;
         float animFrame = (float)AnimationFrame;
         Dictionary<string, Matrix4x4[]>? frameSkinMatrices = null;
@@ -951,6 +1194,180 @@ public sealed class MeshViewportControl : OpenGlControlBase, ICustomHitTest
                 frameSkinMatrices[entry.Id] = entry.Mesh.ComputeSkinMatricesOpenGl(activeAnim, animFrame);
             }
         }
+
+        // Studio lighting directions (fixed world sun for .umap worlds so shadows stay grounded; camera-relative 3/4 for characters)
+        var camForward = Vector3.Normalize(_target - camPos);
+        var camRight = Vector3.Normalize(Vector3.Cross(camForward, Vector3.UnitY));
+        var camUp = Vector3.Normalize(Vector3.Cross(camRight, camForward));
+        bool isWorld = entries.Count > 8;
+        var sceneLights = ShowSceneLights ? SceneLights : null;
+        var dirLight = sceneLights?.FirstOrDefault(l => l.Kind == SceneLightKind.Directional);
+        var keyDir = dirLight != null
+            ? Vector3.Normalize(-dirLight.DirectionOpenGl)
+            : (isWorld
+                ? Vector3.Normalize(new Vector3(0.58f, 0.62f, 0.52f))
+                : Vector3.Normalize(-camForward * 0.58f + camRight * 0.54f + camUp * 0.61f));
+        if (keyDir.Y < 0.15f && isWorld)
+            keyDir = Vector3.Normalize(new Vector3(keyDir.X, 0.45f, keyDir.Z));
+        var fillDir = isWorld
+            ? Vector3.Normalize(new Vector3(-0.60f, 0.45f, -0.50f))
+            : Vector3.Normalize(-camForward * 0.45f - camRight * 0.80f + camUp * 0.38f);
+        var rimDir = Vector3.Normalize(camForward * 0.72f - camRight * 0.38f + camUp * 0.58f);
+
+        // 0. Shadow Map Depth Pass (3072x3072 orthographic directional sun shadow)
+        Matrix4x4 lightSpaceMatrix = Matrix4x4.Identity;
+        bool shadowsActive = ShowShadows && _shadowReady && ShadingMode == MeshShadingMode.Textured;
+        if (shadowsActive)
+        {
+            var sCenter = _sceneCenter;
+            float sRadius = Math.Max(_sceneShadowRadius, 20f);
+            float extent = Math.Max(sRadius * 1.95f, 40f);
+            var lightPos = sCenter + keyDir * (sRadius * 2.8f);
+            var lightUp = MathF.Abs(Vector3.Dot(keyDir, Vector3.UnitY)) > 0.98f ? Vector3.UnitZ : Vector3.UnitY;
+            var lightView = Matrix4x4.CreateLookAt(lightPos, sCenter, lightUp);
+            var lightProj = Matrix4x4.CreateOrthographic(extent, extent, 1.0f, Math.Max(sRadius * 7.0f, 200f));
+            lightSpaceMatrix = lightView * lightProj;
+
+            gl.BindFramebuffer(GL_FRAMEBUFFER, _shadowFbo);
+            gl.Viewport(0, 0, ShadowMapSize, ShadowMapSize);
+            gl.DepthMask(1);
+            gl.Disable(GL_BLEND);
+            _glColorMask?.Invoke(0, 0, 0, 0);
+            gl.Clear(GL_DEPTH_BUFFER_BIT);
+
+            gl.UseProgram(_shadowProgram);
+            foreach (var entry in entries)
+            {
+                if (!entry.IsVisible) continue;
+                if (!_gpuMeshes.TryGetValue(entry.MeshId, out var res) || res.Vao == 0 || res.Sections.Count == 0)
+                    continue;
+
+                if (res.HasSkinning && _uShadowBoneMatrices >= 0 &&
+                    frameSkinMatrices != null &&
+                    frameSkinMatrices.TryGetValue(entry.Id, out var mats) && mats.Length > 0)
+                {
+                    int boneUploadCount = Math.Min(mats.Length, MaxSkinBones);
+                    fixed (Matrix4x4* mPtr = mats)
+                    {
+                        gl.UniformMatrix4fv(_uShadowBoneMatrices, boneUploadCount, false, &mPtr->M11);
+                    }
+                    _glUniform1i?.Invoke(_uShadowHasSkinning, 1);
+                }
+                else
+                {
+                    _glUniform1i?.Invoke(_uShadowHasSkinning, 0);
+                }
+
+                gl.BindVertexArray(res.Vao);
+                gl.BindBuffer(GL_ELEMENT_ARRAY_BUFFER, res.Ebo);
+
+                int instCount = entry.InstanceMatricesOpenGl is { Count: > 0 } instList ? instList.Count : 1;
+                for (int instIdx = 0; instIdx < instCount; instIdx++)
+                {
+                    var world = entry.InstanceMatricesOpenGl is { Count: > 0 } il ? il[instIdx] : entry.WorldMatrixOpenGl;
+                    var shadowMvp = world * lightSpaceMatrix;
+                    gl.UniformMatrix4fv(_uShadowMvp, 1, false, &shadowMvp.M11);
+
+                    foreach (var sec in res.Sections)
+                    {
+                        var mat = sec.MaterialIndex >= 0 && sec.MaterialIndex < res.Mesh.Materials.Count
+                            ? res.Mesh.Materials[sec.MaterialIndex]
+                            : null;
+                        if (mat?.IsTranslucent == true && mat.ShadingProfile != MaterialShadingProfile.Hair)
+                            continue;
+                        gl.DrawElements(GL_TRIANGLES, sec.IndexCount, GL_UNSIGNED_INT, (IntPtr)(sec.FirstIndex * sizeof(uint)));
+                    }
+                }
+            }
+
+            _glColorMask?.Invoke(1, 1, 1, 1);
+            gl.BindFramebuffer(GL_FRAMEBUFFER, fb);
+            gl.Viewport(0, 0, width, height);
+        }
+
+        // 1. Ground Grid
+        if (ShowGrid && _gridVao != 0 && _gridVertexCount > 0)
+        {
+            gl.UseProgram(_gridProgram);
+            gl.UniformMatrix4fv(_uGridMvp, 1, false, &viewProj.M11);
+            gl.Enable(GL_BLEND);
+            _glBlendFunc?.Invoke(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+            gl.BindVertexArray(_gridVao);
+            gl.DrawArrays(GL_LINES, 0, (IntPtr)_gridVertexCount);
+            gl.BindVertexArray(0);
+            gl.Disable(GL_BLEND);
+        }
+
+        // 2. Render all visible scene meshes with PBR shader
+        gl.UseProgram(_meshProgram);
+        if (_uLightSpaceMatrix >= 0)
+            gl.UniformMatrix4fv(_uLightSpaceMatrix, 1, false, &lightSpaceMatrix.M11);
+        _glUniform3f?.Invoke(_uCameraPos, camPos.X, camPos.Y, camPos.Z);
+        _glUniform3f?.Invoke(_uKeyDir, keyDir.X, keyDir.Y, keyDir.Z);
+        _glUniform3f?.Invoke(_uFillDir, fillDir.X, fillDir.Y, fillDir.Z);
+        _glUniform3f?.Invoke(_uRimDir, rimDir.X, rimDir.Y, rimDir.Z);
+        _glUniform1i?.Invoke(_uAlbedoTex, 0);
+        _glUniform1i?.Invoke(_uNormalTex, 1);
+        _glUniform1i?.Invoke(_uOrmTex, 2);
+        _glUniform1i?.Invoke(_uOcclusionTex, 3);
+        _glUniform1i?.Invoke(_uEmissiveTex, 4);
+        _glUniform1i?.Invoke(_uOpacityTex, 5);
+        _glUniform1i?.Invoke(_uShadowMap, 6);
+        _glUniform1i?.Invoke(_uEnableShadows, shadowsActive ? 1 : 0);
+
+        // Upload up to 32 local .umap PointLight & SpotLight components
+        int localCount = 0;
+        if (sceneLights is { Count: > 0 } && _uLocalLightCount >= 0 && _glUniform4fv != null)
+        {
+            float* posRad = stackalloc float[32 * 4];
+            float* colInt = stackalloc float[32 * 4];
+            float* dirCone = stackalloc float[32 * 4];
+            for (int i = 0; i < sceneLights.Count && localCount < 32; i++)
+            {
+                var l = sceneLights[i];
+                if (l.Kind == SceneLightKind.Directional) continue;
+                int o = localCount * 4;
+                posRad[o + 0] = l.PositionOpenGl.X;
+                posRad[o + 1] = l.PositionOpenGl.Y;
+                posRad[o + 2] = l.PositionOpenGl.Z;
+                posRad[o + 3] = l.AttenuationRadius;
+
+                colInt[o + 0] = l.Color.X;
+                colInt[o + 1] = l.Color.Y;
+                colInt[o + 2] = l.Color.Z;
+                colInt[o + 3] = l.Intensity;
+
+                dirCone[o + 0] = l.DirectionOpenGl.X;
+                dirCone[o + 1] = l.DirectionOpenGl.Y;
+                dirCone[o + 2] = l.DirectionOpenGl.Z;
+                dirCone[o + 3] = l.Kind == SceneLightKind.Spot ? l.OuterConeCos : -2.0f;
+                localCount++;
+            }
+            if (localCount > 0)
+            {
+                if (_uLocalLightPosRadius >= 0) _glUniform4fv(_uLocalLightPosRadius, localCount, posRad);
+                if (_uLocalLightColorInt >= 0) _glUniform4fv(_uLocalLightColorInt, localCount, colInt);
+                if (_uLocalLightDirCone >= 0) _glUniform4fv(_uLocalLightDirCone, localCount, dirCone);
+            }
+        }
+        if (_uLocalLightCount >= 0)
+            _glUniform1i?.Invoke(_uLocalLightCount, localCount);
+
+        gl.ActiveTexture(GL_TEXTURE0 + 6);
+        gl.BindTexture(GL_TEXTURE_2D, shadowsActive ? _shadowDepthTex : _whiteTexture);
+
+        bool drawWire = ShadingMode == MeshShadingMode.Wireframe || ShowWireframeOverlay;
+        int shaderMode = ShadingMode switch
+        {
+            MeshShadingMode.Textured => 0,
+            MeshShadingMode.Clay => 1,
+            MeshShadingMode.Wireframe => 2,
+            MeshShadingMode.Normals => 3,
+            MeshShadingMode.Unlit => 5,
+            _ => 0
+        };
+        gl.Uniform1f(_uExposure, (float)Math.Clamp(Exposure, 0.2, 3.0));
+        string? selectedId = SelectedEntryId;
 
         // Pass 0 = Opaque & Masked, Pass 1 = Translucent (eye cornea, glass, veils)
         for (int pass = 0; pass < 2; pass++)
@@ -971,7 +1388,7 @@ public sealed class MeshViewportControl : OpenGlControlBase, ICustomHitTest
             foreach (var entry in entries)
             {
                 if (!entry.IsVisible) continue;
-                if (!_gpuMeshes.TryGetValue(entry.Id, out var res) || res.Vao == 0 || res.Sections.Count == 0)
+                if (!_gpuMeshes.TryGetValue(entry.MeshId, out var res) || res.Vao == 0 || res.Sections.Count == 0)
                     continue;
 
                 if (res.HasSkinning && _uBoneMatrices >= 0 &&
@@ -997,63 +1414,78 @@ public sealed class MeshViewportControl : OpenGlControlBase, ICustomHitTest
                 }
 
                 _glUniform1i?.Invoke(_uShadingMode, shaderMode);
+                bool isEntrySelected = !string.IsNullOrEmpty(selectedId) &&
+                                       entry.Id.Equals(selectedId, StringComparison.OrdinalIgnoreCase);
+                _glUniform1i?.Invoke(_uIsSelected, isEntrySelected ? 1 : 0);
                 gl.BindVertexArray(res.Vao);
                 gl.BindBuffer(GL_ELEMENT_ARRAY_BUFFER, res.Ebo);
 
-                foreach (var sec in res.Sections)
+                int instCount = entry.InstanceMatricesOpenGl is { Count: > 0 } instList ? instList.Count : 1;
+                for (int instIdx = 0; instIdx < instCount; instIdx++)
                 {
-                    var mat = sec.MaterialIndex >= 0 && sec.MaterialIndex < res.Mesh.Materials.Count
-                        ? res.Mesh.Materials[sec.MaterialIndex]
-                        : null;
+                    var world = entry.InstanceMatricesOpenGl is { Count: > 0 } il ? il[instIdx] : entry.WorldMatrixOpenGl;
+                    var actorMvp = world * viewProj;
+                    gl.UniformMatrix4fv(_uMvp, 1, false, &actorMvp.M11);
+                    if (_uModel >= 0)
+                        gl.UniformMatrix4fv(_uModel, 1, false, &world.M11);
 
-                    bool isMatTranslucent = mat?.IsTranslucent == true && mat.ShadingProfile != MaterialShadingProfile.Hair;
-                    if (isMatTranslucent != translucentPass)
-                        continue;
+                    foreach (var sec in res.Sections)
+                    {
+                        var mat = sec.MaterialIndex >= 0 && sec.MaterialIndex < res.Mesh.Materials.Count
+                            ? res.Mesh.Materials[sec.MaterialIndex]
+                            : null;
 
-                    res.MaterialTextures.TryGetValue(mat?.Index ?? -1, out var texSet);
+                        bool isMatTranslucent = mat?.IsTranslucent == true && mat.ShadingProfile != MaterialShadingProfile.Hair;
+                        if (isMatTranslucent != translucentPass)
+                            continue;
 
-                    BindMaterialSlot(gl, 0, texSet?.AlbedoTex ?? 0, _uHasAlbedoTex);
-                    BindMaterialSlot(gl, 1, texSet?.NormalTex ?? 0, _uHasNormalTex);
-                    BindMaterialSlot(gl, 2, texSet?.OrmTex ?? 0, _uHasOrmTex);
-                    BindMaterialSlot(gl, 3, texSet?.OcclusionTex ?? 0, _uHasOcclusionTex);
-                    BindMaterialSlot(gl, 4, texSet?.EmissiveTex ?? 0, _uHasEmissiveTex);
-                    BindMaterialSlot(gl, 5, texSet?.OpacityTex ?? 0, _uHasOpacityTex);
+                        res.MaterialTextures.TryGetValue(mat?.Index ?? -1, out var texSet);
 
-                    var color = mat?.BaseColor ?? new Vector4(0.76f, 0.80f, 0.85f, 1.0f);
-                    var emi = mat?.EmissiveColor ?? Vector3.Zero;
-                    var ormCh = mat?.OrmChannelMap ?? new Vector3(0, 1, 2);
+                        BindMaterialSlot(gl, 0, texSet?.AlbedoTex ?? 0, _uHasAlbedoTex);
+                        BindMaterialSlot(gl, 1, texSet?.NormalTex ?? 0, _uHasNormalTex);
+                        BindMaterialSlot(gl, 2, texSet?.OrmTex ?? 0, _uHasOrmTex);
+                        BindMaterialSlot(gl, 3, texSet?.OcclusionTex ?? 0, _uHasOcclusionTex);
+                        BindMaterialSlot(gl, 4, texSet?.EmissiveTex ?? 0, _uHasEmissiveTex);
+                        BindMaterialSlot(gl, 5, texSet?.OpacityTex ?? 0, _uHasOpacityTex);
 
-                    _glUniform4f?.Invoke(_uBaseColor, color.X, color.Y, color.Z, color.W);
-                    _glUniform3f?.Invoke(_uEmissiveColor, emi.X, emi.Y, emi.Z);
-                    gl.Uniform1f(_uRoughness, mat?.Roughness ?? 0.62f);
-                    gl.Uniform1f(_uMetallic, mat?.Metallic ?? 0.0f);
-                    gl.Uniform1f(_uAlphaCutoff, mat?.AlphaCutoff ?? 0.35f);
-                    _glUniform3f?.Invoke(_uOrmChannels, ormCh.X, ormCh.Y, ormCh.Z);
-                    _glUniform1i?.Invoke(_uShadingProfile, (int)(mat?.ShadingProfile ?? MaterialShadingProfile.DefaultLit));
-                    _glUniform1i?.Invoke(_uUseAlphaCutout, mat?.UseAlphaCutout == true ? 1 : 0);
-                    _glUniform1i?.Invoke(_uIsTranslucent, isMatTranslucent ? 1 : 0);
+                        var color = mat?.BaseColor ?? new Vector4(0.76f, 0.80f, 0.85f, 1.0f);
+                        var emi = mat?.EmissiveColor ?? Vector3.Zero;
+                        var ormCh = mat?.OrmChannelMap ?? new Vector3(0, 1, 2);
 
-                    gl.DrawElements(GL_TRIANGLES, sec.IndexCount, GL_UNSIGNED_INT, (IntPtr)(sec.FirstIndex * sizeof(uint)));
+                        _glUniform4f?.Invoke(_uBaseColor, color.X, color.Y, color.Z, color.W);
+                        _glUniform3f?.Invoke(_uEmissiveColor, emi.X, emi.Y, emi.Z);
+                        gl.Uniform1f(_uRoughness, mat?.Roughness ?? 0.62f);
+                        gl.Uniform1f(_uMetallic, mat?.Metallic ?? 0.0f);
+                        gl.Uniform1f(_uAlphaCutoff, mat?.AlphaCutoff ?? 0.35f);
+                        _glUniform3f?.Invoke(_uOrmChannels, ormCh.X, ormCh.Y, ormCh.Z);
+                        _glUniform1i?.Invoke(_uShadingProfile, (int)(mat?.ShadingProfile ?? MaterialShadingProfile.DefaultLit));
+                        _glUniform1i?.Invoke(_uUseAlphaCutout, mat?.UseAlphaCutout == true ? 1 : 0);
+                        _glUniform1i?.Invoke(_uIsTranslucent, isMatTranslucent ? 1 : 0);
+
+                        gl.DrawElements(GL_TRIANGLES, sec.IndexCount, GL_UNSIGNED_INT, (IntPtr)(sec.FirstIndex * sizeof(uint)));
+                    }
+
+                    if (drawWire && !translucentPass && res.WireEbo != 0 && res.WireIndexCount > 0)
+                    {
+                        _glUniform1i?.Invoke(_uShadingMode, 4);
+                        if (ShadingMode == MeshShadingMode.Wireframe)
+                            _glUniform4f?.Invoke(_uWireColor, 0.22f, 0.74f, 0.97f, 0.92f);
+                        else
+                            _glUniform4f?.Invoke(_uWireColor, 0.22f, 0.74f, 0.97f, 0.35f);
+
+                        gl.Enable(GL_BLEND);
+                        _glBlendFunc?.Invoke(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+                        gl.BindBuffer(GL_ELEMENT_ARRAY_BUFFER, res.WireEbo);
+                        gl.DrawElements(GL_LINES, res.WireIndexCount, GL_UNSIGNED_INT, IntPtr.Zero);
+                        gl.Disable(GL_BLEND);
+                        _glUniform1i?.Invoke(_uShadingMode, shaderMode);
+                        gl.BindBuffer(GL_ELEMENT_ARRAY_BUFFER, res.Ebo);
+                    }
                 }
 
                 if (drawWire && !translucentPass)
                 {
                     gl.Disable(GL_POLYGON_OFFSET_FILL);
-                }
-
-                if (drawWire && !translucentPass && res.WireEbo != 0 && res.WireIndexCount > 0)
-                {
-                    _glUniform1i?.Invoke(_uShadingMode, 4);
-                    if (ShadingMode == MeshShadingMode.Wireframe)
-                        _glUniform4f?.Invoke(_uWireColor, 0.22f, 0.74f, 0.97f, 0.92f);
-                    else
-                        _glUniform4f?.Invoke(_uWireColor, 0.22f, 0.74f, 0.97f, 0.35f);
-
-                    gl.Enable(GL_BLEND);
-                    _glBlendFunc?.Invoke(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-                    gl.BindBuffer(GL_ELEMENT_ARRAY_BUFFER, res.WireEbo);
-                    gl.DrawElements(GL_LINES, res.WireIndexCount, GL_UNSIGNED_INT, IntPtr.Zero);
-                    gl.Disable(GL_BLEND);
                 }
             }
         }
@@ -1084,7 +1516,7 @@ public sealed class MeshViewportControl : OpenGlControlBase, ICustomHitTest
 
     private void SyncGpuScene(GlInterface gl, List<SceneMeshEntry> entries)
     {
-        var activeIds = new HashSet<string>(entries.Select(e => e.Id), StringComparer.OrdinalIgnoreCase);
+        var activeIds = new HashSet<string>(entries.Select(e => e.MeshId), StringComparer.OrdinalIgnoreCase);
 
         var toRemove = _gpuMeshes.Keys.Where(k => !activeIds.Contains(k)).ToList();
         foreach (var id in toRemove)
@@ -1098,13 +1530,13 @@ public sealed class MeshViewportControl : OpenGlControlBase, ICustomHitTest
             if (entry.Mesh.Lods.Count == 0) continue;
             int targetLod = Math.Clamp(SelectedLodIndex, 0, entry.Mesh.Lods.Count - 1);
 
-            if (!_gpuMeshes.TryGetValue(entry.Id, out var res) || !ReferenceEquals(res.Mesh, entry.Mesh))
+            if (!_gpuMeshes.TryGetValue(entry.MeshId, out var res) || !ReferenceEquals(res.Mesh, entry.Mesh))
             {
                 if (res != null) DisposeMeshResource(gl, res);
                 res = new GpuMeshResource { Mesh = entry.Mesh };
                 UploadMaterialTextures(gl, res);
                 UploadLodGeometry(gl, res, targetLod);
-                _gpuMeshes[entry.Id] = res;
+                _gpuMeshes[entry.MeshId] = res;
             }
             else if (res.UploadedLodIndex != targetLod)
             {
@@ -1112,7 +1544,7 @@ public sealed class MeshViewportControl : OpenGlControlBase, ICustomHitTest
             }
         }
 
-        var (min, _, center, radius) = MeshPreviewData.CombineBounds(entries.Select(e => e.Mesh));
+        var (min, _, center, radius) = MeshPreviewData.ComputeFramingBounds(entries);
         UploadGroundGrid(gl, min.Y, center.X, center.Z, radius);
     }
 
@@ -1367,8 +1799,10 @@ public sealed class MeshViewportControl : OpenGlControlBase, ICustomHitTest
     protected override void OnPointerPressed(PointerPressedEventArgs e)
     {
         base.OnPointerPressed(e);
+        Focus();
         var props = e.GetCurrentPoint(this).Properties;
         _lastPointerPos = e.GetPosition(this);
+        _pressPointerPos = _lastPointerPos;
 
         if (props.IsLeftButtonPressed)
         {
@@ -1378,11 +1812,25 @@ public sealed class MeshViewportControl : OpenGlControlBase, ICustomHitTest
                 e.Handled = true;
                 return;
             }
-            _isOrbiting = true;
+            // In unfocused .umap world mode, LMB pivots camera smoothly in-place (no 100m crane swing);
+            // after clicking Focus on an actor (or on characters/props), LMB orbits around the target.
+            if (_isWorldFreeCamera)
+                _isFreeLooking = true;
+            else
+                _isOrbiting = true;
             e.Pointer.Capture(this);
             e.Handled = true;
         }
-        else if (props.IsRightButtonPressed || props.IsMiddleButtonPressed)
+        else if (props.IsRightButtonPressed)
+        {
+            if (_isWorldFreeCamera)
+                _isFreeLooking = true;
+            else
+                _isPanning = true;
+            e.Pointer.Capture(this);
+            e.Handled = true;
+        }
+        else if (props.IsMiddleButtonPressed)
         {
             _isPanning = true;
             e.Pointer.Capture(this);
@@ -1393,7 +1841,7 @@ public sealed class MeshViewportControl : OpenGlControlBase, ICustomHitTest
     protected override void OnPointerMoved(PointerEventArgs e)
     {
         base.OnPointerMoved(e);
-        if (!_isOrbiting && !_isPanning) return;
+        if (!_isOrbiting && !_isPanning && !_isFreeLooking) return;
 
         var pos = e.GetPosition(this);
         var dx = (float)(pos.X - _lastPointerPos.X);
@@ -1402,8 +1850,30 @@ public sealed class MeshViewportControl : OpenGlControlBase, ICustomHitTest
 
         if (_isOrbiting)
         {
-            _yaw -= dx * 0.0085f;
-            _pitch = Math.Clamp(_pitch + dy * 0.0085f, -1.52f, 1.52f);
+            _yaw -= dx * 0.0040f;
+            _pitch = Math.Clamp(_pitch + dy * 0.0040f, -1.52f, 1.52f);
+            RequestNextFrameRendering();
+            e.Handled = true;
+        }
+        else if (_isFreeLooking)
+        {
+            // Keep camera eye position fixed and pivot the look target smoothly (Unreal Editor / Snooper style)
+            float oldCos = MathF.Cos(_pitch);
+            var camPos = _target + new Vector3(
+                _distance * oldCos * MathF.Sin(_yaw),
+                _distance * MathF.Sin(_pitch),
+                _distance * oldCos * MathF.Cos(_yaw));
+
+            _yaw -= dx * 0.0032f;
+            _pitch = Math.Clamp(_pitch + dy * 0.0032f, -1.52f, 1.52f);
+
+            float newCos = MathF.Cos(_pitch);
+            var newOffset = new Vector3(
+                _distance * newCos * MathF.Sin(_yaw),
+                _distance * MathF.Sin(_pitch),
+                _distance * newCos * MathF.Cos(_yaw));
+            _target = camPos - newOffset;
+
             RequestNextFrameRendering();
             e.Handled = true;
         }
@@ -1417,7 +1887,7 @@ public sealed class MeshViewportControl : OpenGlControlBase, ICustomHitTest
             var right = Vector3.Normalize(Vector3.Cross(forward, Vector3.UnitY));
             var up = Vector3.Cross(right, forward);
 
-            float panScale = _distance * 0.0018f;
+            float panScale = Math.Clamp(_distance * 0.0010f, 0.02f, 2.5f);
             _target -= right * (dx * panScale);
             _target += up * (dy * panScale);
             RequestNextFrameRendering();
@@ -1428,21 +1898,179 @@ public sealed class MeshViewportControl : OpenGlControlBase, ICustomHitTest
     protected override void OnPointerReleased(PointerReleasedEventArgs e)
     {
         base.OnPointerReleased(e);
-        if (_isOrbiting || _isPanning)
+        if (_isOrbiting || _isPanning || _isFreeLooking)
         {
+            var releasePos = e.GetPosition(this);
+            bool wasCleanLmbClick = e.InitialPressMouseButton == MouseButton.Left &&
+                                    Math.Abs(releasePos.X - _pressPointerPos.X) < 4.0 &&
+                                    Math.Abs(releasePos.Y - _pressPointerPos.Y) < 4.0;
+
             _isOrbiting = false;
             _isPanning = false;
+            _isFreeLooking = false;
             e.Pointer.Capture(null);
             e.Handled = true;
+
+            if (wasCleanLmbClick)
+                PickActorAtPoint(releasePos);
         }
+    }
+
+    private void PickActorAtPoint(Point pointerPos)
+    {
+        var entries = GetActiveEntries();
+        if (entries.Count == 0 || Bounds.Width < 1 || Bounds.Height < 1)
+            return;
+
+        if (!Matrix4x4.Invert(_lastViewProj, out var invViewProj))
+            return;
+
+        float ndcX = (float)(2.0 * pointerPos.X / Bounds.Width - 1.0);
+        float ndcY = (float)(1.0 - 2.0 * pointerPos.Y / Bounds.Height);
+
+        var nearClip = Vector4.Transform(new Vector4(ndcX, ndcY, -1f, 1f), invViewProj);
+        var farClip = Vector4.Transform(new Vector4(ndcX, ndcY, 1f, 1f), invViewProj);
+        if (MathF.Abs(nearClip.W) < 1e-6f || MathF.Abs(farClip.W) < 1e-6f)
+            return;
+
+        var rayOrigin = new Vector3(nearClip.X, nearClip.Y, nearClip.Z) / nearClip.W;
+        var rayEnd = new Vector3(farClip.X, farClip.Y, farClip.Z) / farClip.W;
+        var rayDir = Vector3.Normalize(rayEnd - rayOrigin);
+
+        SceneMeshEntry? bestHit = null;
+        float bestDist = float.MaxValue;
+
+        foreach (var entry in entries)
+        {
+            if (!entry.IsVisible || entry.Mesh.Lods.Count == 0) continue;
+
+            int instCount = entry.InstanceMatricesOpenGl is { Count: > 0 } instList ? instList.Count : 1;
+            for (int i = 0; i < instCount; i++)
+            {
+                var world = entry.InstanceMatricesOpenGl is { Count: > 0 } il ? il[i] : entry.WorldMatrixOpenGl;
+                if (!Matrix4x4.Invert(world, out var invWorld))
+                    continue;
+
+                var localOrigin = Vector3.Transform(rayOrigin, invWorld);
+                var localDir = Vector3.TransformNormal(rayDir, invWorld);
+                float dirLen = localDir.Length();
+                if (dirLen < 1e-6f) continue;
+                localDir /= dirLen;
+
+                if (MeshPreviewData.RayIntersectsAabb(localOrigin, localDir, entry.Mesh.BoundsMin, entry.Mesh.BoundsMax, out float localT))
+                {
+                    var worldHit = Vector3.Transform(localOrigin + localDir * localT, world);
+                    float worldDist = Vector3.Distance(_lastCamPos, worldHit);
+                    if (worldDist < bestDist)
+                    {
+                        bestDist = worldDist;
+                        bestHit = entry;
+                    }
+                }
+            }
+        }
+
+        ActorPicked?.Invoke(bestHit);
     }
 
     protected override void OnPointerWheelChanged(PointerWheelEventArgs e)
     {
         base.OnPointerWheelChanged(e);
         float factor = MathF.Pow(0.86f, (float)e.Delta.Y);
-        _distance = Math.Clamp(_distance * factor, _boundsRadius * 0.12f, _boundsRadius * 24.0f);
+        _distance = Math.Clamp(_distance * factor, _boundsRadius * 0.02f, _boundsRadius * 24.0f);
         RequestNextFrameRendering();
         e.Handled = true;
+    }
+
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        base.OnKeyDown(e);
+        if (IsFlyKey(e.Key))
+        {
+            _heldKeys.Add(e.Key);
+            if (!_flyTimer.IsEnabled)
+            {
+                _flyStopwatch.Restart();
+                _flyTimer.Start();
+            }
+            e.Handled = true;
+        }
+        else if (e.Key is Key.LeftShift or Key.RightShift or Key.LeftCtrl or Key.RightCtrl)
+        {
+            _heldKeys.Add(e.Key);
+        }
+    }
+
+    protected override void OnKeyUp(KeyEventArgs e)
+    {
+        base.OnKeyUp(e);
+        if (_heldKeys.Remove(e.Key) && !HasActiveFlyKey())
+        {
+            _flyTimer.Stop();
+            _flyStopwatch.Reset();
+        }
+    }
+
+    protected override void OnLostFocus(Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        base.OnLostFocus(e);
+        _heldKeys.Clear();
+        _flyTimer.Stop();
+        _flyStopwatch.Reset();
+    }
+
+    private static bool IsFlyKey(Key key) => key is Key.W or Key.A or Key.S or Key.D or Key.Q or Key.E;
+
+    private bool HasActiveFlyKey()
+    {
+        foreach (var k in _heldKeys)
+        {
+            if (IsFlyKey(k)) return true;
+        }
+        return false;
+    }
+
+    private void OnFlyTimerTick(object? sender, EventArgs e)
+    {
+        if (!HasActiveFlyKey())
+        {
+            _flyTimer.Stop();
+            _flyStopwatch.Reset();
+            return;
+        }
+
+        float dt = (float)Math.Clamp(_flyStopwatch.Elapsed.TotalSeconds, 0.001, 0.05);
+        _flyStopwatch.Restart();
+
+        float cosPitch = MathF.Cos(_pitch);
+        var forward = Vector3.Normalize(new Vector3(
+            -cosPitch * MathF.Sin(_yaw),
+            -MathF.Sin(_pitch),
+            -cosPitch * MathF.Cos(_yaw)));
+        var right = Vector3.Normalize(Vector3.Cross(forward, Vector3.UnitY));
+        var up = Vector3.UnitY;
+
+        var move = Vector3.Zero;
+        if (_heldKeys.Contains(Key.W)) move += forward;
+        if (_heldKeys.Contains(Key.S)) move -= forward;
+        if (_heldKeys.Contains(Key.D)) move += right;
+        if (_heldKeys.Contains(Key.A)) move -= right;
+        if (_heldKeys.Contains(Key.E)) move += up;
+        if (_heldKeys.Contains(Key.Q)) move -= up;
+
+        if (move.LengthSquared() > 1e-6f)
+        {
+            move = Vector3.Normalize(move);
+            float boost = 1.0f;
+            if (_heldKeys.Contains(Key.LeftShift) || _heldKeys.Contains(Key.RightShift))
+                boost = 3.0f;
+            else if (_heldKeys.Contains(Key.LeftCtrl) || _heldKeys.Contains(Key.RightCtrl))
+                boost = 0.25f;
+
+            // Keep fly speed human-comfortable even in huge .umap worlds (never Mach 1)
+            float baseSpeed = Math.Clamp(_distance * 0.32f, 40f, 900f);
+            _target += move * (baseSpeed * boost * dt);
+            RequestNextFrameRendering();
+        }
     }
 }

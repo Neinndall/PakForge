@@ -137,10 +137,25 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     [ObservableProperty] private int _selectedMeshLodIndex;
     public ObservableCollection<string> MeshLodLabels { get; } = [];
     public ObservableCollection<SceneMeshEntry> SceneMeshes { get; } = [];
+    public ObservableCollection<SceneMeshEntry> FilteredSceneMeshes { get; } = [];
+    [ObservableProperty] private string _hierarchySearchQuery = string.Empty;
+    [ObservableProperty] private SceneMeshEntry? _selectedSceneEntry;
+    public bool HasSelectedSceneEntry => SelectedSceneEntry != null;
+    public string? SelectedSceneEntryId => SelectedSceneEntry?.Id;
+    public event Action<SceneMeshEntry>? FocusSceneEntryRequested;
     [ObservableProperty] private int _sceneVersion;
     [ObservableProperty] private bool _isMeshAppendMode;
     [ObservableProperty] private bool _showScenePartsPanel;
-    public string ScenePartsHeader => $"SCENE PARTS ({SceneMeshes.Count})";
+    public string ScenePartsHeader => $"HIERARCHY ({SceneMeshes.Count})";
+
+    partial void OnHierarchySearchQueryChanged(string value) => RefreshFilteredSceneMeshes();
+    partial void OnSelectedSceneEntryChanged(SceneMeshEntry? value)
+    {
+        foreach (var item in SceneMeshes)
+            item.IsSelected = ReferenceEquals(item, value);
+        OnPropertyChanged(nameof(HasSelectedSceneEntry));
+        OnPropertyChanged(nameof(SelectedSceneEntryId));
+    }
     [ObservableProperty] private MeshShadingMode _selectedMeshShadingMode = MeshShadingMode.Textured;
     public IReadOnlyList<MeshShadingMode> MeshShadingModes { get; } =
     [
@@ -155,6 +170,11 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     partial void OnMeshExposureChanged(double value) => OnPropertyChanged(nameof(MeshExposureLabel));
     [ObservableProperty] private bool _showMeshWireframeOverlay;
     [ObservableProperty] private bool _showMeshGrid = true;
+    [ObservableProperty] private bool _showMeshShadows = true;
+    [ObservableProperty] private bool _showSceneLights = true;
+    [ObservableProperty] private IReadOnlyList<SceneLightData>? _sceneLights;
+    public bool HasSceneLights => SceneLights is { Count: > 0 };
+    partial void OnSceneLightsChanged(IReadOnlyList<SceneLightData>? value) => OnPropertyChanged(nameof(HasSceneLights));
 
     // 3D Animation Playback State
     public ObservableCollection<SceneAnimationEntry> SceneAnimations { get; } = [];
@@ -808,7 +828,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
                 TextureInfo = "No Texture2D export found in this asset.";
             }
 
-            // 3D Mesh (StaticMesh / SkeletalMesh) & 3D Animation (AnimSequence / AnimMontage / AnimComposite)
+            // 3D Mesh (StaticMesh / SkeletalMesh), World Map (.umap) & 3D Animation
             if (result.Mesh != null && result.Mesh.Lods.Count > 0)
             {
                 if (IsMeshAppendMode && SceneMeshes.Count > 0)
@@ -817,8 +837,14 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
                 }
                 else
                 {
+                    SceneLights = null;
                     SetSingleMeshSceneInternal(result.Mesh);
                 }
+            }
+            else if (result.WorldSceneMeshes is { Count: > 0 } worldMeshes)
+            {
+                SceneLights = result.WorldSceneLights;
+                SetWorldMapSceneInternal(worldMeshes);
             }
             else if (result.Animation != null)
             {
@@ -827,6 +853,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             }
             else if (!IsMeshAppendMode || SceneMeshes.Count == 0)
             {
+                SceneLights = null;
                 ClearSceneInternal();
             }
 
@@ -1084,9 +1111,76 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         }
     }
 
+    private void SetWorldMapSceneInternal(List<SceneMeshEntry> worldEntries)
+    {
+        StopAndResetPose();
+        foreach (var existing in SceneMeshes)
+            existing.PropertyChanged -= OnSceneEntryPropertyChanged;
+        SceneMeshes.Clear();
+
+        foreach (var entry in worldEntries)
+        {
+            entry.PropertyChanged += OnSceneEntryPropertyChanged;
+            SceneMeshes.Add(entry);
+        }
+
+        CurrentMeshData = worldEntries[0].Mesh;
+        HasMesh = true;
+        ShowScenePartsPanel = true;
+
+        MeshLodLabels.Clear();
+        MeshLodLabels.Add("LOD0 (World)");
+        SelectedMeshLodIndex = -1;
+        SelectedMeshLodIndex = 0;
+
+        RefreshSceneMetadata();
+        SceneVersion++;
+    }
+
+    private void RefreshFilteredSceneMeshes()
+    {
+        FilteredSceneMeshes.Clear();
+        var q = HierarchySearchQuery?.Trim();
+        bool hasQuery = !string.IsNullOrEmpty(q);
+        foreach (var entry in SceneMeshes)
+        {
+            if (!hasQuery ||
+                entry.Name.Contains(q!, StringComparison.OrdinalIgnoreCase) ||
+                entry.Mesh.Name.Contains(q!, StringComparison.OrdinalIgnoreCase))
+            {
+                FilteredSceneMeshes.Add(entry);
+            }
+        }
+    }
+
+    [RelayCommand]
+    private void SelectSceneEntry(SceneMeshEntry? entry)
+    {
+        SelectedSceneEntry = entry;
+    }
+
+    [RelayCommand]
+    private void ToggleSceneEntryVisibility(SceneMeshEntry? entry)
+    {
+        if (entry == null) return;
+        entry.IsVisible = !entry.IsVisible;
+    }
+
+    [RelayCommand]
+    private void FocusSelectedSceneEntry(SceneMeshEntry? entry)
+    {
+        var target = entry ?? SelectedSceneEntry;
+        if (target == null) return;
+        SelectedSceneEntry = target;
+        FocusSceneEntryRequested?.Invoke(target);
+    }
+
     private void RefreshSceneMetadata()
     {
         OnPropertyChanged(nameof(ScenePartsHeader));
+        RefreshFilteredSceneMeshes();
+        if (SelectedSceneEntry != null && !SceneMeshes.Contains(SelectedSceneEntry))
+            SelectedSceneEntry = null;
         if (SceneMeshes.Count == 0)
         {
             MeshKindBadge = string.Empty;
@@ -1108,11 +1202,17 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         }
         else
         {
-            MeshKindBadge = $"Scene ({SceneMeshes.Count} parts)";
-            int totalMats = SceneMeshes.Sum(e => e.Mesh.Materials.Count);
-            int totalMaps = SceneMeshes.Sum(e => e.Mesh.Materials.Sum(mat => mat.LoadedMapCount));
+            int uniqueMeshCount = SceneMeshes.Select(e => e.MeshId).Distinct(StringComparer.OrdinalIgnoreCase).Count();
+            int totalInstances = SceneMeshes.Sum(e => e.InstanceCount);
+            MeshKindBadge = uniqueMeshCount < SceneMeshes.Count
+                ? $"World ({totalInstances:N0} actors • {uniqueMeshCount} unique)"
+                : $"Scene ({SceneMeshes.Count} parts)";
+
+            var uniqueMeshes = SceneMeshes.GroupBy(e => e.MeshId, StringComparer.OrdinalIgnoreCase).Select(g => g.First().Mesh).ToList();
+            int totalMats = uniqueMeshes.Sum(m => m.Materials.Count);
+            int totalMaps = uniqueMeshes.Sum(m => m.Materials.Sum(mat => mat.LoadedMapCount));
             MeshMaterialsBadge = totalMaps > 0 ? $"{totalMats} mat(s) • {totalMaps} PBR maps" : $"{totalMats} mat(s)";
-            int maxBones = SceneMeshes.Max(e => e.Mesh.BoneCount);
+            int maxBones = uniqueMeshes.Max(m => m.BoneCount);
             HasMeshBones = maxBones > 0;
             MeshBonesBadge = $"{maxBones} bones";
         }

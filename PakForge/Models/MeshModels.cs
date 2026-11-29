@@ -14,6 +14,28 @@ public enum MeshShadingMode
     Normals
 }
 
+public enum SceneLightKind
+{
+    Directional = 0,
+    Point = 1,
+    Spot = 2
+}
+
+public sealed class SceneLightData
+{
+    public required string Name { get; init; }
+    public required SceneLightKind Kind { get; init; }
+    public Vector3 PositionOpenGl { get; init; }
+    /// <summary>Normalized light emission direction in OpenGL space (for Directional/Spot lights).</summary>
+    public Vector3 DirectionOpenGl { get; init; } = new(0f, -1f, 0f);
+    /// <summary>Normalized linear RGB light color (0..1).</summary>
+    public Vector3 Color { get; init; } = Vector3.One;
+    public float Intensity { get; init; } = 1.0f;
+    public float AttenuationRadius { get; init; } = 1200f;
+    public float OuterConeCos { get; init; } = -2.0f;
+    public float InnerConeCos { get; init; } = -2.0f;
+}
+
 public enum MaterialShadingProfile
 {
     DefaultLit = 0,
@@ -29,14 +51,76 @@ public sealed record MeshTextureMap(int Width, int Height, byte[] RgbaPixels);
 public sealed partial class SceneMeshEntry : ObservableObject
 {
     public required MeshPreviewData Mesh { get; init; }
-    public string Id => Mesh.AssetPath;
-    public string Name => Mesh.Name;
+    public string? CustomId { get; init; }
+    public string? CustomName { get; init; }
+    public string Id => string.IsNullOrEmpty(CustomId) ? Mesh.AssetPath : CustomId;
+    public string MeshId => Mesh.AssetPath;
+    public string Name => string.IsNullOrEmpty(CustomName) ? Mesh.Name : CustomName;
     public string Kind => Mesh.MeshKind;
-    public string SummaryText => Mesh.Lods.Count > 0
-        ? $"{Mesh.Lods[0].TriangleCount:N0} tris  •  {Mesh.Materials.Count} mat"
-        : Mesh.MeshKind;
+
+    /// <summary>
+    /// World transform in OpenGL Y-up space (Identity for standalone/character meshes; actor transform for .umap levels).
+    /// </summary>
+    public Matrix4x4 WorldMatrixOpenGl { get; init; } = Matrix4x4.Identity;
+
+    /// <summary>
+    /// Optional additional instance matrices in OpenGL Y-up space for InstancedStaticMesh / HISM actors.
+    /// </summary>
+    public IReadOnlyList<Matrix4x4>? InstanceMatricesOpenGl { get; init; }
+
+    public int InstanceCount => InstanceMatricesOpenGl is { Count: > 0 } ? InstanceMatricesOpenGl.Count : 1;
+
+    public string SummaryText
+    {
+        get
+        {
+            if (Mesh.Lods.Count == 0) return Mesh.MeshKind;
+            var baseText = $"{Mesh.Lods[0].TriangleCount:N0} tris  •  {Mesh.Materials.Count} mat";
+            return InstanceCount > 1 ? $"{baseText}  •  ×{InstanceCount}" : baseText;
+        }
+    }
+
+    public string PositionText
+    {
+        get
+        {
+            var t = WorldMatrixOpenGl.Translation;
+            return $"X {t.X:0.#}  Y {t.Y:0.#}  Z {t.Z:0.#}";
+        }
+    }
+
+    public string GeometryDetailsText
+    {
+        get
+        {
+            if (Mesh.Lods.Count == 0) return Mesh.MeshKind;
+            var lod0 = Mesh.Lods[0];
+            int maps = Mesh.Materials.Sum(m => m.LoadedMapCount);
+            return $"{lod0.VertexCount:N0} verts  •  {lod0.TriangleCount:N0} tris  •  {Mesh.Materials.Count} mat ({maps} PBR)";
+        }
+    }
+
+    public IReadOnlyList<string> MaterialNames => Mesh.Materials.Select(m => m.Name).ToList();
 
     [ObservableProperty] private bool _isVisible = true;
+    [ObservableProperty] private bool _isSelected;
+
+    public string RowBackground => IsSelected ? "#132238" : "Transparent";
+    public string RowBorderBrush => IsSelected ? "#38BDF8" : "Transparent";
+    public string EyeColor => IsVisible ? "#94A3B8" : "#334155";
+    public double RowOpacity => IsVisible ? 1.0 : 0.45;
+
+    partial void OnIsSelectedChanged(bool value)
+    {
+        OnPropertyChanged(nameof(RowBackground));
+        OnPropertyChanged(nameof(RowBorderBrush));
+    }
+
+    partial void OnIsVisibleChanged(bool value)
+    {
+        OnPropertyChanged(nameof(EyeColor));
+        OnPropertyChanged(nameof(RowOpacity));
+    }
 }
 
 public sealed class MeshMaterialData
@@ -335,6 +419,119 @@ public sealed class MeshPreviewData
         return (min, max, center, radius);
     }
 
+    public static (Vector3 Min, Vector3 Max, Vector3 Center, float Radius) CombineSceneBounds(IEnumerable<SceneMeshEntry> entries)
+    {
+        Vector3 min = new(float.MaxValue);
+        Vector3 max = new(float.MinValue);
+        bool any = false;
+
+        foreach (var e in entries)
+        {
+            if (!e.IsVisible) continue;
+            var bMin = e.Mesh.BoundsMin;
+            var bMax = e.Mesh.BoundsMax;
+
+            if (e.InstanceMatricesOpenGl is { Count: > 0 } insts)
+            {
+                // Sample up to 64 instances for fast bounds estimation on huge foliage fields
+                int step = Math.Max(1, insts.Count / 64);
+                for (int i = 0; i < insts.Count; i += step)
+                {
+                    ExpandTransformedBox(bMin, bMax, insts[i], ref min, ref max);
+                    any = true;
+                }
+            }
+            else
+            {
+                ExpandTransformedBox(bMin, bMax, e.WorldMatrixOpenGl, ref min, ref max);
+                any = true;
+            }
+        }
+
+        if (!any)
+            return (Vector3.Zero, Vector3.Zero, Vector3.Zero, 1.0f);
+
+        var center = (min + max) * 0.5f;
+        var radius = Math.Max(Vector3.Distance(min, max) * 0.5f, 0.01f);
+        return (min, max, center, radius);
+    }
+
+    /// <summary>
+    /// Computes camera framing bounds for multi-actor .umap worlds, ignoring extreme skybox/VFX outliers
+    /// so the main playable area fills the viewport cleanly instead of appearing tiny.
+    /// </summary>
+    public static (Vector3 Min, Vector3 Max, Vector3 Center, float Radius) ComputeFramingBounds(IReadOnlyList<SceneMeshEntry> entries)
+    {
+        var visible = entries.Where(e => e.IsVisible).ToList();
+        if (visible.Count <= 8)
+            return CombineSceneBounds(visible);
+
+        // Compute world center of each actor and take component-wise median to resist far outliers
+        var centers = new List<(SceneMeshEntry Entry, Vector3 Center)>(visible.Count);
+        foreach (var e in visible)
+        {
+            var c = Vector3.Transform(e.Mesh.BoundsCenter, e.WorldMatrixOpenGl);
+            if (float.IsFinite(c.X) && float.IsFinite(c.Y) && float.IsFinite(c.Z))
+                centers.Add((e, c));
+        }
+
+        if (centers.Count == 0)
+            return CombineSceneBounds(visible);
+
+        var xs = centers.Select(p => p.Center.X).OrderBy(v => v).ToArray();
+        var ys = centers.Select(p => p.Center.Y).OrderBy(v => v).ToArray();
+        var zs = centers.Select(p => p.Center.Z).OrderBy(v => v).ToArray();
+        int mid = centers.Count / 2;
+        var median = new Vector3(xs[mid], ys[mid], zs[mid]);
+
+        // Keep the inner 80% of actors closest to the median cluster
+        var byDist = centers
+            .Select(p => (p.Entry, Dist: Vector3.Distance(p.Center, median)))
+            .OrderBy(p => p.Dist)
+            .ToList();
+
+        int keepCount = Math.Max(4, (int)Math.Ceiling(byDist.Count * 0.80));
+        var coreEntries = byDist.Take(keepCount).Select(p => p.Entry).ToList();
+        return CombineSceneBounds(coreEntries);
+    }
+
+    private static void ExpandTransformedBox(Vector3 bMin, Vector3 bMax, Matrix4x4 world, ref Vector3 min, ref Vector3 max)
+    {
+        if (world == Matrix4x4.Identity)
+        {
+            min = Vector3.Min(min, bMin);
+            max = Vector3.Max(max, bMax);
+            return;
+        }
+
+        for (int ix = 0; ix < 2; ix++)
+        for (int iy = 0; iy < 2; iy++)
+        for (int iz = 0; iz < 2; iz++)
+        {
+            var corner = new Vector3(
+                ix == 0 ? bMin.X : bMax.X,
+                iy == 0 ? bMin.Y : bMax.Y,
+                iz == 0 ? bMin.Z : bMax.Z);
+            var w = Vector3.Transform(corner, world);
+            if (!float.IsFinite(w.X) || !float.IsFinite(w.Y) || !float.IsFinite(w.Z))
+                continue;
+            min = Vector3.Min(min, w);
+            max = Vector3.Max(max, w);
+        }
+    }
+
+    public static Matrix4x4 UnrealTransformToOpenGlMatrix(Vector3 posUe, Quaternion rotUe, Vector3 scaleUe)
+    {
+        if (rotUe.LengthSquared() < 1e-8f) rotUe = Quaternion.Identity;
+        else rotUe = Quaternion.Normalize(rotUe);
+        if (scaleUe.LengthSquared() < 1e-8f) scaleUe = Vector3.One;
+
+        var ueMat = Matrix4x4.CreateScale(scaleUe)
+                  * Matrix4x4.CreateFromQuaternion(rotUe)
+                  * Matrix4x4.CreateTranslation(posUe);
+        return UnrealToOpenGlBasis * ueMat * UnrealToOpenGlBasis;
+    }
+
     public static Vector3 UnrealPositionToOpenGl(float x, float y, float z)
     {
         // Unreal is Z-up left-handed (cm); OpenGL viewport is Y-up right-handed.
@@ -356,5 +553,38 @@ public sealed class MeshPreviewData
         // Swapping Y and Z flips handedness, so invert the bitangent sign W
         float sign = tw < 0f ? 1f : -1f;
         return new Vector4(v, sign);
+    }
+
+    /// <summary>
+    /// Slab-method Ray vs AABB intersection test in local or world space.
+    /// Returns true and the entry hit distance t (>= 0) when the ray intersects the box.
+    /// </summary>
+    public static bool RayIntersectsAabb(Vector3 rayOrigin, Vector3 rayDir, Vector3 boxMin, Vector3 boxMax, out float hitDistance)
+    {
+        hitDistance = 0f;
+        float tMin = 0f;
+        float tMax = float.MaxValue;
+
+        if (!SlabAxis(rayOrigin.X, rayDir.X, boxMin.X, boxMax.X, ref tMin, ref tMax)) return false;
+        if (!SlabAxis(rayOrigin.Y, rayDir.Y, boxMin.Y, boxMax.Y, ref tMin, ref tMax)) return false;
+        if (!SlabAxis(rayOrigin.Z, rayDir.Z, boxMin.Z, boxMax.Z, ref tMin, ref tMax)) return false;
+
+        hitDistance = tMin;
+        return tMax >= 0f;
+    }
+
+    private static bool SlabAxis(float origin, float dir, float minB, float maxB, ref float tMin, ref float tMax)
+    {
+        if (MathF.Abs(dir) < 1e-7f)
+            return origin >= minB && origin <= maxB;
+
+        float invD = 1f / dir;
+        float t1 = (minB - origin) * invD;
+        float t2 = (maxB - origin) * invD;
+        if (t1 > t2) (t1, t2) = (t2, t1);
+
+        tMin = MathF.Max(tMin, t1);
+        tMax = MathF.Min(tMax, t2);
+        return tMin <= tMax;
     }
 }
