@@ -31,6 +31,7 @@ public sealed class MeshViewportControl : OpenGlControlBase, ICustomHitTest
     private const int GL_FLOAT = 0x1406;
     private const int GL_RGBA = 0x1908;
     private const int GL_LINEAR = 0x2601;
+    private const int GL_LINEAR_MIPMAP_LINEAR = 0x2703;
     private const int GL_TEXTURE_MAG_FILTER = 0x2800;
     private const int GL_TEXTURE_MIN_FILTER = 0x2801;
     private const int GL_TEXTURE_WRAP_S = 0x2802;
@@ -59,6 +60,29 @@ public sealed class MeshViewportControl : OpenGlControlBase, ICustomHitTest
     [UnmanagedFunctionPointer(CallingConvention.Winapi)]
     private delegate void GlPolygonOffsetDelegate(float factor, float units);
 
+    [UnmanagedFunctionPointer(CallingConvention.Winapi)]
+    private delegate void GlGenerateMipmapDelegate(int target);
+
+    private sealed class GpuMaterialTextures
+    {
+        public int AlbedoTex { get; set; }
+        public int NormalTex { get; set; }
+        public int OrmTex { get; set; }
+        public int OcclusionTex { get; set; }
+        public int EmissiveTex { get; set; }
+        public int OpacityTex { get; set; }
+
+        public void Dispose(GlInterface gl)
+        {
+            if (AlbedoTex != 0) { gl.DeleteTexture(AlbedoTex); AlbedoTex = 0; }
+            if (NormalTex != 0) { gl.DeleteTexture(NormalTex); NormalTex = 0; }
+            if (OrmTex != 0) { gl.DeleteTexture(OrmTex); OrmTex = 0; }
+            if (OcclusionTex != 0) { gl.DeleteTexture(OcclusionTex); OcclusionTex = 0; }
+            if (EmissiveTex != 0) { gl.DeleteTexture(EmissiveTex); EmissiveTex = 0; }
+            if (OpacityTex != 0) { gl.DeleteTexture(OpacityTex); OpacityTex = 0; }
+        }
+    }
+
     private sealed class GpuMeshResource
     {
         public required MeshPreviewData Mesh { get; init; }
@@ -69,7 +93,7 @@ public sealed class MeshViewportControl : OpenGlControlBase, ICustomHitTest
         public int WireEbo { get; set; }
         public int WireIndexCount { get; set; }
         public List<MeshSectionData> Sections { get; set; } = [];
-        public Dictionary<int, int> MaterialTextures { get; } = new();
+        public Dictionary<int, GpuMaterialTextures> MaterialTextures { get; } = new();
     }
 
     public static readonly StyledProperty<MeshPreviewData?> MeshDataProperty =
@@ -92,6 +116,9 @@ public sealed class MeshViewportControl : OpenGlControlBase, ICustomHitTest
 
     public static readonly StyledProperty<bool> ShowGridProperty =
         AvaloniaProperty.Register<MeshViewportControl, bool>(nameof(ShowGrid), true);
+
+    public static readonly StyledProperty<double> ExposureProperty =
+        AvaloniaProperty.Register<MeshViewportControl, double>(nameof(Exposure), 1.0);
 
     public MeshPreviewData? MeshData
     {
@@ -135,6 +162,12 @@ public sealed class MeshViewportControl : OpenGlControlBase, ICustomHitTest
         set => SetValue(ShowGridProperty, value);
     }
 
+    public double Exposure
+    {
+        get => GetValue(ExposureProperty);
+        set => SetValue(ExposureProperty, value);
+    }
+
     // GL state
     private bool _glReady;
     private GlUniform1iDelegate? _glUniform1i;
@@ -142,15 +175,37 @@ public sealed class MeshViewportControl : OpenGlControlBase, ICustomHitTest
     private GlUniform4fDelegate? _glUniform4f;
     private GlBlendFuncDelegate? _glBlendFunc;
     private GlPolygonOffsetDelegate? _glPolygonOffset;
+    private GlGenerateMipmapDelegate? _glGenerateMipmap;
 
     private int _meshProgram;
     private int _uMvp = -1;
     private int _uCameraPos = -1;
+    private int _uKeyDir = -1;
+    private int _uFillDir = -1;
+    private int _uRimDir = -1;
     private int _uBaseColor = -1;
+    private int _uEmissiveColor = -1;
+    private int _uRoughness = -1;
+    private int _uMetallic = -1;
+    private int _uAlphaCutoff = -1;
+    private int _uExposure = -1;
+    private int _uOrmChannels = -1;
     private int _uShadingMode = -1;
-    private int _uHasTexture = -1;
-    private int _uAlphaCutout = -1;
+    private int _uShadingProfile = -1;
+    private int _uHasAlbedoTex = -1;
+    private int _uHasNormalTex = -1;
+    private int _uHasOrmTex = -1;
+    private int _uHasOcclusionTex = -1;
+    private int _uHasEmissiveTex = -1;
+    private int _uHasOpacityTex = -1;
+    private int _uUseAlphaCutout = -1;
+    private int _uIsTranslucent = -1;
     private int _uAlbedoTex = -1;
+    private int _uNormalTex = -1;
+    private int _uOrmTex = -1;
+    private int _uOcclusionTex = -1;
+    private int _uEmissiveTex = -1;
+    private int _uOpacityTex = -1;
     private int _uWireColor = -1;
 
     private int _gridProgram;
@@ -188,6 +243,7 @@ public sealed class MeshViewportControl : OpenGlControlBase, ICustomHitTest
         ShadingModeProperty.Changed.AddClassHandler<MeshViewportControl>((ctrl, _) => ctrl.RequestNextFrameRendering());
         ShowWireframeOverlayProperty.Changed.AddClassHandler<MeshViewportControl>((ctrl, _) => ctrl.RequestNextFrameRendering());
         ShowGridProperty.Changed.AddClassHandler<MeshViewportControl>((ctrl, _) => ctrl.RequestNextFrameRendering());
+        ExposureProperty.Changed.AddClassHandler<MeshViewportControl>((ctrl, _) => ctrl.RequestNextFrameRendering());
     }
 
     public MeshViewportControl()
@@ -251,7 +307,6 @@ public sealed class MeshViewportControl : OpenGlControlBase, ICustomHitTest
         {
             var (_, _, center, radius) = MeshPreviewData.CombineBounds(entries.Select(e => e.Mesh));
             var safeRadius = Math.Max(radius, 0.5f);
-            // Smoothly re-frame target & distance when newly appended parts significantly expand the scene, preserving user orbit angle
             if (entries.Count != _lastMeshCount && (safeRadius > _boundsRadius * 1.2f || Vector3.Distance(center, _target) > _boundsRadius * 0.6f))
             {
                 _target = center;
@@ -309,6 +364,7 @@ public sealed class MeshViewportControl : OpenGlControlBase, ICustomHitTest
         _glUniform4f = GetProc<GlUniform4fDelegate>(gl, "glUniform4f");
         _glBlendFunc = GetProc<GlBlendFuncDelegate>(gl, "glBlendFunc");
         _glPolygonOffset = GetProc<GlPolygonOffsetDelegate>(gl, "glPolygonOffset");
+        _glGenerateMipmap = GetProc<GlGenerateMipmapDelegate>(gl, "glGenerateMipmap");
 
         bool isEs = GlVersion.Type == GlProfileType.OpenGLES;
         string header = isEs
@@ -318,18 +374,21 @@ public sealed class MeshViewportControl : OpenGlControlBase, ICustomHitTest
         string meshVert = header + """
             layout(location = 0) in vec3 aPos;
             layout(location = 1) in vec3 aNormal;
-            layout(location = 2) in vec2 aUv;
+            layout(location = 2) in vec4 aTangent;
+            layout(location = 3) in vec2 aUv;
 
             uniform mat4 uMvp;
 
             out vec3 vWorldPos;
             out vec3 vNormal;
+            out vec4 vTangent;
             out vec2 vUv;
 
             void main()
             {
                 vWorldPos = aPos;
                 vNormal = aNormal;
+                vTangent = aTangent;
                 vUv = aUv;
                 gl_Position = uMvp * vec4(aPos, 1.0);
             }
@@ -338,17 +397,116 @@ public sealed class MeshViewportControl : OpenGlControlBase, ICustomHitTest
         string meshFrag = header + """
             in vec3 vWorldPos;
             in vec3 vNormal;
+            in vec4 vTangent;
             in vec2 vUv;
 
             uniform vec3 uCameraPos;
+            uniform vec3 uKeyDir;
+            uniform vec3 uFillDir;
+            uniform vec3 uRimDir;
             uniform vec4 uBaseColor;
+            uniform vec3 uEmissiveColor;
+            uniform float uRoughness;
+            uniform float uMetallic;
+            uniform float uAlphaCutoff;
+            uniform float uExposure;
+            uniform vec3 uOrmChannels;
             uniform int uShadingMode;
-            uniform int uHasTexture;
-            uniform int uAlphaCutout;
+            uniform int uShadingProfile;
+            uniform int uHasAlbedoTex;
+            uniform int uHasNormalTex;
+            uniform int uHasOrmTex;
+            uniform int uHasOcclusionTex;
+            uniform int uHasEmissiveTex;
+            uniform int uHasOpacityTex;
+            uniform int uUseAlphaCutout;
+            uniform int uIsTranslucent;
             uniform sampler2D uAlbedoTex;
+            uniform sampler2D uNormalTex;
+            uniform sampler2D uOrmTex;
+            uniform sampler2D uOcclusionTex;
+            uniform sampler2D uEmissiveTex;
+            uniform sampler2D uOpacityTex;
             uniform vec4 uWireColor;
 
             out vec4 FragColor;
+
+            const float PI = 3.14159265359;
+
+            float pickChannel(vec3 v, float idx, float fallback)
+            {
+                if (idx < -0.5) return fallback;
+                if (idx < 0.5) return v.r;
+                if (idx < 1.5) return v.g;
+                return v.b;
+            }
+
+            float distributionGGX(vec3 N, vec3 H, float roughness)
+            {
+                float a = roughness * roughness;
+                float a2 = a * a;
+                float NdotH = max(dot(N, H), 0.0);
+                float denom = (NdotH * NdotH * (a2 - 1.0) + 1.0);
+                return a2 / max(PI * denom * denom, 0.0001);
+            }
+
+            float geometrySchlickGGX(float NdotV, float roughness)
+            {
+                float r = roughness + 1.0;
+                float k = (r * r) / 8.0;
+                return NdotV / max(NdotV * (1.0 - k) + k, 0.0001);
+            }
+
+            float geometrySmith(vec3 N, vec3 V, vec3 L, float roughness)
+            {
+                return geometrySchlickGGX(max(dot(N, V), 0.0), roughness)
+                     * geometrySchlickGGX(max(dot(N, L), 0.0), roughness);
+            }
+
+            vec3 fresnelSchlick(float cosTheta, vec3 F0)
+            {
+                return F0 + (1.0 - F0) * pow(clamp(1.0 - cosTheta, 0.0, 1.0), 5.0);
+            }
+
+            // Roughness-attenuated Fresnel for ambient IBL (prevents fake chrome/gray halo on matte skin, cloth, and hair)
+            vec3 fresnelSchlickRoughness(float cosTheta, vec3 F0, float roughness)
+            {
+                return F0 + (max(vec3(1.0 - roughness), F0) - F0) * pow(clamp(1.0 - cosTheta, 0.0, 1.0), 5.0);
+            }
+
+            vec3 evalPbrLight(vec3 N, vec3 V, vec3 L, vec3 radiance, vec3 albedo, float roughness, float metallic, vec3 F0)
+            {
+                float NdotL = max(dot(N, L), 0.0);
+                if (NdotL <= 0.0) return vec3(0.0);
+                vec3 H = normalize(V + L);
+                float D = distributionGGX(N, H, roughness);
+                float G = geometrySmith(N, V, L, roughness);
+                vec3 F = fresnelSchlick(max(dot(H, V), 0.0), F0);
+
+                vec3 spec = (D * G * F) / max(4.0 * max(dot(N, V), 0.0) * NdotL, 0.001);
+                vec3 kD = (vec3(1.0) - F) * (1.0 - metallic);
+                return (kD * albedo / PI + spec) * radiance * NdotL;
+            }
+
+            // Kajiya-Kay anisotropic hair highlight along strand bitangent
+            float strandSpec(vec3 T, vec3 V, vec3 L, float exponent)
+            {
+                vec3 H = normalize(L + V);
+                float dotTH = dot(T, H);
+                float sinTH = sqrt(max(0.0, 1.0 - dotTH * dotTH));
+                float dirAtten = smoothstep(-1.0, 0.0, dotTH);
+                return dirAtten * pow(sinTH, exponent);
+            }
+
+            vec3 acesFilmic(vec3 x)
+            {
+                const float a = 2.51;
+                const float b = 0.03;
+                const float c = 2.43;
+                const float d = 0.59;
+                const float e = 0.14;
+                return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);
+            }
 
             void main()
             {
@@ -364,8 +522,23 @@ public sealed class MeshViewportControl : OpenGlControlBase, ICustomHitTest
                     return;
                 }
 
-                vec3 N = normalize(vNormal);
-                if (!gl_FrontFacing) N = -N;
+                // Orthonormal TBN frame for tangent-space normal mapping & anisotropic hair
+                vec3 Ngeom = normalize(vNormal);
+                if (!gl_FrontFacing) Ngeom = -Ngeom;
+
+                vec3 T = vTangent.xyz - dot(vTangent.xyz, Ngeom) * Ngeom;
+                float tLen = length(T);
+                T = tLen > 0.0001 ? T / tLen : normalize(abs(Ngeom.y) < 0.99 ? cross(vec3(0.0, 1.0, 0.0), Ngeom) : cross(vec3(1.0, 0.0, 0.0), Ngeom));
+                vec3 B = normalize(cross(Ngeom, T) * vTangent.w);
+
+                vec3 N = Ngeom;
+                if (uHasNormalTex == 1 && uShadingMode != 1)
+                {
+                    vec2 nXY = texture(uNormalTex, vUv).rg * 2.0 - 1.0;
+                    nXY.y = -nXY.y; // Unreal DirectX normal convention -> OpenGL
+                    float nZ = sqrt(max(0.0, 1.0 - dot(nXY, nXY)));
+                    N = normalize(T * nXY.x + B * nXY.y + Ngeom * nZ);
+                }
 
                 if (uShadingMode == 3)
                 {
@@ -373,40 +546,159 @@ public sealed class MeshViewportControl : OpenGlControlBase, ICustomHitTest
                     return;
                 }
 
-                vec3 albedo = vec3(0.73, 0.77, 0.82);
-                if (uShadingMode == 0)
+                vec3 V = normalize(uCameraPos - vWorldPos);
+                vec3 keyDir  = normalize(uKeyDir);
+                vec3 fillDir = normalize(uFillDir);
+                vec3 rimDir  = normalize(uRimDir);
+
+                if (uShadingMode == 1)
                 {
-                    if (uHasTexture == 1)
+                    // Clean Studio Clay mode
+                    vec3 clay = vec3(0.46, 0.50, 0.56);
+                    vec3 F0 = vec3(0.04);
+                    vec3 lo = evalPbrLight(N, V, keyDir,  vec3(2.3, 2.25, 2.18), clay, 0.62, 0.0, F0)
+                            + evalPbrLight(N, V, fillDir, vec3(0.85, 0.98, 1.15), clay, 0.62, 0.0, F0)
+                            + evalPbrLight(N, V, rimDir,  vec3(0.95, 1.05, 1.25), clay, 0.62, 0.0, F0);
+                    float hemi = N.y * 0.5 + 0.5;
+                    vec3 amb = clay * mix(vec3(0.10, 0.12, 0.16), vec3(0.32, 0.36, 0.42), hemi);
+                    vec3 col = pow(acesFilmic(lo + amb), vec3(1.0 / 2.2));
+                    FragColor = vec4(col, 1.0);
+                    return;
+                }
+
+                // Sample BaseColor & Opacity
+                vec4 albedoTexel = uHasAlbedoTex == 1 ? texture(uAlbedoTex, vUv) : vec4(1.0);
+                float alpha = albedoTexel.a;
+                if (uHasOpacityTex == 1)
+                {
+                    vec4 op = texture(uOpacityTex, vUv);
+                    alpha = (op.r < 0.999 || op.g < 0.999) ? op.r : op.a;
+                }
+
+                if (uUseAlphaCutout == 1 && uIsTranslucent == 0)
+                {
+                    if (alpha < uAlphaCutoff)
+                        discard;
+                }
+                else if (uIsTranslucent == 1 && alpha < 0.02)
+                {
+                    discard;
+                }
+
+                // Shading mode 5: Unlit (raw texture albedo without lights)
+                if (uShadingMode == 5)
+                {
+                    float outAlpha = uIsTranslucent == 1 ? alpha * uBaseColor.a : 1.0;
+                    FragColor = vec4(clamp(albedoTexel.rgb * uBaseColor.rgb, 0.0, 1.0), outAlpha);
+                    return;
+                }
+
+                vec3 albedo = pow(max(albedoTexel.rgb, vec3(0.0)), vec3(2.2)) * pow(max(uBaseColor.rgb, vec3(0.0)), vec3(2.2));
+
+                // Sample PBR material maps (AO, Roughness, Metallic, Emissive)
+                float ao = 1.0;
+                float roughness = clamp(uRoughness, 0.06, 0.98);
+                float metallic = clamp(uMetallic, 0.0, 1.0);
+
+                if (uHasOrmTex == 1)
+                {
+                    vec3 orm = texture(uOrmTex, vUv).rgb;
+                    ao = pickChannel(orm, uOrmChannels.x, 1.0);
+                    roughness = clamp(pickChannel(orm, uOrmChannels.y, roughness), 0.08, 0.98);
+                    metallic = clamp(pickChannel(orm, uOrmChannels.z, metallic), 0.0, 1.0);
+                }
+                if (uHasOcclusionTex == 1)
+                {
+                    ao *= texture(uOcclusionTex, vUv).r;
+                }
+                // Hair, Skin, Foliage, and Eyes are dielectrics (never metallic)
+                if (uShadingProfile == 1 || uShadingProfile == 2 || uShadingProfile == 3 || uShadingProfile == 5)
+                {
+                    metallic = 0.0;
+                }
+
+                vec3 emissive = uEmissiveColor;
+                if (uHasEmissiveTex == 1)
+                {
+                    emissive += pow(max(texture(uEmissiveTex, vUv).rgb, vec3(0.0)), vec3(2.2)) * 1.6;
+                }
+
+                // Profile 4: Unlit
+                if (uShadingProfile == 4)
+                {
+                    vec3 unlitCol = pow(acesFilmic((albedo + emissive) * uExposure), vec3(1.0 / 2.2));
+                    FragColor = vec4(unlitCol, 1.0);
+                    return;
+                }
+
+                vec3 keyRad  = vec3(2.15, 2.10, 2.04);
+                vec3 fillRad = vec3(0.45, 0.48, 0.54);
+                vec3 rimRad  = vec3(0.70, 0.76, 0.86);
+
+                vec3 F0 = mix(vec3(0.04), albedo, metallic);
+                vec3 lo = vec3(0.0);
+
+                if (uShadingProfile == 1)
+                {
+                    // Hair (subtle NdotL-masked Kajiya-Kay highlight + soft wrap diffuse, no silver blowout)
+                    vec3 hairT = normalize(B + N * 0.12);
+                    vec3 hairT2 = normalize(B - N * 0.14);
+                    float kWrap = clamp((dot(N, keyDir) + 0.45) / 1.45, 0.0, 1.0);
+                    float fWrap = clamp((dot(N, fillDir) + 0.45) / 1.45, 0.0, 1.0);
+                    float kMask = max(dot(N, keyDir), 0.0);
+
+                    vec3 diff = albedo * (kWrap * keyRad * 0.46 + fWrap * fillRad * 0.40);
+                    float spec1 = strandSpec(hairT, V, keyDir, 84.0) * 0.07 * kMask;
+                    float spec2 = strandSpec(hairT2, V, keyDir, 36.0) * 0.09 * kMask;
+                    vec3 specCol = mix(vec3(1.0), albedo, 0.55) * spec1 + albedo * spec2;
+                    lo = (diff + specCol) * mix(0.50, 1.0, ao);
+                }
+                else
+                {
+                    lo += evalPbrLight(N, V, keyDir,  keyRad,  albedo, roughness, metallic, F0);
+                    lo += evalPbrLight(N, V, fillDir, fillRad, albedo, roughness, metallic, F0);
+                    lo += evalPbrLight(N, V, rimDir,  rimRad,  albedo, roughness, metallic, F0);
+
+                    // Profile 2: Subsurface Skin wrap in shadow terminator
+                    if (uShadingProfile == 2)
                     {
-                        vec4 texel = texture(uAlbedoTex, vUv);
-                        if (uAlphaCutout == 1 && texel.a < 0.35)
-                            discard;
-                        albedo = texel.rgb * uBaseColor.rgb;
+                        float NdotL = dot(N, keyDir);
+                        float sssBand = clamp(1.0 - abs(NdotL), 0.0, 1.0) * clamp(NdotL + 0.40, 0.0, 1.0);
+                        lo += albedo * vec3(0.92, 0.34, 0.22) * sssBand * 0.16;
                     }
-                    else
+                    // Profile 3: Foliage backlit translucency
+                    else if (uShadingProfile == 3)
                     {
-                        albedo = uBaseColor.rgb;
+                        float backLight = pow(clamp(dot(V, -keyDir), 0.0, 1.0), 3.0);
+                        lo += albedo * keyRad * backLight * 0.28;
+                    }
+                    // Profile 5: ClearCoat secondary glossy lobe (eyes, lacquered surfaces)
+                    else if (uShadingProfile == 5)
+                    {
+                        lo += evalPbrLight(N, V, keyDir, keyRad * 0.55, vec3(0.0), 0.08, 0.0, vec3(0.05));
                     }
                 }
 
-                // Studio 3-point + hemisphere lighting
-                vec3 V = normalize(uCameraPos - vWorldPos);
-                vec3 keyDir = normalize(vec3(0.55, 0.78, 0.45));
-                vec3 fillDir = normalize(vec3(-0.65, 0.25, -0.55));
-
-                float keyDiff = max(dot(N, keyDir), 0.0);
-                float fillDiff = max(dot(N, fillDir), 0.0);
+                // Studio Hemisphere Ambient + Roughness-aware Specular IBL approximation
                 float hemi = N.y * 0.5 + 0.5;
-                vec3 ambient = mix(vec3(0.11, 0.13, 0.17), vec3(0.26, 0.30, 0.36), hemi);
+                vec3 skyCol = vec3(0.22, 0.23, 0.25);
+                vec3 groundCol = vec3(0.06, 0.06, 0.07);
+                vec3 envDiff = mix(groundCol, skyCol, hemi);
 
-                vec3 H = normalize(keyDir + V);
-                float spec = pow(max(dot(N, H), 0.0), 36.0) * 0.22;
-                float rim = pow(1.0 - max(dot(N, V), 0.0), 3.0) * 0.14;
+                vec3 R = reflect(-V, N);
+                float rHemi = R.y * 0.5 + 0.5;
+                vec3 envSpec = mix(vec3(0.05, 0.05, 0.06), vec3(0.28, 0.29, 0.31), pow(rHemi, 1.4));
+                vec3 F_env = fresnelSchlickRoughness(max(dot(N, V), 0.0), F0, roughness);
+                vec3 kD_env = (vec3(1.0) - F_env) * (1.0 - metallic);
 
-                vec3 lit = albedo * (ambient + keyDiff * vec3(0.95, 0.94, 0.92) + fillDiff * vec3(0.24, 0.34, 0.46))
-                         + vec3(spec) + vec3(0.22, 0.65, 0.95) * rim;
+                vec3 ambient = (kD_env * albedo * envDiff + F_env * envSpec * (1.0 - roughness * 0.85)) * ao;
+                vec3 color = lo + ambient + emissive;
 
-                FragColor = vec4(clamp(lit, 0.0, 1.0), 1.0);
+                color = acesFilmic(color * 0.90 * uExposure);
+                color = pow(color, vec3(1.0 / 2.2));
+
+                float finalAlpha = uIsTranslucent == 1 ? clamp(alpha * uBaseColor.a, 0.0, 1.0) : 1.0;
+                FragColor = vec4(color, finalAlpha);
             }
             """;
 
@@ -441,11 +733,32 @@ public sealed class MeshViewportControl : OpenGlControlBase, ICustomHitTest
         {
             _uMvp = gl.GetUniformLocationString(_meshProgram, "uMvp");
             _uCameraPos = gl.GetUniformLocationString(_meshProgram, "uCameraPos");
+            _uKeyDir = gl.GetUniformLocationString(_meshProgram, "uKeyDir");
+            _uFillDir = gl.GetUniformLocationString(_meshProgram, "uFillDir");
+            _uRimDir = gl.GetUniformLocationString(_meshProgram, "uRimDir");
             _uBaseColor = gl.GetUniformLocationString(_meshProgram, "uBaseColor");
+            _uEmissiveColor = gl.GetUniformLocationString(_meshProgram, "uEmissiveColor");
+            _uRoughness = gl.GetUniformLocationString(_meshProgram, "uRoughness");
+            _uMetallic = gl.GetUniformLocationString(_meshProgram, "uMetallic");
+            _uAlphaCutoff = gl.GetUniformLocationString(_meshProgram, "uAlphaCutoff");
+            _uExposure = gl.GetUniformLocationString(_meshProgram, "uExposure");
+            _uOrmChannels = gl.GetUniformLocationString(_meshProgram, "uOrmChannels");
             _uShadingMode = gl.GetUniformLocationString(_meshProgram, "uShadingMode");
-            _uHasTexture = gl.GetUniformLocationString(_meshProgram, "uHasTexture");
-            _uAlphaCutout = gl.GetUniformLocationString(_meshProgram, "uAlphaCutout");
+            _uShadingProfile = gl.GetUniformLocationString(_meshProgram, "uShadingProfile");
+            _uHasAlbedoTex = gl.GetUniformLocationString(_meshProgram, "uHasAlbedoTex");
+            _uHasNormalTex = gl.GetUniformLocationString(_meshProgram, "uHasNormalTex");
+            _uHasOrmTex = gl.GetUniformLocationString(_meshProgram, "uHasOrmTex");
+            _uHasOcclusionTex = gl.GetUniformLocationString(_meshProgram, "uHasOcclusionTex");
+            _uHasEmissiveTex = gl.GetUniformLocationString(_meshProgram, "uHasEmissiveTex");
+            _uHasOpacityTex = gl.GetUniformLocationString(_meshProgram, "uHasOpacityTex");
+            _uUseAlphaCutout = gl.GetUniformLocationString(_meshProgram, "uUseAlphaCutout");
+            _uIsTranslucent = gl.GetUniformLocationString(_meshProgram, "uIsTranslucent");
             _uAlbedoTex = gl.GetUniformLocationString(_meshProgram, "uAlbedoTex");
+            _uNormalTex = gl.GetUniformLocationString(_meshProgram, "uNormalTex");
+            _uOrmTex = gl.GetUniformLocationString(_meshProgram, "uOrmTex");
+            _uOcclusionTex = gl.GetUniformLocationString(_meshProgram, "uOcclusionTex");
+            _uEmissiveTex = gl.GetUniformLocationString(_meshProgram, "uEmissiveTex");
+            _uOpacityTex = gl.GetUniformLocationString(_meshProgram, "uOpacityTex");
             _uWireColor = gl.GetUniformLocationString(_meshProgram, "uWireColor");
         }
 
@@ -538,11 +851,26 @@ public sealed class MeshViewportControl : OpenGlControlBase, ICustomHitTest
             gl.Disable(GL_BLEND);
         }
 
-        // 2. Render all visible scene meshes
+        // 2. Render all visible scene meshes with PBR shader (sculptural 3/4 camera-relative studio lighting)
+        var camForward = Vector3.Normalize(_target - camPos);
+        var camRight = Vector3.Normalize(Vector3.Cross(camForward, Vector3.UnitY));
+        var camUp = Vector3.Normalize(Vector3.Cross(camRight, camForward));
+        var keyDir = Vector3.Normalize(-camForward * 0.58f + camRight * 0.54f + camUp * 0.61f);
+        var fillDir = Vector3.Normalize(-camForward * 0.45f - camRight * 0.80f + camUp * 0.38f);
+        var rimDir = Vector3.Normalize(camForward * 0.72f - camRight * 0.38f + camUp * 0.58f);
+
         gl.UseProgram(_meshProgram);
         gl.UniformMatrix4fv(_uMvp, 1, false, &mvp.M11);
         _glUniform3f?.Invoke(_uCameraPos, camPos.X, camPos.Y, camPos.Z);
+        _glUniform3f?.Invoke(_uKeyDir, keyDir.X, keyDir.Y, keyDir.Z);
+        _glUniform3f?.Invoke(_uFillDir, fillDir.X, fillDir.Y, fillDir.Z);
+        _glUniform3f?.Invoke(_uRimDir, rimDir.X, rimDir.Y, rimDir.Z);
         _glUniform1i?.Invoke(_uAlbedoTex, 0);
+        _glUniform1i?.Invoke(_uNormalTex, 1);
+        _glUniform1i?.Invoke(_uOrmTex, 2);
+        _glUniform1i?.Invoke(_uOcclusionTex, 3);
+        _glUniform1i?.Invoke(_uEmissiveTex, 4);
+        _glUniform1i?.Invoke(_uOpacityTex, 5);
 
         bool drawWire = ShadingMode == MeshShadingMode.Wireframe || ShowWireframeOverlay;
         int shaderMode = ShadingMode switch
@@ -551,83 +879,129 @@ public sealed class MeshViewportControl : OpenGlControlBase, ICustomHitTest
             MeshShadingMode.Clay => 1,
             MeshShadingMode.Wireframe => 2,
             MeshShadingMode.Normals => 3,
+            MeshShadingMode.Unlit => 5,
             _ => 0
         };
+        gl.Uniform1f(_uExposure, (float)Math.Clamp(Exposure, 0.2, 3.0));
 
-        gl.ActiveTexture(GL_TEXTURE0);
-
-        foreach (var entry in entries)
+        // Pass 0 = Opaque & Masked, Pass 1 = Translucent (eye cornea, glass, veils)
+        for (int pass = 0; pass < 2; pass++)
         {
-            if (!entry.IsVisible) continue;
-            if (!_gpuMeshes.TryGetValue(entry.Id, out var res) || res.Vao == 0 || res.Sections.Count == 0)
-                continue;
-
-            if (drawWire)
+            bool translucentPass = pass == 1;
+            if (translucentPass)
             {
-                gl.Enable(GL_POLYGON_OFFSET_FILL);
-                _glPolygonOffset?.Invoke(1.0f, 1.0f);
-            }
-
-            _glUniform1i?.Invoke(_uShadingMode, shaderMode);
-            gl.BindVertexArray(res.Vao);
-            gl.BindBuffer(GL_ELEMENT_ARRAY_BUFFER, res.Ebo);
-
-            foreach (var sec in res.Sections)
-            {
-                var mat = sec.MaterialIndex >= 0 && sec.MaterialIndex < res.Mesh.Materials.Count
-                    ? res.Mesh.Materials[sec.MaterialIndex]
-                    : null;
-
-                if (mat != null && res.MaterialTextures.TryGetValue(mat.Index, out int boundTex) && boundTex != 0)
-                {
-                    gl.BindTexture(GL_TEXTURE_2D, boundTex);
-                    _glUniform1i?.Invoke(_uHasTexture, 1);
-                    _glUniform1i?.Invoke(_uAlphaCutout, mat.UseAlphaCutout ? 1 : 0);
-                }
-                else
-                {
-                    gl.BindTexture(GL_TEXTURE_2D, _whiteTexture);
-                    _glUniform1i?.Invoke(_uHasTexture, 0);
-                    _glUniform1i?.Invoke(_uAlphaCutout, 0);
-                }
-
-                var color = mat?.BaseColor ?? new Vector4(0.76f, 0.80f, 0.85f, 1.0f);
-                _glUniform4f?.Invoke(_uBaseColor, color.X, color.Y, color.Z, color.W);
-
-                gl.DrawElements(GL_TRIANGLES, sec.IndexCount, GL_UNSIGNED_INT, (IntPtr)(sec.FirstIndex * sizeof(uint)));
-            }
-
-            if (drawWire)
-            {
-                gl.Disable(GL_POLYGON_OFFSET_FILL);
-            }
-
-            if (drawWire && res.WireEbo != 0 && res.WireIndexCount > 0)
-            {
-                _glUniform1i?.Invoke(_uShadingMode, 4);
-                if (ShadingMode == MeshShadingMode.Wireframe)
-                    _glUniform4f?.Invoke(_uWireColor, 0.22f, 0.74f, 0.97f, 0.92f);
-                else
-                    _glUniform4f?.Invoke(_uWireColor, 0.22f, 0.74f, 0.97f, 0.35f);
-
                 gl.Enable(GL_BLEND);
                 _glBlendFunc?.Invoke(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-                gl.BindBuffer(GL_ELEMENT_ARRAY_BUFFER, res.WireEbo);
-                gl.DrawElements(GL_LINES, res.WireIndexCount, GL_UNSIGNED_INT, IntPtr.Zero);
+                gl.DepthMask(0);
+            }
+            else
+            {
                 gl.Disable(GL_BLEND);
+                gl.DepthMask(1);
+            }
+
+            foreach (var entry in entries)
+            {
+                if (!entry.IsVisible) continue;
+                if (!_gpuMeshes.TryGetValue(entry.Id, out var res) || res.Vao == 0 || res.Sections.Count == 0)
+                    continue;
+
+                if (drawWire && !translucentPass)
+                {
+                    gl.Enable(GL_POLYGON_OFFSET_FILL);
+                    _glPolygonOffset?.Invoke(1.0f, 1.0f);
+                }
+
+                _glUniform1i?.Invoke(_uShadingMode, shaderMode);
+                gl.BindVertexArray(res.Vao);
+                gl.BindBuffer(GL_ELEMENT_ARRAY_BUFFER, res.Ebo);
+
+                foreach (var sec in res.Sections)
+                {
+                    var mat = sec.MaterialIndex >= 0 && sec.MaterialIndex < res.Mesh.Materials.Count
+                        ? res.Mesh.Materials[sec.MaterialIndex]
+                        : null;
+
+                    bool isMatTranslucent = mat?.IsTranslucent == true && mat.ShadingProfile != MaterialShadingProfile.Hair;
+                    if (isMatTranslucent != translucentPass)
+                        continue;
+
+                    res.MaterialTextures.TryGetValue(mat?.Index ?? -1, out var texSet);
+
+                    BindMaterialSlot(gl, 0, texSet?.AlbedoTex ?? 0, _uHasAlbedoTex);
+                    BindMaterialSlot(gl, 1, texSet?.NormalTex ?? 0, _uHasNormalTex);
+                    BindMaterialSlot(gl, 2, texSet?.OrmTex ?? 0, _uHasOrmTex);
+                    BindMaterialSlot(gl, 3, texSet?.OcclusionTex ?? 0, _uHasOcclusionTex);
+                    BindMaterialSlot(gl, 4, texSet?.EmissiveTex ?? 0, _uHasEmissiveTex);
+                    BindMaterialSlot(gl, 5, texSet?.OpacityTex ?? 0, _uHasOpacityTex);
+
+                    var color = mat?.BaseColor ?? new Vector4(0.76f, 0.80f, 0.85f, 1.0f);
+                    var emi = mat?.EmissiveColor ?? Vector3.Zero;
+                    var ormCh = mat?.OrmChannelMap ?? new Vector3(0, 1, 2);
+
+                    _glUniform4f?.Invoke(_uBaseColor, color.X, color.Y, color.Z, color.W);
+                    _glUniform3f?.Invoke(_uEmissiveColor, emi.X, emi.Y, emi.Z);
+                    gl.Uniform1f(_uRoughness, mat?.Roughness ?? 0.62f);
+                    gl.Uniform1f(_uMetallic, mat?.Metallic ?? 0.0f);
+                    gl.Uniform1f(_uAlphaCutoff, mat?.AlphaCutoff ?? 0.35f);
+                    _glUniform3f?.Invoke(_uOrmChannels, ormCh.X, ormCh.Y, ormCh.Z);
+                    _glUniform1i?.Invoke(_uShadingProfile, (int)(mat?.ShadingProfile ?? MaterialShadingProfile.DefaultLit));
+                    _glUniform1i?.Invoke(_uUseAlphaCutout, mat?.UseAlphaCutout == true ? 1 : 0);
+                    _glUniform1i?.Invoke(_uIsTranslucent, isMatTranslucent ? 1 : 0);
+
+                    gl.DrawElements(GL_TRIANGLES, sec.IndexCount, GL_UNSIGNED_INT, (IntPtr)(sec.FirstIndex * sizeof(uint)));
+                }
+
+                if (drawWire && !translucentPass)
+                {
+                    gl.Disable(GL_POLYGON_OFFSET_FILL);
+                }
+
+                if (drawWire && !translucentPass && res.WireEbo != 0 && res.WireIndexCount > 0)
+                {
+                    _glUniform1i?.Invoke(_uShadingMode, 4);
+                    if (ShadingMode == MeshShadingMode.Wireframe)
+                        _glUniform4f?.Invoke(_uWireColor, 0.22f, 0.74f, 0.97f, 0.92f);
+                    else
+                        _glUniform4f?.Invoke(_uWireColor, 0.22f, 0.74f, 0.97f, 0.35f);
+
+                    gl.Enable(GL_BLEND);
+                    _glBlendFunc?.Invoke(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+                    gl.BindBuffer(GL_ELEMENT_ARRAY_BUFFER, res.WireEbo);
+                    gl.DrawElements(GL_LINES, res.WireIndexCount, GL_UNSIGNED_INT, IntPtr.Zero);
+                    gl.Disable(GL_BLEND);
+                }
             }
         }
 
+        gl.DepthMask(1);
+        gl.Disable(GL_BLEND);
+
+        gl.ActiveTexture(GL_TEXTURE0);
         gl.BindVertexArray(0);
         gl.BindTexture(GL_TEXTURE_2D, 0);
         gl.UseProgram(0);
+    }
+
+    private void BindMaterialSlot(GlInterface gl, int unit, int texId, int hasUniformLoc)
+    {
+        gl.ActiveTexture(GL_TEXTURE0 + unit);
+        if (texId != 0)
+        {
+            gl.BindTexture(GL_TEXTURE_2D, texId);
+            _glUniform1i?.Invoke(hasUniformLoc, 1);
+        }
+        else
+        {
+            gl.BindTexture(GL_TEXTURE_2D, _whiteTexture);
+            _glUniform1i?.Invoke(hasUniformLoc, 0);
+        }
     }
 
     private void SyncGpuScene(GlInterface gl, List<SceneMeshEntry> entries)
     {
         var activeIds = new HashSet<string>(entries.Select(e => e.Id), StringComparer.OrdinalIgnoreCase);
 
-        // Dispose removed meshes
         var toRemove = _gpuMeshes.Keys.Where(k => !activeIds.Contains(k)).ToList();
         foreach (var id in toRemove)
         {
@@ -635,7 +1009,6 @@ public sealed class MeshViewportControl : OpenGlControlBase, ICustomHitTest
             _gpuMeshes.Remove(id);
         }
 
-        // Upload new meshes or update LOD if changed
         foreach (var entry in entries)
         {
             if (entry.Mesh.Lods.Count == 0) continue;
@@ -677,13 +1050,15 @@ public sealed class MeshViewportControl : OpenGlControlBase, ICustomHitTest
             gl.BufferData(GL_ARRAY_BUFFER, (IntPtr)(lod.InterleavedVertices.Length * sizeof(float)), (IntPtr)vPtr, GL_STATIC_DRAW);
         }
 
-        int stride = 8 * sizeof(float);
+        int stride = MeshLodData.VertexStrideFloats * sizeof(float);
         gl.EnableVertexAttribArray(0);
         gl.VertexAttribPointer(0, 3, GL_FLOAT, 0, stride, IntPtr.Zero);
         gl.EnableVertexAttribArray(1);
         gl.VertexAttribPointer(1, 3, GL_FLOAT, 0, stride, (IntPtr)(3 * sizeof(float)));
         gl.EnableVertexAttribArray(2);
-        gl.VertexAttribPointer(2, 2, GL_FLOAT, 0, stride, (IntPtr)(6 * sizeof(float)));
+        gl.VertexAttribPointer(2, 4, GL_FLOAT, 0, stride, (IntPtr)(6 * sizeof(float)));
+        gl.EnableVertexAttribArray(3);
+        gl.VertexAttribPointer(3, 2, GL_FLOAT, 0, stride, (IntPtr)(10 * sizeof(float)));
 
         gl.BindBuffer(GL_ELEMENT_ARRAY_BUFFER, res.Ebo);
         fixed (uint* iPtr = lod.Indices)
@@ -704,24 +1079,47 @@ public sealed class MeshViewportControl : OpenGlControlBase, ICustomHitTest
         res.UploadedLodIndex = lodIndex;
     }
 
-    private unsafe void UploadMaterialTextures(GlInterface gl, GpuMeshResource res)
+    private unsafe int UploadTextureMap(GlInterface gl, MeshTextureMap? map)
+    {
+        if (map == null || map.RgbaPixels.Length < map.Width * map.Height * 4)
+            return 0;
+
+        int tex = gl.GenTexture();
+        gl.BindTexture(GL_TEXTURE_2D, tex);
+        fixed (byte* p = map.RgbaPixels)
+        {
+            gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, map.Width, map.Height, 0, GL_RGBA, GL_UNSIGNED_BYTE, (IntPtr)p);
+        }
+        if (_glGenerateMipmap != null)
+        {
+            _glGenerateMipmap(GL_TEXTURE_2D);
+            gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+        }
+        else
+        {
+            gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        }
+        gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+        gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+        gl.BindTexture(GL_TEXTURE_2D, 0);
+        return tex;
+    }
+
+    private void UploadMaterialTextures(GlInterface gl, GpuMeshResource res)
     {
         foreach (var mat in res.Mesh.Materials)
         {
-            if (!mat.HasTexture || mat.RgbaPixels == null) continue;
-
-            int tex = gl.GenTexture();
-            gl.BindTexture(GL_TEXTURE_2D, tex);
-            fixed (byte* p = mat.RgbaPixels)
+            var texSet = new GpuMaterialTextures
             {
-                gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, mat.TextureWidth, mat.TextureHeight, 0, GL_RGBA, GL_UNSIGNED_BYTE, (IntPtr)p);
-            }
-            gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-            gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-            gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
-            gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
-            gl.BindTexture(GL_TEXTURE_2D, 0);
-            res.MaterialTextures[mat.Index] = tex;
+                AlbedoTex = UploadTextureMap(gl, mat.AlbedoMap),
+                NormalTex = UploadTextureMap(gl, mat.NormalMap),
+                OrmTex = UploadTextureMap(gl, mat.OrmMap),
+                OcclusionTex = UploadTextureMap(gl, mat.OcclusionMap),
+                EmissiveTex = UploadTextureMap(gl, mat.EmissiveMap),
+                OpacityTex = UploadTextureMap(gl, mat.OpacityMap)
+            };
+            res.MaterialTextures[mat.Index] = texSet;
         }
     }
 
@@ -790,10 +1188,8 @@ public sealed class MeshViewportControl : OpenGlControlBase, ICustomHitTest
     private static void DisposeMeshResource(GlInterface gl, GpuMeshResource res)
     {
         DisposeMeshGeometry(gl, res);
-        foreach (var tex in res.MaterialTextures.Values)
-        {
-            if (tex != 0) gl.DeleteTexture(tex);
-        }
+        foreach (var texSet in res.MaterialTextures.Values)
+            texSet.Dispose(gl);
         res.MaterialTextures.Clear();
     }
 

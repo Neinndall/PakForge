@@ -143,10 +143,14 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     public IReadOnlyList<MeshShadingMode> MeshShadingModes { get; } =
     [
         MeshShadingMode.Textured,
+        MeshShadingMode.Unlit,
         MeshShadingMode.Clay,
         MeshShadingMode.Wireframe,
         MeshShadingMode.Normals
     ];
+    [ObservableProperty] private double _meshExposure = 1.0;
+    public string MeshExposureLabel => $"{MeshExposure:0.0}×";
+    partial void OnMeshExposureChanged(double value) => OnPropertyChanged(nameof(MeshExposureLabel));
     [ObservableProperty] private bool _showMeshWireframeOverlay;
     [ObservableProperty] private bool _showMeshGrid = true;
 
@@ -1028,8 +1032,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         {
             var m = SceneMeshes[0].Mesh;
             MeshKindBadge = m.MeshKind;
-            int texCount = m.Materials.Count(mat => mat.HasTexture);
-            MeshMaterialsBadge = texCount > 0 ? $"{m.Materials.Count} mat(s) • {texCount} tex" : $"{m.Materials.Count} mat(s)";
+            int mapCount = m.Materials.Sum(mat => mat.LoadedMapCount);
+            MeshMaterialsBadge = mapCount > 0 ? $"{m.Materials.Count} mat(s) • {mapCount} PBR maps" : $"{m.Materials.Count} mat(s)";
             HasMeshBones = m.BoneCount > 0;
             MeshBonesBadge = $"{m.BoneCount} bones";
         }
@@ -1037,8 +1041,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         {
             MeshKindBadge = $"Scene ({SceneMeshes.Count} parts)";
             int totalMats = SceneMeshes.Sum(e => e.Mesh.Materials.Count);
-            int totalTex = SceneMeshes.Sum(e => e.Mesh.Materials.Count(mat => mat.HasTexture));
-            MeshMaterialsBadge = totalTex > 0 ? $"{totalMats} mat(s) • {totalTex} tex" : $"{totalMats} mat(s)";
+            int totalMaps = SceneMeshes.Sum(e => e.Mesh.Materials.Sum(mat => mat.LoadedMapCount));
+            MeshMaterialsBadge = totalMaps > 0 ? $"{totalMats} mat(s) • {totalMaps} PBR maps" : $"{totalMats} mat(s)";
             int maxBones = SceneMeshes.Max(e => e.Mesh.BoneCount);
             HasMeshBones = maxBones > 0;
             MeshBonesBadge = $"{maxBones} bones";

@@ -591,21 +591,28 @@ public sealed class UnrealWorkspaceService : IDisposable
     private static MeshLodData BuildStaticLod(int lodIndex, MeshLodDto<MeshVertex> lod, List<MeshMaterialData> materials)
     {
         var verts = lod.Vertices;
-        var interleaved = new float[verts.Length * 8];
+        const int stride = MeshLodData.VertexStrideFloats;
+        var interleaved = new float[verts.Length * stride];
         for (int v = 0; v < verts.Length; v++)
         {
             var mv = verts[v];
             var p = MeshPreviewData.UnrealPositionToOpenGl(mv.Position.X, mv.Position.Y, mv.Position.Z);
             var n = MeshPreviewData.UnrealNormalToOpenGl(mv.Normal.X, mv.Normal.Y, mv.Normal.Z);
-            int o = v * 8;
+            // In Unreal Engine, bitangent handedness sign is stored in Normal.W (TangentZ.W), not Tangent.W
+            var t = MeshPreviewData.UnrealTangentToOpenGl(mv.Tangent.X, mv.Tangent.Y, mv.Tangent.Z, mv.Normal.W);
+            int o = v * stride;
             interleaved[o] = p.X;
             interleaved[o + 1] = p.Y;
             interleaved[o + 2] = p.Z;
             interleaved[o + 3] = n.X;
             interleaved[o + 4] = n.Y;
             interleaved[o + 5] = n.Z;
-            interleaved[o + 6] = mv.Uv.U;
-            interleaved[o + 7] = mv.Uv.V;
+            interleaved[o + 6] = t.X;
+            interleaved[o + 7] = t.Y;
+            interleaved[o + 8] = t.Z;
+            interleaved[o + 9] = t.W;
+            interleaved[o + 10] = mv.Uv.U;
+            interleaved[o + 11] = mv.Uv.V;
         }
 
         var indices = (uint[])lod.Indices.Clone();
@@ -623,21 +630,28 @@ public sealed class UnrealWorkspaceService : IDisposable
     private static MeshLodData BuildSkinnedLod(int lodIndex, MeshLodDto<SkinnedMeshVertex> lod, List<MeshMaterialData> materials)
     {
         var verts = lod.Vertices;
-        var interleaved = new float[verts.Length * 8];
+        const int stride = MeshLodData.VertexStrideFloats;
+        var interleaved = new float[verts.Length * stride];
         for (int v = 0; v < verts.Length; v++)
         {
             var mv = verts[v];
             var p = MeshPreviewData.UnrealPositionToOpenGl(mv.Position.X, mv.Position.Y, mv.Position.Z);
             var n = MeshPreviewData.UnrealNormalToOpenGl(mv.Normal.X, mv.Normal.Y, mv.Normal.Z);
-            int o = v * 8;
+            // In Unreal Engine, bitangent handedness sign is stored in Normal.W (TangentZ.W), not Tangent.W
+            var t = MeshPreviewData.UnrealTangentToOpenGl(mv.Tangent.X, mv.Tangent.Y, mv.Tangent.Z, mv.Normal.W);
+            int o = v * stride;
             interleaved[o] = p.X;
             interleaved[o + 1] = p.Y;
             interleaved[o + 2] = p.Z;
             interleaved[o + 3] = n.X;
             interleaved[o + 4] = n.Y;
             interleaved[o + 5] = n.Z;
-            interleaved[o + 6] = mv.Uv.U;
-            interleaved[o + 7] = mv.Uv.V;
+            interleaved[o + 6] = t.X;
+            interleaved[o + 7] = t.Y;
+            interleaved[o + 8] = t.Z;
+            interleaved[o + 9] = t.W;
+            interleaved[o + 10] = mv.Uv.U;
+            interleaved[o + 11] = mv.Uv.V;
         }
 
         var indices = (uint[])lod.Indices.Clone();
@@ -699,15 +713,29 @@ public sealed class UnrealWorkspaceService : IDisposable
         if (dtoMaterials == null || dtoMaterials.Length == 0)
             return list;
 
-        var session = new ExportSession();
+        var decodedCache = new Dictionary<string, MeshTextureMap?>(StringComparer.OrdinalIgnoreCase);
+
         for (int i = 0; i < dtoMaterials.Length; i++)
         {
             var matDto = dtoMaterials[i];
             string slotName = string.IsNullOrWhiteSpace(matDto.SlotName) ? $"Material_{i}" : matDto.SlotName;
             Vector4 baseColor = new(0.76f, 0.80f, 0.85f, 1.0f);
-            int texW = 0, texH = 0;
-            byte[]? rgba = null;
+            float roughness = 0.62f;
+            float metallic = 0.0f;
+            Vector3 emissiveColor = Vector3.Zero;
+            float alphaCutoff = 0.35f;
             bool useAlphaCutout = false;
+            bool isTranslucent = false;
+            Vector3 ormChannelMap = new(0, 1, 2);
+            var shadingProfile = MaterialShadingProfile.DefaultLit;
+
+            UTexture2D? diffuseTex = null;
+            UTexture2D? normalTex = null;
+            UTexture2D? ormTex = null;
+            string? ormParamHint = null;
+            UTexture2D? occlusionTex = null;
+            UTexture2D? emissiveTex = null;
+            UTexture2D? opacityTex = null;
 
             try
             {
@@ -716,60 +744,94 @@ public sealed class UnrealWorkspaceService : IDisposable
                     if (!string.IsNullOrWhiteSpace(matObj.Name))
                         slotName = matObj.Name;
 
-                    UTexture2D? diffuseTex = null;
+                    // Tier 1: Direct MaterialInstanceConstant overrides (highest signal: author-assigned textures)
+                    var micTexDict = new Dictionary<string, UTexture>(StringComparer.OrdinalIgnoreCase);
+                    if (matObj is UMaterialInstanceConstant mic && mic.TextureParameterValues is { Length: > 0 })
+                    {
+                        foreach (var tp in mic.TextureParameterValues)
+                        {
+                            if (tp.ParameterValue != null && tp.ParameterValue.TryLoad<UTexture2D>(out var t2d) && t2d != null)
+                                micTexDict[tp.Name] = t2d;
+                        }
+                    }
 
-                    // Tier 1: CUE4Parse-Conversion PBR material resolver (full layer depth)
+                    // Tier 2: CMaterialParams2 inspection (ShadingModel + BlendMode + canonical PM_* & custom params)
+                    var loadedTexDict = new Dictionary<string, UTexture>(StringComparer.OrdinalIgnoreCase);
                     try
                     {
-                        var pbr = session.ResolveMaterial(matObj, EMaterialDepth.AllLayers);
-                        if (pbr != null)
-                        {
-                            if (pbr.BaseColor.W > 0.01f && (pbr.BaseColor.X > 0.01f || pbr.BaseColor.Y > 0.01f || pbr.BaseColor.Z > 0.01f))
-                                baseColor = pbr.BaseColor;
+                        var matParams = new CMaterialParams2();
+                        matObj.GetParams(matParams, EMaterialDepth.AllLayers);
 
-                            useAlphaCutout = pbr.BlendMode is EBlendMode.BLEND_Masked or EBlendMode.BLEND_Translucent;
-                            diffuseTex = pbr.BaseColorTexture as UTexture2D;
+                        shadingProfile = MapShadingModel(matParams.ShadingModel);
+
+                        if (matParams.BlendMode is EBlendMode.BLEND_Masked or EBlendMode.BLEND_Translucent)
+                            useAlphaCutout = true;
+                        if (matParams.BlendMode is EBlendMode.BLEND_Translucent or EBlendMode.BLEND_AlphaComposite)
+                            isTranslucent = true;
+
+                        foreach (var kvp in matParams.Textures)
+                        {
+                            if (kvp.Value != null && kvp.Value.TryLoad<UTexture2D>(out var t2d) && t2d != null)
+                                loadedTexDict[kvp.Key] = t2d;
+                        }
+
+                        // Prefer canonical CUE4Parse PM_* slots first, skipping dummy placeholder textures
+                        if (loadedTexDict.TryGetValue("PM_Diffuse", out var pmDiff) && pmDiff is UTexture2D pmDiff2d && !IsPlaceholderTexture(pmDiff2d) && !IsNonColorDiffuseName(pmDiff2d.Name))
+                            diffuseTex = pmDiff2d;
+                        if (loadedTexDict.TryGetValue("PM_Normals", out var pmNorm) && pmNorm is UTexture2D pmNorm2d && !IsPlaceholderTexture(pmNorm2d))
+                            normalTex = pmNorm2d;
+                        if (loadedTexDict.TryGetValue("PM_SpecularMasks", out var pmOrm) && pmOrm is UTexture2D pmOrm2d && !IsPlaceholderTexture(pmOrm2d))
+                        {
+                            ormTex = pmOrm2d;
+                            ormParamHint = pmOrm2d.Name;
+                        }
+
+                        // Check explicit MIC overrides before generic parent defaults
+                        if (micTexDict.Count > 0)
+                        {
+                            diffuseTex ??= PickBestDiffuseTexture(micTexDict);
+                            normalTex ??= PickBestNormalTexture(micTexDict);
+                            if (ormTex == null)
+                            {
+                                ormTex = PickBestOrmTexture(micTexDict);
+                                ormParamHint = ormTex?.Name;
+                            }
+                            opacityTex ??= PickBestOpacityTexture(micTexDict);
+                            emissiveTex ??= PickBestEmissiveTexture(micTexDict);
+                        }
+
+                        // Standard CMaterialParams2 fallbacks (ignoring dummy placeholders like FlatNormal / Black / White)
+                        if (diffuseTex == null && matParams.TryGetTexture2d(out var standardDiff, CMaterialParams2.Diffuse[0]) && standardDiff is UTexture2D stdTex && !IsPlaceholderTexture(stdTex))
+                            diffuseTex = stdTex;
+                        if (normalTex == null && matParams.TryGetTexture2d(out var standardNorm, CMaterialParams2.Normals[0]) && standardNorm is UTexture2D stdNorm && !IsPlaceholderTexture(stdNorm))
+                            normalTex = stdNorm;
+                        if (ormTex == null && matParams.TryGetTexture2d(out var standardOrm, CMaterialParams2.SpecularMasks[0]) && standardOrm is UTexture2D stdOrm && !IsPlaceholderTexture(stdOrm))
+                        {
+                            ormTex = stdOrm;
+                            ormParamHint = stdOrm.Name;
+                        }
+                        if (emissiveTex == null && matParams.TryGetTexture2d(out var standardEmi, CMaterialParams2.Emissive[0]) && standardEmi is UTexture2D stdEmi && !IsPlaceholderTexture(stdEmi))
+                            emissiveTex = stdEmi;
+
+                        if (loadedTexDict.Count > 0)
+                        {
+                            diffuseTex ??= PickBestDiffuseTexture(loadedTexDict);
+                            normalTex ??= PickBestNormalTexture(loadedTexDict);
+                            if (ormTex == null)
+                            {
+                                ormTex = PickBestOrmTexture(loadedTexDict);
+                                ormParamHint = ormTex?.Name;
+                            }
+                            opacityTex ??= PickBestOpacityTexture(loadedTexDict);
                         }
                     }
                     catch
                     {
-                        // Continue to Tier 2
+                        // Continue to Tier 3
                     }
 
-                    // Tier 2: CMaterialParams2 parameter inspection (handles custom UE4/UE5 param names like DBD's BC/Diffuse)
-                    if (diffuseTex == null)
-                    {
-                        try
-                        {
-                            var matParams = new CMaterialParams2();
-                            matObj.GetParams(matParams, EMaterialDepth.AllLayers);
-                            if (matParams.BlendMode is EBlendMode.BLEND_Masked or EBlendMode.BLEND_Translucent)
-                                useAlphaCutout = true;
-
-                            if (matParams.TryGetTexture2d(out var standardDiff, CMaterialParams2.Diffuse[0]) && standardDiff is UTexture2D stdTex)
-                            {
-                                diffuseTex = stdTex;
-                            }
-                            else if (matParams.Textures.Count > 0)
-                            {
-                                var loadedTexDict = new Dictionary<string, UTexture>(StringComparer.OrdinalIgnoreCase);
-                                foreach (var kvp in matParams.Textures)
-                                {
-                                    if (kvp.Value != null && kvp.Value.TryLoad<UTexture2D>(out var t2d) && t2d != null)
-                                        loadedTexDict[kvp.Key] = t2d;
-                                }
-                                if (loadedTexDict.Count > 0)
-                                    diffuseTex = PickBestDiffuseTexture(loadedTexDict);
-                            }
-                        }
-                        catch
-                        {
-                            // Continue to Tier 3
-                        }
-                    }
-
-                    // Tier 3: Referenced textures on the material asset
-                    if (diffuseTex == null)
+                    // Tier 3: Referenced textures fallback if key maps are still missing
+                    if (diffuseTex == null || normalTex == null || ormTex == null)
                     {
                         try
                         {
@@ -781,8 +843,19 @@ public sealed class UnrealWorkspaceService : IDisposable
                                 if (pkgIdx != null && pkgIdx.TryLoad<UTexture2D>(out var t2d) && t2d != null && !string.IsNullOrEmpty(t2d.Name))
                                     refDict.TryAdd(t2d.Name, t2d);
                             }
+
                             if (refDict.Count > 0)
-                                diffuseTex = PickBestDiffuseTexture(refDict);
+                            {
+                                diffuseTex ??= PickBestDiffuseTexture(refDict);
+                                normalTex ??= PickBestNormalTexture(refDict);
+                                if (ormTex == null)
+                                {
+                                    ormTex = PickBestOrmTexture(refDict);
+                                    ormParamHint = ormTex?.Name;
+                                }
+                                opacityTex ??= PickBestOpacityTexture(refDict);
+                                emissiveTex ??= PickBestEmissiveTexture(refDict);
+                            }
                         }
                         catch
                         {
@@ -790,40 +863,314 @@ public sealed class UnrealWorkspaceService : IDisposable
                         }
                     }
 
-                    if (diffuseTex != null)
+                    // Infer Hair / Skin / Eye / Foliage shading profile from material name if not set on MIC
+                    var lowerSlot = slotName.ToLowerInvariant();
+                    bool isLashOrBrow = lowerSlot.Contains("eyelash") || lowerSlot.Contains("lash") || lowerSlot.Contains("brow");
+                    if (shadingProfile == MaterialShadingProfile.DefaultLit)
                     {
-                        var decoded = diffuseTex.Decode(ETexturePlatform.DesktopMobile);
-                        if (decoded?.Data is { Length: > 0 } && decoded.Width > 0 && decoded.Height > 0 &&
-                            decoded.Data.Length >= decoded.Width * decoded.Height * 4)
+                        if (lowerSlot.Contains("hair") || isLashOrBrow || lowerSlot.Contains("fur") || lowerSlot.Contains("beard"))
                         {
-                            texW = decoded.Width;
-                            texH = decoded.Height;
-                            rgba = decoded.Data;
-                            // If a diffuse texture is attached, keep baseColor neutral white unless strongly tinted
-                            if (baseColor == new Vector4(0.76f, 0.80f, 0.85f, 1.0f))
-                                baseColor = Vector4.One;
+                            shadingProfile = MaterialShadingProfile.Hair;
+                            useAlphaCutout = true;
+                        }
+                        else if (lowerSlot.Contains("skin") || lowerSlot.Contains("head") || lowerSlot.Contains("face"))
+                        {
+                            shadingProfile = MaterialShadingProfile.SubsurfaceSkin;
+                        }
+                        else if (lowerSlot.Contains("eye") && !isLashOrBrow)
+                        {
+                            shadingProfile = MaterialShadingProfile.ClearCoat;
+                        }
+                        else if (lowerSlot.Contains("foliage") || lowerSlot.Contains("leaf") || lowerSlot.Contains("leaves") || lowerSlot.Contains("grass"))
+                        {
+                            shadingProfile = MaterialShadingProfile.Foliage;
+                            useAlphaCutout = true;
                         }
                     }
+
+                    // Eyelashes/brows need a crisp alpha cutoff (~0.48) so fine cards don't blob like paper;
+                    // hair cards use a gentler cutoff (~0.24) to preserve strand volume.
+                    if (isLashOrBrow)
+                    {
+                        alphaCutoff = 0.48f;
+                        useAlphaCutout = true;
+                    }
+                    else if (shadingProfile == MaterialShadingProfile.Hair)
+                    {
+                        alphaCutoff = 0.24f;
+                        useAlphaCutout = true;
+                    }
+
+                    if (opacityTex != null)
+                        useAlphaCutout = true;
                 }
             }
             catch
             {
-                // Fallback to neutral base color if material/texture fails to load
+                // Fallback to neutral material if loading fails
             }
+
+            var albedoMap = DecodeTextureCached(diffuseTex, decodedCache);
+            var normalMap = DecodeTextureCached(normalTex, decodedCache);
+            var ormMap = DecodeTextureCached(ormTex, decodedCache);
+            var occlusionMap = DecodeTextureCached(occlusionTex, decodedCache);
+            var emissiveMap = DecodeTextureCached(emissiveTex, decodedCache);
+            var opacityMap = DecodeTextureCached(opacityTex, decodedCache);
+
+            if (ormMap != null)
+            {
+                ormChannelMap = InferOrmChannelsFromName(ormParamHint ?? ormTex?.Name);
+                if (ormChannelMap.Z >= 0 && IsChannelMostlyWhite(ormMap, (int)ormChannelMap.Z))
+                {
+                    // Guard against RMA/MRO textures mislabeled as ORM where Blue is AO (~1.0 white), preventing fake chrome cloth/skin
+                    ormChannelMap = new Vector3(ormChannelMap.Z, ormChannelMap.Y, -1);
+                }
+            }
+
+            if (albedoMap != null && baseColor == new Vector4(0.76f, 0.80f, 0.85f, 1.0f))
+                baseColor = Vector4.One;
 
             list.Add(new MeshMaterialData
             {
                 Index = i,
                 Name = slotName,
                 BaseColor = baseColor,
-                TextureWidth = texW,
-                TextureHeight = texH,
-                RgbaPixels = rgba,
-                UseAlphaCutout = useAlphaCutout
+                Roughness = roughness,
+                Metallic = metallic,
+                EmissiveColor = emissiveColor,
+                AlphaCutoff = alphaCutoff,
+                UseAlphaCutout = useAlphaCutout,
+                IsTranslucent = isTranslucent,
+                ShadingProfile = shadingProfile,
+                OrmChannelMap = ormChannelMap,
+                AlbedoMap = albedoMap,
+                NormalMap = normalMap,
+                OrmMap = ormMap,
+                OcclusionMap = occlusionMap,
+                EmissiveMap = emissiveMap,
+                OpacityMap = opacityMap
             });
         }
 
         return list;
+    }
+
+    private static MeshTextureMap? DecodeTextureCached(UTexture2D? tex, Dictionary<string, MeshTextureMap?> cache)
+    {
+        if (tex == null) return null;
+        string key = tex.GetPathName();
+        if (cache.TryGetValue(key, out var cached))
+            return cached;
+
+        MeshTextureMap? map = null;
+        try
+        {
+            var decoded = tex.Decode(ETexturePlatform.DesktopMobile);
+            if (decoded?.Data is { Length: > 0 } && decoded.Width > 0 && decoded.Height > 0 &&
+                decoded.Data.Length >= decoded.Width * decoded.Height * 4)
+            {
+                byte[] pixels = decoded.Data;
+                if (decoded.PixelFormat == EPixelFormat.PF_B8G8R8A8)
+                {
+                    // CUE4Parse decodes BC5 normal maps and uncompressed B8G8R8A8 textures as BGRA;
+                    // OpenGL expects RGBA so we swizzle B <-> R here.
+                    pixels = new byte[decoded.Data.Length];
+                    for (int p = 0; p + 3 < decoded.Data.Length; p += 4)
+                    {
+                        pixels[p + 0] = decoded.Data[p + 2];
+                        pixels[p + 1] = decoded.Data[p + 1];
+                        pixels[p + 2] = decoded.Data[p + 0];
+                        pixels[p + 3] = decoded.Data[p + 3];
+                    }
+                }
+
+                map = new MeshTextureMap(decoded.Width, decoded.Height, pixels);
+            }
+        }
+        catch
+        {
+            map = null;
+        }
+
+        cache[key] = map;
+        return map;
+    }
+
+    private static bool IsPlaceholderTexture(UTexture2D? tex)
+    {
+        if (tex == null) return true;
+        string name = (tex.Name ?? string.Empty).ToLowerInvariant();
+        return name is "flatnormal" or "defaulttexture" or "defaultdiffuse" or "black" or "black_linear"
+            or "white" or "white_linear" or "green_linear" or "blue" or "none" or "t_deafult_black_mask"
+            or "t_ev_blankwhite_01" or "t_base_n";
+    }
+
+    private static bool IsNonColorDiffuseName(string? texName)
+    {
+        if (string.IsNullOrEmpty(texName)) return false;
+        string name = texName.ToLowerInvariant();
+        return name.Contains("height") || name.Contains("heigth") || name.Contains("normal") ||
+               name.EndsWith("_n") || name.EndsWith("_orm") || name.EndsWith("_m") || name.EndsWith("_a");
+    }
+
+    private static Vector3 InferOrmChannelsFromName(string? texName)
+    {
+        if (string.IsNullOrWhiteSpace(texName))
+            return new Vector3(-1, 1, -1);
+
+        string n = texName.ToLowerInvariant();
+        if (n.EndsWith("_orm") || n.Contains("_orm_") || n.Contains("aoroughnessmetallic"))
+            return new Vector3(0, 1, 2);
+        if (n.EndsWith("_rma") || n.Contains("_rma_"))
+            return new Vector3(2, 0, 1);
+        if (n.EndsWith("_mro") || n.Contains("_mro_") || n.EndsWith("_mra") || n.Contains("_mra_"))
+            return new Vector3(2, 1, 0);
+
+        // Unknown packing: safely use Green as Roughness only, never guess Metallic
+        return new Vector3(-1, 1, -1);
+    }
+
+    private static bool IsChannelMostlyWhite(MeshTextureMap map, int channelIndex)
+    {
+        if (channelIndex is < 0 or > 2) return false;
+        int totalPixels = map.Width * map.Height;
+        if (totalPixels <= 0 || map.RgbaPixels.Length < totalPixels * 4) return false;
+
+        int step = Math.Max(1, totalPixels / 256);
+        int sampled = 0;
+        int bright = 0;
+        for (int p = 0; p < totalPixels; p += step)
+        {
+            sampled++;
+            if (map.RgbaPixels[p * 4 + channelIndex] >= 200)
+                bright++;
+        }
+
+        return sampled > 0 && (double)bright / sampled > 0.70;
+    }
+
+    public static Vector3 MapOrmLayout(EMaterialTextureLayout layout) => layout switch
+    {
+        EMaterialTextureLayout.ORM => new Vector3(0, 1, 2),
+        EMaterialTextureLayout.RMA => new Vector3(2, 0, 1),
+        EMaterialTextureLayout.ROM => new Vector3(1, 0, 2),
+        EMaterialTextureLayout.RSM => new Vector3(-1, 0, 2),
+        EMaterialTextureLayout.MRA => new Vector3(2, 1, 0),
+        EMaterialTextureLayout.MRO => new Vector3(2, 1, 0),
+        EMaterialTextureLayout.SRM => new Vector3(-1, 1, 2),
+        EMaterialTextureLayout.HRM => new Vector3(-1, 1, 2),
+        _ => new Vector3(0, 1, 2)
+    };
+
+    private static MaterialShadingProfile MapShadingModel(EMaterialShadingModel model) => model switch
+    {
+        EMaterialShadingModel.MSM_Hair => MaterialShadingProfile.Hair,
+        EMaterialShadingModel.MSM_Subsurface or EMaterialShadingModel.MSM_SubsurfaceProfile or EMaterialShadingModel.MSM_PreintegratedSkin => MaterialShadingProfile.SubsurfaceSkin,
+        EMaterialShadingModel.MSM_TwoSidedFoliage => MaterialShadingProfile.Foliage,
+        EMaterialShadingModel.MSM_ClearCoat or EMaterialShadingModel.MSM_Eye => MaterialShadingProfile.ClearCoat,
+        // Note: MSM_Unlit is enum value 0 (default when a MaterialInstance doesn't override ShadingModel), so default to DefaultLit
+        _ => MaterialShadingProfile.DefaultLit
+    };
+
+    private static UTexture2D? PickBestNormalTexture(IReadOnlyDictionary<string, UTexture> textures)
+    {
+        UTexture2D? best = null;
+        int bestScore = 0;
+
+        foreach (var kvp in textures)
+        {
+            if (kvp.Value is not UTexture2D tex || IsPlaceholderTexture(tex)) continue;
+            string key = kvp.Key.ToLowerInvariant();
+            string name = (tex.Name ?? string.Empty).ToLowerInvariant();
+            int score = 0;
+
+            if (key.Contains("normal") || key == "n" || key.EndsWith("_n")) score += 100;
+            if (name.EndsWith("_n") || name.Contains("_n_") || name.Contains("normal") || name.EndsWith("_nm")) score += 90;
+            if (key.Contains("detail") || name.Contains("detail") || key.Contains("micro") || name.Contains("micro")) score -= 60;
+
+            if (score > bestScore)
+            {
+                bestScore = score;
+                best = tex;
+            }
+        }
+        return best;
+    }
+
+    private static UTexture2D? PickBestOrmTexture(IReadOnlyDictionary<string, UTexture> textures)
+    {
+        UTexture2D? best = null;
+        int bestScore = 0;
+
+        foreach (var kvp in textures)
+        {
+            if (kvp.Value is not UTexture2D tex || IsPlaceholderTexture(tex)) continue;
+            string key = kvp.Key.ToLowerInvariant();
+            string name = (tex.Name ?? string.Empty).ToLowerInvariant();
+            int score = 0;
+
+            if (key.Contains("orm") || key.Contains("mro") || key.Contains("rma") || key.Contains("roughness") || key.Contains("metallic")) score += 90;
+            if (name.EndsWith("_orm") || name.Contains("_orm_") || name.EndsWith("_mro") || name.EndsWith("_rma")) score += 100;
+            if (key.Contains("normal") || name.Contains("normal") || name.EndsWith("_n") || name.EndsWith("_bc") ||
+                key.Contains("blood") || name.Contains("blood") || key.Contains("mask") || name.Contains("mask")) score -= 120;
+
+            if (score > bestScore)
+            {
+                bestScore = score;
+                best = tex;
+            }
+        }
+        return best;
+    }
+
+    private static UTexture2D? PickBestOpacityTexture(IReadOnlyDictionary<string, UTexture> textures)
+    {
+        UTexture2D? best = null;
+        int bestScore = 0;
+
+        foreach (var kvp in textures)
+        {
+            if (kvp.Value is not UTexture2D tex || IsPlaceholderTexture(tex)) continue;
+            string key = kvp.Key.ToLowerInvariant();
+            string name = (tex.Name ?? string.Empty).ToLowerInvariant();
+            int score = 0;
+
+            if (key.Contains("opacity") || key.Contains("alpha") || key == "a" || key.EndsWith("_a")) score += 100;
+            if (name.EndsWith("_o") || name.EndsWith("_a") || name.Contains("opacity") || name.Contains("alpha")) score += 90;
+            if (key.Contains("normal") || key.Contains("blood") || name.Contains("blood") || name.Contains("noise")) score -= 100;
+
+            if (score > bestScore)
+            {
+                bestScore = score;
+                best = tex;
+            }
+        }
+        return best;
+    }
+
+    private static UTexture2D? PickBestEmissiveTexture(IReadOnlyDictionary<string, UTexture> textures)
+    {
+        UTexture2D? best = null;
+        int bestScore = 0;
+
+        foreach (var kvp in textures)
+        {
+            if (kvp.Value is not UTexture2D tex || IsPlaceholderTexture(tex)) continue;
+            string key = kvp.Key.ToLowerInvariant();
+            string name = (tex.Name ?? string.Empty).ToLowerInvariant();
+            int score = 0;
+
+            if (key.Contains("emissive") || key.Contains("glow")) score += 100;
+            if (name.EndsWith("_e") || name.Contains("_emissive") || name.Contains("glow")) score += 90;
+            if (key.Contains("flow") || name.EndsWith("_fe") || name.Contains("vomit") || name.Contains("blood") || name.Contains("dirt") || name.Contains("tile") || name.Contains("noise")) score -= 150;
+
+            if (score > bestScore)
+            {
+                bestScore = score;
+                best = tex;
+            }
+        }
+        return best;
     }
 
     private static UTexture2D? PickBestDiffuseTexture(IReadOnlyDictionary<string, UTexture> textures)
@@ -833,7 +1180,7 @@ public sealed class UnrealWorkspaceService : IDisposable
 
         foreach (var kvp in textures)
         {
-            if (kvp.Value is not UTexture2D tex) continue;
+            if (kvp.Value is not UTexture2D tex || IsPlaceholderTexture(tex)) continue;
             string key = kvp.Key.ToLowerInvariant();
             string name = (tex.Name ?? string.Empty).ToLowerInvariant();
             int score = 0;
@@ -849,17 +1196,18 @@ public sealed class UnrealWorkspaceService : IDisposable
             else if (name.Contains("color") || name.Contains("diff"))
                 score += 40;
 
-            // Negative indicators (Normal / ORM / Roughness / Metallic / Mask / AO / Emissive / Opacity / Specular)
+            // Negative indicators (Normal / ORM / Roughness / Metallic / Mask / AO / Emissive / Opacity / Specular / Height)
             if (key.Contains("normal") || key.Contains("bump") || key.Contains("rough") || key.Contains("metal") ||
                 key.Contains("orm") || key.Contains("mask") || key.Contains("ao") || key.Contains("ambient") ||
-                key.Contains("emissive") || key.Contains("opacity") || key.Contains("spec") || key.Contains("height") ||
+                key.Contains("emissive") || key.Contains("opacity") || key.Contains("spec") || key.Contains("height") || key.Contains("heigth") ||
                 key.Contains("blood") || key.Contains("detail") || key.Contains("noise") || key.Contains("grunge"))
                 score -= 120;
 
-            if (name.EndsWith("_n") || name.Contains("_n_") || name.Contains("normal") ||
+            if (name.EndsWith("_n") || name.Contains("_n_") || name.EndsWith("_nm") || name.Contains("normal") ||
                 name.EndsWith("_orm") || name.EndsWith("_m") || name.EndsWith("_r") || name.EndsWith("_s") ||
-                name.EndsWith("_e") || name.EndsWith("_ao") || name.Contains("mask") || name.Contains("rough") ||
-                name.Contains("metal") || name.Contains("emissive") || name.Contains("noise") || name.Contains("lut"))
+                name.EndsWith("_e") || name.EndsWith("_a") || name.EndsWith("_ao") || name.Contains("mask") || name.Contains("rough") ||
+                name.Contains("metal") || name.Contains("emissive") || name.Contains("noise") || name.Contains("lut") ||
+                name.Contains("height") || name.Contains("heigth"))
                 score -= 120;
 
             if (score > bestScore)

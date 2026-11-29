@@ -217,7 +217,7 @@
                   MinHeight="{TemplateBinding MinHeight}"
                   TemplatedControl.IsTemplateFocusTarget="True">
             <Grid x:Name="PART_Header"
-                  ColumnDefinitions="Auto,*"
+                  ColumnDefinitions="20,*"
                   Margin="{TemplateBinding Level, Mode=OneWay, Converter={StaticResource TreeItemIndentConverter}}">
               <ToggleButton x:Name="PART_ExpandCollapseChevron"
                             Grid.Column="0"

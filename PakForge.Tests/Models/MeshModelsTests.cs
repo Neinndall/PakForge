@@ -10,11 +10,11 @@ public class MeshModelsTests
     [Fact]
     public void ComputeBounds_CalculatesMinMaxCenterAndRadius()
     {
-        // Two vertices (8 floats each): (-10, 0, -20) and (30, 40, 20)
+        // Two vertices (12 floats each): (-10, 0, -20) and (30, 40, 20)
         float[] verts =
         [
-            -10f, 0f, -20f, 0f, 1f, 0f, 0f, 0f,
-             30f, 40f, 20f, 0f, 1f, 0f, 1f, 1f
+            -10f, 0f, -20f, 0f, 1f, 0f, 1f, 0f, 0f, 1f, 0f, 0f,
+             30f, 40f, 20f, 0f, 1f, 0f, 1f, 0f, 0f, 1f, 1f, 1f
         ];
 
         var (min, max, center, radius) = MeshPreviewData.ComputeBounds(verts);
@@ -66,13 +66,23 @@ public class MeshModelsTests
         {
             LodIndex = 0,
             Label = "LOD0 (1 tris)",
-            InterleavedVertices = new float[24], // 3 vertices * 8 floats
+            InterleavedVertices = new float[3 * MeshLodData.VertexStrideFloats], // 3 vertices * 12 floats
             Indices = [0, 1, 2],
             Sections = []
         };
 
         Assert.Equal(3, lod.VertexCount);
         Assert.Equal(1, lod.TriangleCount);
+    }
+
+    [Fact]
+    public void UnrealTangentToOpenGl_NormalizesAndFlipsHandedness()
+    {
+        var t = MeshPreviewData.UnrealTangentToOpenGl(0f, 0f, 4f, 1f);
+        Assert.Equal(new Vector4(0f, 1f, 0f, -1f), t);
+
+        var tNeg = MeshPreviewData.UnrealTangentToOpenGl(2f, 0f, 0f, -1f);
+        Assert.Equal(new Vector4(1f, 0f, 0f, 1f), tNeg);
     }
 
     [Fact]

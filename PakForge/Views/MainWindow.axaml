@@ -538,7 +538,8 @@
                                               SelectedLodIndex="{Binding SelectedMeshLodIndex}"
                                               ShadingMode="{Binding SelectedMeshShadingMode}"
                                               ShowWireframeOverlay="{Binding ShowMeshWireframeOverlay}"
-                                              ShowGrid="{Binding ShowMeshGrid}" />
+                                              ShowGrid="{Binding ShowMeshGrid}"
+                                              Exposure="{Binding MeshExposure}" />
 
                     <!-- Floating Top-Left Metadata Pills + Compact Controls Hint -->
                     <StackPanel Spacing="6" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="14,12" IsHitTestVisible="False">
@@ -562,51 +563,53 @@
                       <TextBlock Text="LMB Orbit  •  RMB Pan  •  Wheel Zoom  •  Double-Click Reset" FontSize="10.5" Foreground="#64748B" Margin="2,0,0,0" />
                     </StackPanel>
 
-                    <!-- Floating Bottom-Center Studio Dock -->
-                    <Border HorizontalAlignment="Center"
-                            VerticalAlignment="Bottom"
-                            Margin="0,0,0,16"
-                            Background="#E60D131E"
-                            BorderBrush="#2A364B"
-                            BorderThickness="1"
-                            CornerRadius="10"
-                            Padding="10,6">
-                      <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                        <ComboBox Width="98"
-                                  ItemsSource="{Binding MeshShadingModes}"
-                                  SelectedItem="{Binding SelectedMeshShadingMode}"
-                                  ToolTip.Tip="Shading mode" />
-                        <ComboBox Width="138"
-                                  ItemsSource="{Binding MeshLodLabels}"
-                                  SelectedIndex="{Binding SelectedMeshLodIndex}"
-                                  ToolTip.Tip="Select mesh LOD" />
-                        <Border Width="1" Height="18" Background="#243045" Margin="2,0" />
-                        <ToggleButton Content="Wire"
-                                      IsChecked="{Binding ShowMeshWireframeOverlay}"
-                                      Padding="7,4"
-                                      FontSize="11.5"
-                                      ToolTip.Tip="Toggle wireframe overlay" />
-                        <ToggleButton Content="Grid"
-                                      IsChecked="{Binding ShowMeshGrid}"
-                                      Padding="7,4"
-                                      FontSize="11.5"
-                                      ToolTip.Tip="Toggle ground grid" />
-                        <ToggleButton Content="+ Append"
-                                      IsChecked="{Binding IsMeshAppendMode}"
-                                      Padding="7,4"
-                                      FontSize="11.5"
-                                      ToolTip.Tip="When enabled, clicking another mesh adds it to the current 3D scene (Head + Body + Legs)" />
-                        <ToggleButton Content="Parts"
-                                      IsChecked="{Binding ShowScenePartsPanel}"
-                                      Padding="7,4"
-                                      FontSize="11.5"
-                                      ToolTip.Tip="Show/hide docked Scene Parts panel" />
-                        <Button Classes="ghost" Content="Reset" Click="OnResetMeshCameraClick" Padding="7,4" FontSize="11.5" ToolTip.Tip="Reset camera framing" />
-                        <Border Width="1" Height="18" Background="#243045" Margin="2,0" />
-                        <Button Classes="accent" Content="Export .glb" Click="OnExportGltfClick" Padding="9,4" />
-                        <Button Classes="subtle" Content=".psk" Click="OnExportPskClick" Padding="8,4" />
-                      </StackPanel>
-                    </Border>
+                    <!-- Floating Bottom-Center Studio Dock (auto-scales down only if narrow) -->
+                    <Viewbox StretchDirection="DownOnly"
+                             HorizontalAlignment="Center"
+                             VerticalAlignment="Bottom"
+                             Margin="12,0,12,14">
+                      <Border Background="#E60D131E"
+                              BorderBrush="#2A364B"
+                              BorderThickness="1"
+                              CornerRadius="10"
+                              Padding="10,6">
+                        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                          <ComboBox Width="98"
+                                    ItemsSource="{Binding MeshShadingModes}"
+                                    SelectedItem="{Binding SelectedMeshShadingMode}"
+                                    ToolTip.Tip="Shading mode" />
+                          <ComboBox Width="138"
+                                    ItemsSource="{Binding MeshLodLabels}"
+                                    SelectedIndex="{Binding SelectedMeshLodIndex}"
+                                    ToolTip.Tip="Select mesh LOD" />
+                          <Border Width="1" Height="18" Background="#243045" Margin="2,0" />
+                          <ToggleButton Content="Wire"
+                                        IsChecked="{Binding ShowMeshWireframeOverlay}"
+                                        Padding="7,4"
+                                        FontSize="11.5"
+                                        ToolTip.Tip="Toggle wireframe overlay" />
+                          <ToggleButton Content="Grid"
+                                        IsChecked="{Binding ShowMeshGrid}"
+                                        Padding="7,4"
+                                        FontSize="11.5"
+                                        ToolTip.Tip="Toggle ground grid" />
+                          <ToggleButton Content="+ Append"
+                                        IsChecked="{Binding IsMeshAppendMode}"
+                                        Padding="7,4"
+                                        FontSize="11.5"
+                                        ToolTip.Tip="When enabled, clicking another mesh adds it to the current 3D scene (Head + Body + Legs)" />
+                          <ToggleButton Content="Parts"
+                                        IsChecked="{Binding ShowScenePartsPanel}"
+                                        Padding="7,4"
+                                        FontSize="11.5"
+                                        ToolTip.Tip="Show/hide docked Scene Parts panel" />
+                          <Button Classes="ghost" Content="Reset" Click="OnResetMeshCameraClick" Padding="7,4" FontSize="11.5" ToolTip.Tip="Reset camera framing" />
+                          <Border Width="1" Height="18" Background="#243045" Margin="2,0" />
+                          <Button Classes="accent" Content="Export .glb" Click="OnExportGltfClick" Padding="9,4" />
+                          <Button Classes="subtle" Content=".psk" Click="OnExportPskClick" Padding="8,4" />
+                        </StackPanel>
+                      </Border>
+                    </Viewbox>
                   </Grid>
 
                   <!-- Docked Right Panel: Scene Parts Composer -->
@@ -686,10 +689,17 @@
                       </ScrollViewer>
 
                       <Border Grid.Row="2" Background="#0B0F16" BorderBrush="#1C2433" BorderThickness="0,1,0,0" Padding="10,8">
-                        <TextBlock Text="Tip: Enable '+ Append' or right-click any mesh → Add to 3D Scene to combine Body, Head &amp; Legs."
-                                   FontSize="10.5"
-                                   Foreground="#64748B"
-                                   TextWrapping="Wrap" />
+                        <StackPanel Spacing="6">
+                          <Grid ColumnDefinitions="*,Auto">
+                            <TextBlock Grid.Column="0" Text="EXPOSURE" FontSize="10" FontWeight="Bold" LetterSpacing="0.8" Foreground="#64748B" VerticalAlignment="Center" />
+                            <TextBlock Grid.Column="1" Text="{Binding MeshExposureLabel}" FontSize="10.5" FontWeight="SemiBold" Foreground="#38BDF8" VerticalAlignment="Center" />
+                          </Grid>
+                          <Slider Minimum="0.4" Maximum="2.0" Value="{Binding MeshExposure}" TickFrequency="0.1" />
+                          <TextBlock Text="Tip: Enable '+ Append' or right-click any mesh → Add to 3D Scene to combine Body, Head &amp; Legs."
+                                     FontSize="10"
+                                     Foreground="#64748B"
+                                     TextWrapping="Wrap" />
+                        </StackPanel>
                       </Border>
                     </Grid>
                   </Border>

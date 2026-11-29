@@ -5,6 +5,27 @@ using CommunityToolkit.Mvvm.ComponentModel;
 
 namespace PakForge.Models;
 
+public enum MeshShadingMode
+{
+    Textured,
+    Unlit,
+    Clay,
+    Wireframe,
+    Normals
+}
+
+public enum MaterialShadingProfile
+{
+    DefaultLit = 0,
+    Hair = 1,
+    SubsurfaceSkin = 2,
+    Foliage = 3,
+    Unlit = 4,
+    ClearCoat = 5
+}
+
+public sealed record MeshTextureMap(int Width, int Height, byte[] RgbaPixels);
+
 public sealed partial class SceneMeshEntry : ObservableObject
 {
     public required MeshPreviewData Mesh { get; init; }
@@ -18,25 +39,39 @@ public sealed partial class SceneMeshEntry : ObservableObject
     [ObservableProperty] private bool _isVisible = true;
 }
 
-public enum MeshShadingMode
-{
-    Textured,
-    Clay,
-    Wireframe,
-    Normals
-}
-
 public sealed class MeshMaterialData
 {
     public required int Index { get; init; }
     public required string Name { get; init; }
     public Vector4 BaseColor { get; init; } = new(0.76f, 0.80f, 0.85f, 1.0f);
-    public int TextureWidth { get; init; }
-    public int TextureHeight { get; init; }
-    public byte[]? RgbaPixels { get; init; }
+    public float Roughness { get; init; } = 0.62f;
+    public float Metallic { get; init; } = 0.0f;
+    public Vector3 EmissiveColor { get; init; } = Vector3.Zero;
+    public float AlphaCutoff { get; init; } = 0.35f;
     public bool UseAlphaCutout { get; init; }
+    public bool IsTranslucent { get; init; }
+    public MaterialShadingProfile ShadingProfile { get; init; } = MaterialShadingProfile.DefaultLit;
 
-    public bool HasTexture => RgbaPixels is { Length: > 0 } && TextureWidth > 0 && TextureHeight > 0;
+    /// <summary>
+    /// Channel indices inside OrmMap: X = AO (0..2 or -1), Y = Roughness (0..2), Z = Metallic (0..2).
+    /// </summary>
+    public Vector3 OrmChannelMap { get; init; } = new(0, 1, 2);
+
+    public MeshTextureMap? AlbedoMap { get; init; }
+    public MeshTextureMap? NormalMap { get; init; }
+    public MeshTextureMap? OrmMap { get; init; }
+    public MeshTextureMap? OcclusionMap { get; init; }
+    public MeshTextureMap? EmissiveMap { get; init; }
+    public MeshTextureMap? OpacityMap { get; init; }
+
+    public bool HasTexture => AlbedoMap != null;
+    public int LoadedMapCount =>
+        (AlbedoMap != null ? 1 : 0) +
+        (NormalMap != null ? 1 : 0) +
+        (OrmMap != null ? 1 : 0) +
+        (OcclusionMap != null ? 1 : 0) +
+        (EmissiveMap != null ? 1 : 0) +
+        (OpacityMap != null ? 1 : 0);
 }
 
 public sealed class MeshSectionData
@@ -49,16 +84,18 @@ public sealed class MeshSectionData
 
 public sealed class MeshLodData
 {
+    public const int VertexStrideFloats = 12;
+
     public required int LodIndex { get; init; }
     public required string Label { get; init; }
 
     /// <summary>
-    /// Interleaved vertex buffer: 8 floats per vertex [px, py, pz, nx, ny, nz, u, v] in right-handed Y-up space.
+    /// Interleaved vertex buffer: 12 floats per vertex [px, py, pz, nx, ny, nz, tx, ty, tz, tw, u, v] in right-handed Y-up space.
     /// </summary>
     public required float[] InterleavedVertices { get; init; }
     public required uint[] Indices { get; init; }
     public required List<MeshSectionData> Sections { get; init; }
-    public int VertexCount => InterleavedVertices.Length / 8;
+    public int VertexCount => InterleavedVertices.Length / VertexStrideFloats;
     public int TriangleCount => Indices.Length / 3;
 }
 
@@ -77,13 +114,14 @@ public sealed class MeshPreviewData
 
     public static (Vector3 Min, Vector3 Max, Vector3 Center, float Radius) ComputeBounds(float[] interleavedVertices)
     {
-        if (interleavedVertices.Length < 8)
+        const int stride = MeshLodData.VertexStrideFloats;
+        if (interleavedVertices.Length < stride)
             return (Vector3.Zero, Vector3.Zero, Vector3.Zero, 1.0f);
 
         float minX = float.MaxValue, minY = float.MaxValue, minZ = float.MaxValue;
         float maxX = float.MinValue, maxY = float.MinValue, maxZ = float.MinValue;
 
-        for (int i = 0; i + 7 < interleavedVertices.Length; i += 8)
+        for (int i = 0; i + stride - 1 < interleavedVertices.Length; i += stride)
         {
             float x = interleavedVertices[i];
             float y = interleavedVertices[i + 1];
@@ -142,5 +180,15 @@ public sealed class MeshPreviewData
         var v = new Vector3(nx, nz, ny);
         var len = v.Length();
         return len > 1e-6f ? v / len : Vector3.UnitY;
+    }
+
+    public static Vector4 UnrealTangentToOpenGl(float tx, float ty, float tz, float tw)
+    {
+        var v = new Vector3(tx, tz, ty);
+        var len = v.Length();
+        v = len > 1e-6f ? v / len : Vector3.UnitX;
+        // Swapping Y and Z flips handedness, so invert the bitangent sign W
+        float sign = tw < 0f ? 1f : -1f;
+        return new Vector4(v, sign);
     }
 }
