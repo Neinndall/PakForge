@@ -1,5 +1,18 @@
 >>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>
 
+PakForge | v1.1.0.1
+
+HOTFIX UPDATE
+This hotfix adds one-click 'Go to Folder in Explorer' navigation from Global Search and the Inspector breadcrumb strip, and fixes a layout overflow artifact when hiding the Asset List panel in Focus Mode.
+
+New Features
+  - Go to Folder in Explorer / Right-click any asset in the Asset List (or click the Inspector folder breadcrumb) to automatically expand its full directory chain in the Explorer tree, scroll directly to the folder, and list all sibling files.
+
+Bug Fixes
+  - Workspace Layout / Properly hide the Asset List panel when collapsed or in Focus Mode so the search box text no longer bleeds into the left activity rail.
+
+>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>
+
 PakForge | v1.1.0
 
 MAJOR UPDATE

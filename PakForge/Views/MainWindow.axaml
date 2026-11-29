@@ -254,9 +254,15 @@
 
           <!-- TreeView -->
           <TreeView Grid.Row="2"
+                    x:Name="ExplorerTreeView"
                     Padding="4,0"
                     ItemsSource="{Binding RootFolders}"
                     SelectedItem="{Binding SelectedFolder}">
+            <TreeView.Styles>
+              <Style Selector="TreeViewItem" x:DataType="models:FolderNode">
+                <Setter Property="IsExpanded" Value="{Binding IsExpanded, Mode=TwoWay}" />
+              </Style>
+            </TreeView.Styles>
             <TreeView.ItemTemplate>
               <TreeDataTemplate DataType="models:FolderNode" ItemsSource="{Binding Children}">
                 <Grid ColumnDefinitions="Auto,*,Auto" Margin="0,1">
@@ -283,7 +289,7 @@
       <GridSplitter Grid.Column="2" ResizeDirection="Columns" />
 
       <!-- PANE 2: ASSET LIST & INSTANT SEARCH -->
-      <Border Grid.Column="3" Background="#111722">
+      <Border Grid.Column="3" Background="#111722" IsVisible="{Binding IsAssetListVisible}">
         <Grid RowDefinitions="Auto,Auto,*">
           <!-- Search Bar -->
           <Border Grid.Row="0" Padding="10,9,10,6">
@@ -320,6 +326,7 @@
                     AutoGenerateColumns="False">
             <DataGrid.ContextMenu>
               <ContextMenu>
+                <MenuItem Header="Go to Folder in Explorer" Click="OnGoToFolderClick" />
                 <MenuItem Header="Add to 3D Scene (Meshes / Animations)" Click="OnAddAssetTo3DSceneClick" />
                 <Separator />
                 <MenuItem Header="Copy Path" Click="OnCopyPathClick" />
@@ -482,24 +489,32 @@
                 <!-- Row 1: Dedicated Breadcrumb Strip + Right-Anchored Metadata Chips (Size & Archive) -->
                 <Border Grid.Row="1" Background="#0A0E16" BorderBrush="#161E2C" BorderThickness="0,1,0,0" Padding="14,5">
                   <Grid ColumnDefinitions="*,Auto">
-                    <!-- Directory Breadcrumb -->
-                    <Grid Grid.Column="0" ColumnDefinitions="Auto,*" Margin="0,0,12,0" VerticalAlignment="Center">
-                      <Viewbox Grid.Column="0" Width="12" Height="12" Margin="0,0,6,0" VerticalAlignment="Center">
-                        <Canvas Width="24" Height="24">
-                          <Path Data="M3 6a2 2 0 0 1 2-2h4.5l2 2H19a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6z"
-                                Stroke="#475569"
-                                StrokeThickness="2"
-                                StrokeJoin="Round" />
-                        </Canvas>
-                      </Viewbox>
-                      <TextBlock Grid.Column="1"
-                                 Text="{Binding CurrentAssetBreadcrumb}"
-                                 FontSize="11"
-                                 Foreground="#64748B"
-                                 VerticalAlignment="Center"
-                                 TextTrimming="CharacterEllipsis"
-                                 ToolTip.Tip="{Binding CurrentAssetBreadcrumb}" />
-                    </Grid>
+                    <!-- Clickable Directory Breadcrumb (jumps straight to folder in Explorer) -->
+                    <Button Grid.Column="0"
+                            Classes="ghost"
+                            HorizontalAlignment="Left"
+                            Padding="4,1"
+                            Margin="-4,0,12,0"
+                            Command="{Binding GoToFolderInExplorerCommand}"
+                            CommandParameter="{Binding SelectedFile}"
+                            ToolTip.Tip="Click to open this folder in Explorer">
+                      <Grid ColumnDefinitions="Auto,*" VerticalAlignment="Center">
+                        <Viewbox Grid.Column="0" Width="12" Height="12" Margin="0,0,6,0" VerticalAlignment="Center">
+                          <Canvas Width="24" Height="24">
+                            <Path Data="M3 6a2 2 0 0 1 2-2h4.5l2 2H19a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6z"
+                                  Stroke="#64748B"
+                                  StrokeThickness="2"
+                                  StrokeJoin="Round" />
+                          </Canvas>
+                        </Viewbox>
+                        <TextBlock Grid.Column="1"
+                                   Text="{Binding CurrentAssetBreadcrumb}"
+                                   FontSize="11"
+                                   Foreground="#94A3B8"
+                                   VerticalAlignment="Center"
+                                   TextTrimming="CharacterEllipsis" />
+                      </Grid>
+                    </Button>
 
                     <!-- Metadata Chips: Size + Archive Container -->
                     <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
