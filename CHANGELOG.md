@@ -3,14 +3,14 @@
 PakForge | v1.1.0
 
 MAJOR UPDATE
-This update introduces a native GPU-accelerated 3D World, Mesh & Animation Viewer for .umap levels, StaticMesh, SkeletalMesh, and Animation assets with full PBR material rendering, real-time directional soft shadows, 3D click selection, GPU skeletal skinning, a Hierarchy & Actor Inspector panel, a docked animation timeline, and centralized glTF/GLB, ActorX PSK, and PSA export.
+This update introduces a native GPU-accelerated 3D World, Mesh & Animation Viewer for .umap levels, StaticMesh, SkeletalMesh, and Animation assets with full PBR material rendering, real-time directional soft shadows, 3D click selection, GPU skeletal skinning, a searchable Scene Hierarchy panel, a docked animation timeline, and centralized glTF/GLB, ActorX PSK, and PSA export.
 
 New Features
   - 3D World Viewer (.umap) / Open Unreal .umap levels directly in the 3D viewport with full actor placement, attachment hierarchies, instanced foliage/props, per-component material overrides, shared mesh/texture deduplication, and automatic framing on the main playable area.
   - 3D Mesh Viewer / Add a contextual GPU-accelerated 3D Mesh tab for StaticMesh and SkeletalMesh assets with smooth 60 FPS WASD/QE free-fly navigation, free-look in worlds, orbit/pan/zoom on models, and double-click camera reset.
   - Real-Time Soft Shadows & Scene Lights / Render 3072x3072 directional shadow maps with 5x5 PCF soft filtering across worlds, static meshes, and animated characters, plus real .umap PointLight, SpotLight, and DirectionalLight illumination with dedicated Shadows and Scene Lights toggles in the studio dock.
-  - 3D Viewport Picking & Selection Highlight / Click any actor or mesh directly in the 3D viewport to select it with a crisp orange Fresnel highlight and synchronize with the Hierarchy and Actor Inspector.
-  - Hierarchy & Actor Inspector / Upgrade the right-side 3D panel into a searchable Hierarchy with semantic mesh icons, eye visibility toggles, and a live Inspector showing actor name, mesh asset, world coordinates (X/Y/Z), geometry/PBR metrics, and one-click camera Focus.
+  - 3D Viewport Picking & Selection Highlight / Click any actor or mesh directly in the 3D viewport to select it with a crisp orange Fresnel highlight and automatically scroll to it in the Scene Hierarchy.
+  - Scene Hierarchy / Upgrade the right-side 3D panel into a full-height virtualized Hierarchy with an icon-badged live search filter, semantic mesh icons, eye visibility toggles, and per-part hover metrics.
   - 3D Skeletal Animations / Play AnimSequence, AnimMontage, and AnimComposite assets directly on loaded characters with real-time GPU skinning, synchronized multi-part bone animation (Head, Body, Legs, Accessories), and bundled native ACL decompression support.
   - Docked Animation Timeline / Add a full-width edge-to-edge bottom timeline bar with transport controls (first frame, step -1/+1 frame, Play/Pause, Loop), precision frame scrubber, monospace timecode readout, playback speed selector (0.25x-2.0x), and instant Bind Pose reset.
   - Animation Queue / Add a dedicated Animations list inside the right-side Scene Composer panel with active playback highlighting to queue and switch between multiple animations in one click.

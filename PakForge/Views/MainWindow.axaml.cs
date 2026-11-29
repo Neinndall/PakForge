@@ -23,7 +23,13 @@ public partial class MainWindow : Window
         SetupJsonEditor();
         MeshViewport.ActorPicked += entry =>
         {
-            Dispatcher.UIThread.Post(() => Vm?.SelectSceneEntryCommand.Execute(entry));
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (Vm == null) return;
+                Vm.SelectSceneEntryCommand.Execute(entry);
+                if (entry != null)
+                    HierarchyListBox?.ScrollIntoView(entry);
+            });
         };
         DataContextChanged += OnDataContextChanged;
     }

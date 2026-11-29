@@ -850,197 +850,180 @@
                           <TextBox Text="{Binding HierarchySearchQuery}"
                                    Watermark="Filter actors..."
                                    FontSize="11.5"
-                                   Padding="8,4" />
+                                   MinHeight="28"
+                                   VerticalContentAlignment="Center"
+                                   Padding="6,4">
+                            <TextBox.InnerLeftContent>
+                              <Viewbox Width="12" Height="12" Margin="9,0,2,0" VerticalAlignment="Center">
+                                <Canvas Width="24" Height="24">
+                                  <Path Data="M11 19A8 8 0 1 0 11 3A8 8 0 1 0 11 19ZM21 21L16.65 16.65"
+                                        Stroke="#64748B"
+                                        StrokeThickness="2.1"
+                                        StrokeLineCap="Round"
+                                        StrokeJoin="Round" />
+                                </Canvas>
+                              </Viewbox>
+                            </TextBox.InnerLeftContent>
+                          </TextBox>
                         </Border>
 
-                        <!-- Row 2: Compact Hierarchy List + Queued Animations -->
-                        <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
-                          <StackPanel>
-                            <ItemsControl ItemsSource="{Binding FilteredSceneMeshes}" Margin="5,5">
+                        <!-- Row 2: Virtualized Hierarchy List with auto-scroll on 3D pick -->
+                        <ListBox Grid.Row="2"
+                                 x:Name="HierarchyListBox"
+                                 ItemsSource="{Binding FilteredSceneMeshes}"
+                                 SelectedItem="{Binding SelectedSceneEntry, Mode=TwoWay}"
+                                 Background="Transparent"
+                                 BorderThickness="0"
+                                 Padding="5,5">
+                          <ListBox.Styles>
+                            <Style Selector="ListBoxItem">
+                              <Setter Property="Padding" Value="0" />
+                              <Setter Property="Margin" Value="0,0,0,2" />
+                              <Setter Property="Background" Value="Transparent" />
+                              <Setter Property="CornerRadius" Value="5" />
+                            </Style>
+                            <Style Selector="ListBoxItem:pointerover /template/ ContentPresenter">
+                              <Setter Property="Background" Value="Transparent" />
+                            </Style>
+                            <Style Selector="ListBoxItem:selected /template/ ContentPresenter">
+                              <Setter Property="Background" Value="Transparent" />
+                            </Style>
+                          </ListBox.Styles>
+                          <ListBox.ItemTemplate>
+                            <DataTemplate DataType="models:SceneMeshEntry">
+                              <Border Background="{Binding RowBackground}"
+                                      BorderBrush="{Binding RowBorderBrush}"
+                                      BorderThickness="1"
+                                      CornerRadius="5"
+                                      Padding="5,3.5"
+                                      Opacity="{Binding RowOpacity}"
+                                      ToolTip.Tip="{Binding SummaryText}">
+                                <Grid ColumnDefinitions="Auto,*,Auto,Auto">
+                                  <!-- Semantic 3D Mesh Cube Icon -->
+                                  <Viewbox Grid.Column="0" Width="12" Height="12" Margin="2,0,6,0" VerticalAlignment="Center">
+                                    <Canvas Width="24" Height="24">
+                                      <Path Data="M12 2L3 7V17L12 22L21 17V7L12 2ZM3 7L12 12L21 7M12 12V22"
+                                            Stroke="#38BDF8"
+                                            StrokeThickness="1.9"
+                                            StrokeLineCap="Round"
+                                            StrokeJoin="Round" />
+                                    </Canvas>
+                                  </Viewbox>
+
+                                  <!-- Actor Name -->
+                                  <TextBlock Grid.Column="1"
+                                             Text="{Binding Name}"
+                                             FontSize="11.5"
+                                             Foreground="#E2E8F0"
+                                             VerticalAlignment="Center"
+                                             TextTrimming="CharacterEllipsis" />
+
+                                  <!-- Eye Visibility Toggle -->
+                                  <Button Grid.Column="2"
+                                          Classes="ghost"
+                                          Width="22" Height="22" Padding="0"
+                                          HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                                          ToolTip.Tip="Toggle visibility"
+                                          Command="{Binding $parent[Window].DataContext.ToggleSceneEntryVisibilityCommand}"
+                                          CommandParameter="{Binding}">
+                                    <Viewbox Width="12" Height="12">
+                                      <Canvas Width="24" Height="24">
+                                        <Path Data="M2 12C4.5 7 8 5 12 5C16 5 19.5 7 22 12C19.5 17 16 19 12 19C8 19 4.5 17 2 12Z"
+                                              Stroke="{Binding EyeColor}"
+                                              StrokeThickness="2"
+                                              StrokeJoin="Round" />
+                                        <Ellipse Width="6" Height="6" Canvas.Left="9" Canvas.Top="9" Fill="{Binding EyeColor}" />
+                                      </Canvas>
+                                    </Viewbox>
+                                  </Button>
+
+                                  <!-- Remove Part -->
+                                  <Button Grid.Column="3"
+                                          Classes="ghost"
+                                          Content="✕"
+                                          FontSize="9.5"
+                                          Width="20" Height="20" Padding="0"
+                                          HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                                          ToolTip.Tip="Remove from scene"
+                                          Command="{Binding $parent[Window].DataContext.RemoveScenePartCommand}"
+                                          CommandParameter="{Binding}" />
+                                </Grid>
+                              </Border>
+                            </DataTemplate>
+                          </ListBox.ItemTemplate>
+                        </ListBox>
+
+                        <!-- Row 3: Queued Animations Section (only when animations are loaded) -->
+                        <StackPanel Grid.Row="3" IsVisible="{Binding HasSceneAnimations}">
+                          <Border Background="#0B0F16" BorderBrush="#1C2433" BorderThickness="0,1,0,1" Padding="10,6">
+                            <Grid ColumnDefinitions="*,Auto">
+                              <TextBlock Grid.Column="0"
+                                         Text="{Binding SceneAnimationsHeader}"
+                                         FontSize="10"
+                                         FontWeight="Bold"
+                                         LetterSpacing="0.8"
+                                         Foreground="#C084FC"
+                                         VerticalAlignment="Center" />
+                              <Button Grid.Column="1"
+                                      Classes="ghost"
+                                      Content="Clear"
+                                      Command="{Binding ClearSceneAnimationsCommand}"
+                                      FontSize="10"
+                                      Padding="5,1.5" />
+                            </Grid>
+                          </Border>
+                          <ScrollViewer MaxHeight="180" VerticalScrollBarVisibility="Auto">
+                            <ItemsControl ItemsSource="{Binding SceneAnimations}" Margin="6,6">
                               <ItemsControl.ItemTemplate>
-                                <DataTemplate DataType="models:SceneMeshEntry">
+                                <DataTemplate DataType="models:SceneAnimationEntry">
                                   <Border Background="{Binding RowBackground}"
                                           BorderBrush="{Binding RowBorderBrush}"
                                           BorderThickness="1"
-                                          CornerRadius="5"
-                                          Padding="5,3.5"
-                                          Margin="0,0,0,2"
-                                          Opacity="{Binding RowOpacity}">
-                                    <Grid ColumnDefinitions="Auto,*,Auto,Auto">
-                                      <!-- Semantic 3D Mesh Cube Icon -->
-                                      <Viewbox Grid.Column="0" Width="12" Height="12" Margin="2,0,6,0" VerticalAlignment="Center">
-                                        <Canvas Width="24" Height="24">
-                                          <Path Data="M12 2L3 7V17L12 22L21 17V7L12 2ZM3 7L12 12L21 7M12 12V22"
-                                                Stroke="#38BDF8"
-                                                StrokeThickness="1.9"
-                                                StrokeLineCap="Round"
-                                                StrokeJoin="Round" />
-                                        </Canvas>
-                                      </Viewbox>
-
-                                      <!-- Clickable Actor Name -->
+                                          CornerRadius="6"
+                                          Padding="6,5"
+                                          Margin="0,0,0,5">
+                                    <Grid ColumnDefinitions="Auto,*,Auto">
+                                      <TextBlock Grid.Column="0"
+                                                 Text="{Binding IndicatorText}"
+                                                 Foreground="{Binding IndicatorColor}"
+                                                 FontSize="10"
+                                                 VerticalAlignment="Center"
+                                                 Margin="3,0,5,0" />
                                       <Button Grid.Column="1"
                                               Classes="ghost"
                                               HorizontalAlignment="Stretch"
                                               HorizontalContentAlignment="Left"
-                                              Padding="2,1"
-                                              Command="{Binding $parent[Window].DataContext.SelectSceneEntryCommand}"
-                                              CommandParameter="{Binding}"
-                                              ToolTip.Tip="{Binding Id}">
-                                        <TextBlock Text="{Binding Name}"
-                                                   FontSize="11.5"
-                                                   Foreground="#E2E8F0"
-                                                   TextTrimming="CharacterEllipsis" />
+                                              Padding="3,2"
+                                              Command="{Binding $parent[Window].DataContext.SelectSceneAnimationCommand}"
+                                              CommandParameter="{Binding}">
+                                        <StackPanel Spacing="1">
+                                          <TextBlock Text="{Binding Name}"
+                                                     FontSize="11"
+                                                     FontWeight="SemiBold"
+                                                     Foreground="{Binding TitleForeground}"
+                                                     TextTrimming="CharacterEllipsis"
+                                                     ToolTip.Tip="{Binding Id}" />
+                                          <TextBlock Text="{Binding SummaryText}"
+                                                     FontSize="9.5"
+                                                     Foreground="#94A3B8" />
+                                        </StackPanel>
                                       </Button>
-
-                                      <!-- Eye Visibility Toggle -->
                                       <Button Grid.Column="2"
                                               Classes="ghost"
-                                              Width="22" Height="22" Padding="0"
-                                              HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
-                                              ToolTip.Tip="Toggle visibility"
-                                              Command="{Binding $parent[Window].DataContext.ToggleSceneEntryVisibilityCommand}"
-                                              CommandParameter="{Binding}">
-                                        <Viewbox Width="12" Height="12">
-                                          <Canvas Width="24" Height="24">
-                                            <Path Data="M2 12C4.5 7 8 5 12 5C16 5 19.5 7 22 12C19.5 17 16 19 12 19C8 19 4.5 17 2 12Z"
-                                                  Stroke="{Binding EyeColor}"
-                                                  StrokeThickness="2"
-                                                  StrokeJoin="Round" />
-                                            <Ellipse Width="6" Height="6" Canvas.Left="9" Canvas.Top="9" Fill="{Binding EyeColor}" />
-                                          </Canvas>
-                                        </Viewbox>
-                                      </Button>
-
-                                      <!-- Remove Part -->
-                                      <Button Grid.Column="3"
-                                              Classes="ghost"
                                               Content="✕"
-                                              FontSize="9.5"
-                                              Width="20" Height="20" Padding="0"
-                                              HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
-                                              ToolTip.Tip="Remove from scene"
-                                              Command="{Binding $parent[Window].DataContext.RemoveScenePartCommand}"
+                                              FontSize="10"
+                                              Padding="5,2"
+                                              VerticalAlignment="Center"
+                                              ToolTip.Tip="Remove animation"
+                                              Command="{Binding $parent[Window].DataContext.RemoveSceneAnimationCommand}"
                                               CommandParameter="{Binding}" />
                                     </Grid>
                                   </Border>
                                 </DataTemplate>
                               </ItemsControl.ItemTemplate>
                             </ItemsControl>
-
-                            <!-- Queued Animations Section -->
-                            <StackPanel IsVisible="{Binding HasSceneAnimations}" Margin="0,4,0,0">
-                              <Border Background="#0B0F16" BorderBrush="#1C2433" BorderThickness="0,1,0,1" Padding="10,6">
-                                <Grid ColumnDefinitions="*,Auto">
-                                  <TextBlock Grid.Column="0"
-                                             Text="{Binding SceneAnimationsHeader}"
-                                             FontSize="10"
-                                             FontWeight="Bold"
-                                             LetterSpacing="0.8"
-                                             Foreground="#C084FC"
-                                             VerticalAlignment="Center" />
-                                  <Button Grid.Column="1"
-                                          Classes="ghost"
-                                          Content="Clear"
-                                          Command="{Binding ClearSceneAnimationsCommand}"
-                                          FontSize="10"
-                                          Padding="5,1.5" />
-                                </Grid>
-                              </Border>
-                              <ItemsControl ItemsSource="{Binding SceneAnimations}" Margin="6,6">
-                                <ItemsControl.ItemTemplate>
-                                  <DataTemplate DataType="models:SceneAnimationEntry">
-                                    <Border Background="{Binding RowBackground}"
-                                            BorderBrush="{Binding RowBorderBrush}"
-                                            BorderThickness="1"
-                                            CornerRadius="6"
-                                            Padding="6,5"
-                                            Margin="0,0,0,5">
-                                      <Grid ColumnDefinitions="Auto,*,Auto">
-                                        <TextBlock Grid.Column="0"
-                                                   Text="{Binding IndicatorText}"
-                                                   Foreground="{Binding IndicatorColor}"
-                                                   FontSize="10"
-                                                   VerticalAlignment="Center"
-                                                   Margin="3,0,5,0" />
-                                        <Button Grid.Column="1"
-                                                Classes="ghost"
-                                                HorizontalAlignment="Stretch"
-                                                HorizontalContentAlignment="Left"
-                                                Padding="3,2"
-                                                Command="{Binding $parent[Window].DataContext.SelectSceneAnimationCommand}"
-                                                CommandParameter="{Binding}">
-                                          <StackPanel Spacing="1">
-                                            <TextBlock Text="{Binding Name}"
-                                                       FontSize="11"
-                                                       FontWeight="SemiBold"
-                                                       Foreground="{Binding TitleForeground}"
-                                                       TextTrimming="CharacterEllipsis"
-                                                       ToolTip.Tip="{Binding Id}" />
-                                            <TextBlock Text="{Binding SummaryText}"
-                                                       FontSize="9.5"
-                                                       Foreground="#94A3B8" />
-                                          </StackPanel>
-                                        </Button>
-                                        <Button Grid.Column="2"
-                                                Classes="ghost"
-                                                Content="✕"
-                                                FontSize="10"
-                                                Padding="5,2"
-                                                VerticalAlignment="Center"
-                                                ToolTip.Tip="Remove animation"
-                                                Command="{Binding $parent[Window].DataContext.RemoveSceneAnimationCommand}"
-                                                CommandParameter="{Binding}" />
-                                      </Grid>
-                                    </Border>
-                                  </DataTemplate>
-                                </ItemsControl.ItemTemplate>
-                              </ItemsControl>
-                            </StackPanel>
-                          </StackPanel>
-                        </ScrollViewer>
-
-                        <!-- Row 3: Actor Inspector Panel -->
-                        <Border Grid.Row="3" Background="#0A0E16" BorderBrush="#1C2433" BorderThickness="0,1,0,0" Padding="10,8">
-                          <StackPanel Spacing="6">
-                            <Grid ColumnDefinitions="*,Auto">
-                              <TextBlock Grid.Column="0" Text="INSPECTOR" FontSize="10" FontWeight="Bold" LetterSpacing="0.8" Foreground="#94A3B8" VerticalAlignment="Center" />
-                              <Button Grid.Column="1"
-                                      Classes="subtle"
-                                      Content="Focus"
-                                      Command="{Binding FocusSelectedSceneEntryCommand}"
-                                      IsVisible="{Binding HasSelectedSceneEntry}"
-                                      FontSize="10"
-                                      Padding="7,2"
-                                      ToolTip.Tip="Focus camera on selected actor" />
-                            </Grid>
-
-                            <TextBlock Text="Select an actor in the hierarchy to inspect transform and materials."
-                                       FontSize="10.5"
-                                       Foreground="#475569"
-                                       TextWrapping="Wrap"
-                                       IsVisible="{Binding !HasSelectedSceneEntry}" />
-
-                            <StackPanel Spacing="4" IsVisible="{Binding HasSelectedSceneEntry}">
-                              <TextBlock Text="{Binding SelectedSceneEntry.Name}"
-                                         FontSize="12"
-                                         FontWeight="SemiBold"
-                                         Foreground="#F8FAFC"
-                                         TextTrimming="CharacterEllipsis" />
-                              <TextBlock Text="{Binding SelectedSceneEntry.Mesh.Name}"
-                                         FontSize="10.5"
-                                         Foreground="#38BDF8"
-                                         TextTrimming="CharacterEllipsis" />
-                              <TextBlock Text="{Binding SelectedSceneEntry.PositionText}"
-                                         FontFamily="Cascadia Mono, Consolas, monospace"
-                                         FontSize="10"
-                                         Foreground="#94A3B8" />
-                              <TextBlock Text="{Binding SelectedSceneEntry.GeometryDetailsText}"
-                                         FontSize="10"
-                                         Foreground="#64748B" />
-                            </StackPanel>
-                          </StackPanel>
-                        </Border>
+                          </ScrollViewer>
+                        </StackPanel>
 
                         <!-- Row 4: Studio Exposure -->
                         <Border Grid.Row="4" Background="#0B0F16" BorderBrush="#1C2433" BorderThickness="0,1,0,0" Padding="10,7">
