@@ -71,21 +71,40 @@ public partial class MainWindow : Window
 
         Vm.PropertyChanged += (_, args) =>
         {
-            if (args.PropertyName == nameof(MainWindowViewModel.HasSelectedAsset))
+            if (args.PropertyName is nameof(MainWindowViewModel.HasSelectedAsset)
+                or nameof(MainWindowViewModel.ShowExplorerPanel)
+                or nameof(MainWindowViewModel.ShowAssetListPanel))
             {
-                Dispatcher.UIThread.Post(() => UpdateInspectorColumnLayout(Vm.HasSelectedAsset));
+                Dispatcher.UIThread.Post(UpdateWorkbenchLayout);
             }
         };
-        UpdateInspectorColumnLayout(Vm.HasSelectedAsset);
+        UpdateWorkbenchLayout();
     }
 
-    private void UpdateInspectorColumnLayout(bool showInspector)
+    private void UpdateWorkbenchLayout()
     {
-        if (WorkbenchGrid.ColumnDefinitions.Count < 6) return;
+        if (WorkbenchGrid.ColumnDefinitions.Count < 6 || Vm == null) return;
+
+        bool showInspector = Vm.HasSelectedAsset;
+        bool showExplorer = Vm.ShowExplorerPanel;
+        bool showAssetList = !showInspector || Vm.ShowAssetListPanel;
+
+        WorkbenchGrid.ColumnDefinitions[1].Width = showExplorer
+            ? new GridLength(245, GridUnitType.Pixel)
+            : new GridLength(0, GridUnitType.Pixel);
+
+        WorkbenchGrid.ColumnDefinitions[2].Width = showExplorer && (showAssetList || showInspector)
+            ? new GridLength(1, GridUnitType.Pixel)
+            : new GridLength(0, GridUnitType.Pixel);
+
         if (showInspector)
         {
-            WorkbenchGrid.ColumnDefinitions[3].Width = new GridLength(390, GridUnitType.Pixel);
-            WorkbenchGrid.ColumnDefinitions[4].Width = new GridLength(1, GridUnitType.Pixel);
+            WorkbenchGrid.ColumnDefinitions[3].Width = showAssetList
+                ? new GridLength(390, GridUnitType.Pixel)
+                : new GridLength(0, GridUnitType.Pixel);
+            WorkbenchGrid.ColumnDefinitions[4].Width = showAssetList
+                ? new GridLength(1, GridUnitType.Pixel)
+                : new GridLength(0, GridUnitType.Pixel);
             WorkbenchGrid.ColumnDefinitions[5].Width = new GridLength(1, GridUnitType.Star);
         }
         else

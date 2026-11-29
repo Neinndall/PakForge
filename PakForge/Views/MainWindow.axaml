@@ -59,6 +59,10 @@
           </MenuItem>
 
           <MenuItem Header="_View">
+            <MenuItem Header="Explorer Sidebar" ToggleType="CheckBox" IsChecked="{Binding ShowExplorerPanel, Mode=TwoWay}" />
+            <MenuItem Header="Asset List Panel" ToggleType="CheckBox" IsChecked="{Binding ShowAssetListPanel, Mode=TwoWay}" IsEnabled="{Binding HasSelectedAsset}" />
+            <MenuItem Header="Expand Inspector (Focus Mode)" ToggleType="CheckBox" IsChecked="{Binding IsInspectorExpanded, Mode=TwoWay}" IsEnabled="{Binding HasSelectedAsset}" />
+            <Separator />
             <MenuItem Header="Filter Mode: All Files" Command="{Binding SetDeltaModeCommand}" CommandParameter="All" />
             <MenuItem Header="Filter Mode: New + Modified" Command="{Binding SetDeltaModeCommand}" CommandParameter="New + Mod" IsEnabled="{Binding HasActiveComparison}" />
             <MenuItem Header="Filter Mode: New Only" Command="{Binding SetDeltaModeCommand}" CommandParameter="New" IsEnabled="{Binding HasActiveComparison}" />
@@ -231,7 +235,7 @@
       </Border>
 
       <!-- PANE 1: VIRTUAL DIRECTORY TREE -->
-      <Border Grid.Column="1" Background="#0E131B">
+      <Border Grid.Column="1" Background="#0E131B" IsVisible="{Binding ShowExplorerPanel}">
         <Grid RowDefinitions="Auto,Auto,*,Auto">
           <!-- Section Header -->
           <Border Grid.Row="0" Padding="12,9,10,6">
@@ -452,6 +456,20 @@
                         </Button>
                       </StackPanel>
                     </Border>
+                    <ToggleButton IsChecked="{Binding IsInspectorExpanded}"
+                                  Width="28" Height="26" Padding="0"
+                                  HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                                  ToolTip.Tip="Expand / Restore Viewer (Hide Explorer &amp; Asset List)">
+                      <Viewbox Width="13" Height="13">
+                        <Canvas Width="24" Height="24">
+                          <Path Data="M15 3H21V9M9 21H3V15M21 3L14 10M3 21L10 14"
+                                Stroke="{Binding $parent[ToggleButton].Foreground}"
+                                StrokeThickness="2"
+                                StrokeLineCap="Round"
+                                StrokeJoin="Round" />
+                        </Canvas>
+                      </Viewbox>
+                    </ToggleButton>
                     <Button Classes="ghost"
                             Content="✕"
                             Command="{Binding CloseInspectorCommand}"

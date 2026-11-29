@@ -258,7 +258,54 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     [ObservableProperty] private string _statusText = "Ready — Create or select a Game Profile to mount .pak / .utoc archives.";
     [ObservableProperty] private string _workspaceStats = "0 archives | 0 files";
     [ObservableProperty] private bool _showLogDrawer;
+    [ObservableProperty] private bool _showExplorerPanel = true;
+    [ObservableProperty] private bool _showAssetListPanel = true;
+    [ObservableProperty] private bool _isInspectorExpanded;
+    private bool _preExpandExplorer = true;
+    private bool _preExpandAssetList = true;
+    private bool _suppressExpandSync;
     public ObservableCollection<string> ActivityLogs { get; } = [];
+
+    partial void OnIsInspectorExpandedChanged(bool value)
+    {
+        if (_suppressExpandSync) return;
+        _suppressExpandSync = true;
+        try
+        {
+            if (value)
+            {
+                _preExpandExplorer = ShowExplorerPanel;
+                _preExpandAssetList = ShowAssetListPanel;
+                ShowExplorerPanel = false;
+                ShowAssetListPanel = false;
+            }
+            else
+            {
+                ShowExplorerPanel = _preExpandExplorer || !_preExpandAssetList;
+                ShowAssetListPanel = _preExpandAssetList || !_preExpandExplorer;
+            }
+        }
+        finally
+        {
+            _suppressExpandSync = false;
+        }
+    }
+
+    partial void OnShowExplorerPanelChanged(bool value)
+    {
+        if (_suppressExpandSync) return;
+        _suppressExpandSync = true;
+        IsInspectorExpanded = !ShowExplorerPanel && !ShowAssetListPanel && HasSelectedAsset;
+        _suppressExpandSync = false;
+    }
+
+    partial void OnShowAssetListPanelChanged(bool value)
+    {
+        if (_suppressExpandSync) return;
+        _suppressExpandSync = true;
+        IsInspectorExpanded = !ShowExplorerPanel && !ShowAssetListPanel && HasSelectedAsset;
+        _suppressExpandSync = false;
+    }
 
     public MainWindowViewModel()
     {
@@ -942,6 +989,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private void CloseInspector()
     {
+        if (IsInspectorExpanded)
+            IsInspectorExpanded = false;
         SelectedFile = null;
         HasSelectedAsset = false;
     }
