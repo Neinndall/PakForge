@@ -120,4 +120,5 @@ public sealed class FolderNode
     public string CountLabel => FileCount > 0 ? $"{FileCount:N0}" : string.Empty;
     public string FolderIconColor => IsRoot ? "#38BDF8" : "#F59E0B";
     public Geometry FolderIconGeometry => IsRoot ? IconCatalog.Cube : IconCatalog.Folder;
+    public IImage FolderIcon => IconCatalog.GetFolderIcon(Name, IsRoot);
 }

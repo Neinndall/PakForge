@@ -21,6 +21,16 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         SetupJsonEditor();
+        MeshViewport.ActorPicked += entry =>
+        {
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (Vm == null) return;
+                Vm.SelectSceneEntryCommand.Execute(entry);
+                if (entry != null)
+                    HierarchyListBox?.ScrollIntoView(entry);
+            });
+        };
         DataContextChanged += OnDataContextChanged;
     }
 
@@ -54,23 +64,47 @@ public partial class MainWindow : Window
             Dispatcher.UIThread.Post(() => BindStructuredTable(table));
         };
 
+        Vm.FocusSceneEntryRequested += entry =>
+        {
+            Dispatcher.UIThread.Post(() => MeshViewport?.FocusOnEntry(entry));
+        };
+
         Vm.PropertyChanged += (_, args) =>
         {
-            if (args.PropertyName == nameof(MainWindowViewModel.HasSelectedAsset))
+            if (args.PropertyName is nameof(MainWindowViewModel.HasSelectedAsset)
+                or nameof(MainWindowViewModel.ShowExplorerPanel)
+                or nameof(MainWindowViewModel.ShowAssetListPanel))
             {
-                Dispatcher.UIThread.Post(() => UpdateInspectorColumnLayout(Vm.HasSelectedAsset));
+                Dispatcher.UIThread.Post(UpdateWorkbenchLayout);
             }
         };
-        UpdateInspectorColumnLayout(Vm.HasSelectedAsset);
+        UpdateWorkbenchLayout();
     }
 
-    private void UpdateInspectorColumnLayout(bool showInspector)
+    private void UpdateWorkbenchLayout()
     {
-        if (WorkbenchGrid.ColumnDefinitions.Count < 6) return;
+        if (WorkbenchGrid.ColumnDefinitions.Count < 6 || Vm == null) return;
+
+        bool showInspector = Vm.HasSelectedAsset;
+        bool showExplorer = Vm.ShowExplorerPanel;
+        bool showAssetList = !showInspector || Vm.ShowAssetListPanel;
+
+        WorkbenchGrid.ColumnDefinitions[1].Width = showExplorer
+            ? new GridLength(245, GridUnitType.Pixel)
+            : new GridLength(0, GridUnitType.Pixel);
+
+        WorkbenchGrid.ColumnDefinitions[2].Width = showExplorer && (showAssetList || showInspector)
+            ? new GridLength(1, GridUnitType.Pixel)
+            : new GridLength(0, GridUnitType.Pixel);
+
         if (showInspector)
         {
-            WorkbenchGrid.ColumnDefinitions[3].Width = new GridLength(390, GridUnitType.Pixel);
-            WorkbenchGrid.ColumnDefinitions[4].Width = new GridLength(1, GridUnitType.Pixel);
+            WorkbenchGrid.ColumnDefinitions[3].Width = showAssetList
+                ? new GridLength(390, GridUnitType.Pixel)
+                : new GridLength(0, GridUnitType.Pixel);
+            WorkbenchGrid.ColumnDefinitions[4].Width = showAssetList
+                ? new GridLength(1, GridUnitType.Pixel)
+                : new GridLength(0, GridUnitType.Pixel);
             WorkbenchGrid.ColumnDefinitions[5].Width = new GridLength(1, GridUnitType.Star);
         }
         else
@@ -201,6 +235,87 @@ public partial class MainWindow : Window
         var path = file?.TryGetLocalPath();
         if (!string.IsNullOrEmpty(path))
             await Vm.ExportCurrentTextureAsync(path, asDds: true);
+    }
+
+    private void OnResetMeshCameraClick(object? sender, RoutedEventArgs e)
+    {
+        MeshViewport.ResetCamera();
+    }
+
+    private async void OnAddAssetTo3DSceneClick(object? sender, RoutedEventArgs e)
+    {
+        if (Vm == null) return;
+        var selected = AssetDataGrid?.SelectedItems?.OfType<VirtualFileItem>().ToList();
+        if (selected is { Count: > 0 })
+        {
+            await Vm.AppendAssetsToSceneAsync(selected);
+        }
+        else if (Vm.SelectedFile != null)
+        {
+            await Vm.AppendAssetsToSceneAsync([Vm.SelectedFile]);
+        }
+    }
+
+    private async void OnExportPsaClick(object? sender, RoutedEventArgs e)
+    {
+        if (Vm?.ActiveAnimation == null) return;
+        var suggested = System.IO.Path.ChangeExtension(Vm.ActiveAnimation.Name, ".psa");
+        var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        {
+            Title = "Export Animation as ActorX (.psa)",
+            SuggestedFileName = suggested,
+            DefaultExtension = "psa",
+            FileTypeChoices =
+            [
+                new FilePickerFileType("ActorX Animation (.psa)") { Patterns = ["*.psa"] }
+            ]
+        });
+
+        var path = file?.TryGetLocalPath();
+        if (!string.IsNullOrEmpty(path))
+            await Vm.ExportCurrentAnimationAsync(path);
+    }
+
+    private async void OnExportGltfClick(object? sender, RoutedEventArgs e)
+    {
+        if (Vm?.CurrentMeshData == null) return;
+        var suggested = System.IO.Path.ChangeExtension(Vm.SelectedFile?.Name ?? Vm.CurrentMeshData.Name, ".glb");
+        var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        {
+            Title = "Export 3D Mesh as glTF / GLB",
+            SuggestedFileName = suggested,
+            DefaultExtension = "glb",
+            FileTypeChoices =
+            [
+                new FilePickerFileType("glTF Binary (.glb)") { Patterns = ["*.glb"] },
+                new FilePickerFileType("glTF (.gltf)") { Patterns = ["*.gltf"] }
+            ]
+        });
+
+        var path = file?.TryGetLocalPath();
+        if (!string.IsNullOrEmpty(path))
+            await Vm.ExportCurrentMeshAsync(path, asPsk: false);
+    }
+
+    private async void OnExportPskClick(object? sender, RoutedEventArgs e)
+    {
+        if (Vm?.CurrentMeshData == null) return;
+        var defaultExt = Vm.CurrentMeshData.MeshKind == "SkeletalMesh" ? "psk" : "pskx";
+        var suggested = System.IO.Path.ChangeExtension(Vm.SelectedFile?.Name ?? Vm.CurrentMeshData.Name, "." + defaultExt);
+        var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        {
+            Title = "Export 3D Mesh as ActorX (.psk / .pskx)",
+            SuggestedFileName = suggested,
+            DefaultExtension = defaultExt,
+            FileTypeChoices =
+            [
+                new FilePickerFileType("ActorX Mesh (.psk, .pskx)") { Patterns = ["*.psk", "*.pskx"] }
+            ]
+        });
+
+        var path = file?.TryGetLocalPath();
+        if (!string.IsNullOrEmpty(path))
+            await Vm.ExportCurrentMeshAsync(path, asPsk: true);
     }
 
     private async void OnExportCsvClick(object? sender, RoutedEventArgs e)

@@ -1,6 +1,9 @@
 <Styles xmlns="https://github.com/avaloniaui"
-        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:converters="using:Avalonia.Controls.Converters">
   <Styles.Resources>
+    <converters:MarginMultiplierConverter x:Key="TreeItemIndentConverter" Indent="14" Left="True" />
+
     <!-- Luxury Obsidian / UE5 IDE Palette -->
     <Color x:Key="BgDeepColor">#090C11</Color>
     <Color x:Key="BgRailColor">#0B0F15</Color>
@@ -197,10 +200,87 @@
     <Setter Property="Fill" Value="#16324F" />
   </Style>
 
-  <!-- Crisp TreeView -->
+  <!-- Crisp Self-Contained TreeView (no FluentTheme chevron padding or rotation conflicts) -->
   <Style Selector="TreeViewItem">
     <Setter Property="FontSize" Value="12" />
-    <Setter Property="MinHeight" Value="25" />
-    <Setter Property="Padding" Value="2,1" />
+    <Setter Property="MinHeight" Value="24" />
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="Foreground" Value="#E2E8F0" />
+    <Setter Property="Template">
+      <ControlTemplate TargetType="TreeViewItem">
+        <StackPanel>
+          <Border x:Name="PART_LayoutRoot"
+                  Background="{TemplateBinding Background}"
+                  BorderBrush="{TemplateBinding BorderBrush}"
+                  BorderThickness="{TemplateBinding BorderThickness}"
+                  CornerRadius="4"
+                  MinHeight="{TemplateBinding MinHeight}"
+                  TemplatedControl.IsTemplateFocusTarget="True">
+            <Grid x:Name="PART_Header"
+                  ColumnDefinitions="20,*"
+                  Margin="{TemplateBinding Level, Mode=OneWay, Converter={StaticResource TreeItemIndentConverter}}">
+              <ToggleButton x:Name="PART_ExpandCollapseChevron"
+                            Grid.Column="0"
+                            Focusable="False"
+                            IsChecked="{TemplateBinding IsExpanded, Mode=TwoWay}"
+                            Width="16"
+                            Height="16"
+                            Margin="2,0,2,0"
+                            Padding="0"
+                            Background="Transparent"
+                            BorderThickness="0"
+                            Cursor="Hand"
+                            VerticalAlignment="Center">
+                <ToggleButton.Template>
+                  <ControlTemplate TargetType="ToggleButton">
+                    <Border Width="16" Height="16" Background="Transparent">
+                      <Canvas Width="16" Height="16">
+                        <Path x:Name="ChevronCollapsed"
+                              Data="M6.2,4.5 L9.8,8 L6.2,11.5"
+                              Stroke="#64748B"
+                              StrokeThickness="1.4"
+                              StrokeLineCap="Round"
+                              StrokeJoin="Round"
+                              IsVisible="{Binding !IsChecked, RelativeSource={RelativeSource TemplatedParent}}" />
+                        <Path x:Name="ChevronExpanded"
+                              Data="M4.5,6.2 L8,9.8 L11.5,6.2"
+                              Stroke="#94A3B8"
+                              StrokeThickness="1.4"
+                              StrokeLineCap="Round"
+                              StrokeJoin="Round"
+                              IsVisible="{Binding IsChecked, RelativeSource={RelativeSource TemplatedParent}}" />
+                      </Canvas>
+                    </Border>
+                  </ControlTemplate>
+                </ToggleButton.Template>
+              </ToggleButton>
+              <ContentPresenter x:Name="PART_HeaderPresenter"
+                                Grid.Column="1"
+                                Content="{TemplateBinding Header}"
+                                ContentTemplate="{TemplateBinding HeaderTemplate}"
+                                HorizontalAlignment="Stretch"
+                                VerticalAlignment="Center"
+                                Margin="0" />
+            </Grid>
+          </Border>
+          <ItemsPresenter x:Name="PART_ItemsPresenter"
+                          IsVisible="{TemplateBinding IsExpanded}"
+                          ItemsPanel="{TemplateBinding ItemsPanel}" />
+        </StackPanel>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+  <Style Selector="TreeViewItem:empty /template/ ToggleButton#PART_ExpandCollapseChevron">
+    <Setter Property="Opacity" Value="0" />
+    <Setter Property="IsHitTestVisible" Value="False" />
+  </Style>
+  <Style Selector="TreeViewItem /template/ Border#PART_LayoutRoot:pointerover">
+    <Setter Property="Background" Value="#172030" />
+  </Style>
+  <Style Selector="TreeViewItem:selected /template/ Border#PART_LayoutRoot">
+    <Setter Property="Background" Value="#16324F" />
+  </Style>
+  <Style Selector="TreeViewItem:selected /template/ Border#PART_LayoutRoot:pointerover">
+    <Setter Property="Background" Value="#1C3F63" />
   </Style>
 </Styles>

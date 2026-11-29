@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -8,8 +9,10 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using Avalonia.Media.Imaging;
+using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using CUE4Parse_Conversion.Options;
 using PakForge.Models;
 using PakForge.Services;
 
@@ -122,6 +125,110 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     [ObservableProperty] private string _selectedChannelMode = "RGBA";
     public IReadOnlyList<string> ChannelModes { get; } = ["RGBA", "RGB", "R", "G", "B", "A"];
 
+    // 3D Mesh Viewer State
+    [ObservableProperty] private MeshPreviewData? _currentMeshData;
+    [ObservableProperty] private bool _hasMesh;
+    [ObservableProperty] private string _meshKindBadge = string.Empty;
+    [ObservableProperty] private string _meshVerticesBadge = string.Empty;
+    [ObservableProperty] private string _meshTrianglesBadge = string.Empty;
+    [ObservableProperty] private string _meshMaterialsBadge = string.Empty;
+    [ObservableProperty] private string _meshBonesBadge = string.Empty;
+    [ObservableProperty] private bool _hasMeshBones;
+    [ObservableProperty] private int _selectedMeshLodIndex;
+    public ObservableCollection<string> MeshLodLabels { get; } = [];
+    public ObservableCollection<SceneMeshEntry> SceneMeshes { get; } = [];
+    public ObservableCollection<SceneMeshEntry> FilteredSceneMeshes { get; } = [];
+    [ObservableProperty] private string _hierarchySearchQuery = string.Empty;
+    [ObservableProperty] private SceneMeshEntry? _selectedSceneEntry;
+    public bool HasSelectedSceneEntry => SelectedSceneEntry != null;
+    public string? SelectedSceneEntryId => SelectedSceneEntry?.Id;
+    public event Action<SceneMeshEntry>? FocusSceneEntryRequested;
+    [ObservableProperty] private int _sceneVersion;
+    [ObservableProperty] private bool _isMeshAppendMode;
+    [ObservableProperty] private bool _showScenePartsPanel;
+    public string ScenePartsHeader => $"HIERARCHY ({SceneMeshes.Count})";
+
+    partial void OnHierarchySearchQueryChanged(string value) => RefreshFilteredSceneMeshes();
+    partial void OnSelectedSceneEntryChanged(SceneMeshEntry? value)
+    {
+        foreach (var item in SceneMeshes)
+            item.IsSelected = ReferenceEquals(item, value);
+        OnPropertyChanged(nameof(HasSelectedSceneEntry));
+        OnPropertyChanged(nameof(SelectedSceneEntryId));
+    }
+    [ObservableProperty] private MeshShadingMode _selectedMeshShadingMode = MeshShadingMode.Textured;
+    public IReadOnlyList<MeshShadingMode> MeshShadingModes { get; } =
+    [
+        MeshShadingMode.Textured,
+        MeshShadingMode.Unlit,
+        MeshShadingMode.Clay,
+        MeshShadingMode.Wireframe,
+        MeshShadingMode.Normals
+    ];
+    [ObservableProperty] private double _meshExposure = 1.0;
+    public string MeshExposureLabel => $"{MeshExposure:0.0}×";
+    partial void OnMeshExposureChanged(double value) => OnPropertyChanged(nameof(MeshExposureLabel));
+    [ObservableProperty] private bool _showMeshWireframeOverlay;
+    [ObservableProperty] private bool _showMeshGrid = true;
+    [ObservableProperty] private bool _showMeshShadows = true;
+    [ObservableProperty] private bool _showSceneLights = true;
+    [ObservableProperty] private IReadOnlyList<SceneLightData>? _sceneLights;
+    public bool HasSceneLights => SceneLights is { Count: > 0 };
+    partial void OnSceneLightsChanged(IReadOnlyList<SceneLightData>? value) => OnPropertyChanged(nameof(HasSceneLights));
+
+    // 3D Animation Playback State
+    public ObservableCollection<SceneAnimationEntry> SceneAnimations { get; } = [];
+    [ObservableProperty] private AnimationClipData? _activeAnimation;
+    [ObservableProperty] private bool _hasActiveAnimation;
+    [ObservableProperty] private bool _isAnimationPlaying;
+    [ObservableProperty] private bool _isAnimationLooping = true;
+    [ObservableProperty] private double _animationFrame;
+    [ObservableProperty] private double _animationMaxFrame = 1.0;
+    [ObservableProperty] private double _animationSpeed = 1.0;
+    public IReadOnlyList<double> AnimationSpeeds { get; } = [0.25, 0.5, 1.0, 1.5, 2.0];
+    public string SceneAnimationsHeader => $"ANIMATIONS ({SceneAnimations.Count})";
+    public bool HasSceneAnimations => SceneAnimations.Count > 0;
+    public string ActiveAnimationName => ActiveAnimation?.Name ?? "Bind Pose";
+    public string PlayPauseLabel => IsAnimationPlaying ? "⏸" : "▶";
+    public string AnimationTimeLabel
+    {
+        get
+        {
+            if (ActiveAnimation == null) return string.Empty;
+            float fps = Math.Max(ActiveAnimation.FrameRate, 1f);
+            double curSec = AnimationFrame / fps;
+            int curFrame = (int)Math.Round(AnimationFrame);
+            return $"{curSec:0.00}s / {ActiveAnimation.Duration:0.00}s  •  Frame {curFrame} / {Math.Max(0, ActiveAnimation.FrameCount - 1)}  •  {fps:0.#} fps";
+        }
+    }
+
+    private readonly DispatcherTimer _animTimer;
+    private readonly Stopwatch _animStopwatch = new();
+
+    partial void OnAnimationFrameChanged(double value) => OnPropertyChanged(nameof(AnimationTimeLabel));
+    partial void OnIsAnimationPlayingChanged(bool value)
+    {
+        OnPropertyChanged(nameof(PlayPauseLabel));
+        if (value && ActiveAnimation != null)
+        {
+            _animStopwatch.Restart();
+            _animTimer.Start();
+        }
+        else
+        {
+            _animTimer.Stop();
+            _animStopwatch.Reset();
+        }
+    }
+
+    partial void OnActiveAnimationChanged(AnimationClipData? value)
+    {
+        HasActiveAnimation = value != null;
+        AnimationMaxFrame = value != null ? Math.Max(1.0, value.FrameCount - 1) : 1.0;
+        OnPropertyChanged(nameof(ActiveAnimationName));
+        OnPropertyChanged(nameof(AnimationTimeLabel));
+    }
+
     // DataTable / StringTable State
     [ObservableProperty] private bool _hasTable;
     [ObservableProperty] private string _tableInfo = "No DataTable or StringTable in selected asset.";
@@ -151,10 +258,60 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     [ObservableProperty] private string _statusText = "Ready — Create or select a Game Profile to mount .pak / .utoc archives.";
     [ObservableProperty] private string _workspaceStats = "0 archives | 0 files";
     [ObservableProperty] private bool _showLogDrawer;
+    [ObservableProperty] private bool _showExplorerPanel = true;
+    [ObservableProperty] private bool _showAssetListPanel = true;
+    [ObservableProperty] private bool _isInspectorExpanded;
+    private bool _preExpandExplorer = true;
+    private bool _preExpandAssetList = true;
+    private bool _suppressExpandSync;
     public ObservableCollection<string> ActivityLogs { get; } = [];
+
+    partial void OnIsInspectorExpandedChanged(bool value)
+    {
+        if (_suppressExpandSync) return;
+        _suppressExpandSync = true;
+        try
+        {
+            if (value)
+            {
+                _preExpandExplorer = ShowExplorerPanel;
+                _preExpandAssetList = ShowAssetListPanel;
+                ShowExplorerPanel = false;
+                ShowAssetListPanel = false;
+            }
+            else
+            {
+                ShowExplorerPanel = _preExpandExplorer || !_preExpandAssetList;
+                ShowAssetListPanel = _preExpandAssetList || !_preExpandExplorer;
+            }
+        }
+        finally
+        {
+            _suppressExpandSync = false;
+        }
+    }
+
+    partial void OnShowExplorerPanelChanged(bool value)
+    {
+        if (_suppressExpandSync) return;
+        _suppressExpandSync = true;
+        IsInspectorExpanded = !ShowExplorerPanel && !ShowAssetListPanel && HasSelectedAsset;
+        _suppressExpandSync = false;
+    }
+
+    partial void OnShowAssetListPanelChanged(bool value)
+    {
+        if (_suppressExpandSync) return;
+        _suppressExpandSync = true;
+        IsInspectorExpanded = !ShowExplorerPanel && !ShowAssetListPanel && HasSelectedAsset;
+        _suppressExpandSync = false;
+    }
 
     public MainWindowViewModel()
     {
+        _animTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(16) };
+        _animTimer.Tick += OnAnimationTimerTick;
+
         var saved = _profileStore.LoadProfiles();
         foreach (var p in saved.OrderByDescending(x => x.LastOpenedUtc))
             Profiles.Add(p);
@@ -642,24 +799,18 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         _inspectCts = new CancellationTokenSource();
         var ct = _inspectCts.Token;
 
-        HasSelectedAsset = true;
-        CurrentAssetTitle = item.Name;
-        CurrentAssetBreadcrumb = item.Path.Replace("/", "  ›  ");
-        CurrentAssetSizeText = item.SizeFormatted;
-        CurrentAssetArchive = item.ArchiveName;
-        CurrentAssetIconColor = item.IconColor;
-        CurrentAssetBadgeBg = item.BadgeBackground;
-        CurrentAssetIconGeometry = item.IconGeometry;
-        CurrentExportBadges.Clear();
-        CurrentExportBadges.Add(item.KindBadge);
-
         if (item.DeltaStatus == FileDeltaStatus.Removed)
         {
+            ApplyInspectorHeader(item);
+            HasSelectedAsset = true;
             JsonText = $"// This asset was REMOVED in the current patch.\n// Previous path: {item.Path}\n// Previous size: {item.SizeFormatted}\n// Previous container: {item.ArchiveName}";
             JsonDocumentUpdated?.Invoke(JsonText);
             HexText = "// Raw bytes unavailable — asset no longer exists in the mounted archives.";
             HasTexture = false;
             TextureBitmap = null;
+            HasMesh = false;
+            CurrentMeshData = null;
+            MeshLodLabels.Clear();
             HasTable = false;
             TableDataUpdated?.Invoke(null);
             SelectedInspectorTab = 0;
@@ -667,12 +818,16 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             return;
         }
 
-        StatusText = $"Inspecting {item.Name}...";
+        bool isWorldAsset = item.Path.EndsWith(".umap", StringComparison.OrdinalIgnoreCase);
+        StatusText = isWorldAsset ? $"Loading 3D World {item.Name}..." : $"Inspecting {item.Name}...";
 
         try
         {
             var result = await _workspace.InspectAssetAsync(item, ct);
             ct.ThrowIfCancellationRequested();
+
+            ApplyInspectorHeader(item);
+            HasSelectedAsset = true;
 
             JsonText = result.JsonText;
             JsonDocumentUpdated?.Invoke(result.JsonText);
@@ -713,6 +868,35 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
                 TextureInfo = "No Texture2D export found in this asset.";
             }
 
+            // 3D Mesh (StaticMesh / SkeletalMesh), World Map (.umap) & 3D Animation
+            if (result.Mesh != null && result.Mesh.Lods.Count > 0)
+            {
+                if (IsMeshAppendMode && SceneMeshes.Count > 0)
+                {
+                    AddMeshToSceneInternal(result.Mesh, autoOpenPartsPanel: true);
+                }
+                else
+                {
+                    SceneLights = null;
+                    SetSingleMeshSceneInternal(result.Mesh);
+                }
+            }
+            else if (result.WorldSceneMeshes is { Count: > 0 } worldMeshes)
+            {
+                SceneLights = result.WorldSceneLights;
+                SetWorldMapSceneInternal(worldMeshes);
+            }
+            else if (result.Animation != null)
+            {
+                // Keep existing 3D scene intact when selecting an animation so it plays right on the loaded character
+                AddAndPlayAnimationInternal(result.Animation, autoOpenPartsPanel: SceneMeshes.Count > 0);
+            }
+            else if (!IsMeshAppendMode || SceneMeshes.Count == 0)
+            {
+                SceneLights = null;
+                ClearSceneInternal();
+            }
+
             // DataTable / StringTable / LocRes
             _currentTableData = result.Table;
             if (result.Table != null)
@@ -741,14 +925,22 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             // Automatically populate OLD vs NEW Dual-View Diff when a comparison is active
             await UpdateAutomaticOldVsNewDiffAsync(item, result, ct);
 
-            // Smart Auto-Switch: open Texture2D for textures, OLD vs NEW for modified diffs, and JSON by default (including DataTables)
+            // Smart Auto-Switch: open OLD vs NEW for modified diffs, Texture2D for textures, 3D Mesh for meshes, and JSON by default
             if (HasActiveComparison && item.DeltaStatus == FileDeltaStatus.Modified && (HasSideBySideTextDiff || HasImageDiff))
             {
-                SelectedInspectorTab = 4; // OLD vs NEW
+                SelectedInspectorTab = 5; // OLD vs NEW
             }
             else if (HasTexture)
             {
                 SelectedInspectorTab = 1; // Texture2D Studio
+            }
+            else if (HasMesh && (result.Mesh != null || result.Animation != null))
+            {
+                SelectedInspectorTab = 2; // 3D Mesh Studio
+            }
+            else if (HasMesh)
+            {
+                SelectedInspectorTab = 2; // 3D Mesh Studio
             }
             else
             {
@@ -764,6 +956,21 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             StatusText = $"Inspect error: {ex.Message}";
             AddLog($"[ERROR] Inspecting {item.Path}: {ex.Message}");
         }
+    }
+
+    private void ApplyInspectorHeader(VirtualFileItem item)
+    {
+        CurrentAssetTitle = item.Name;
+        int lastSlash = item.Path.LastIndexOf('/');
+        string parentDir = lastSlash > 0 ? item.Path[..lastSlash] : item.Path;
+        CurrentAssetBreadcrumb = parentDir.Replace("/", " › ");
+        CurrentAssetSizeText = item.SizeFormatted;
+        CurrentAssetArchive = item.ArchiveName;
+        CurrentAssetIconColor = item.IconColor;
+        CurrentAssetBadgeBg = item.BadgeBackground;
+        CurrentAssetIconGeometry = item.IconGeometry;
+        CurrentExportBadges.Clear();
+        CurrentExportBadges.Add(item.KindBadge);
     }
 
     partial void OnSelectedChannelModeChanged(string value) => RefreshTextureBitmap();
@@ -782,6 +989,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private void CloseInspector()
     {
+        if (IsInspectorExpanded)
+            IsInspectorExpanded = false;
         SelectedFile = null;
         HasSelectedAsset = false;
     }
@@ -871,8 +1080,545 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         DiffBaselineLabel = Path.GetFileName(filePath);
         DiffTargetLabel = SelectedFile?.Path ?? "Current JSON";
         RunSideBySideDiff(_baselineDiffText, JsonText);
-        SelectedInspectorTab = 4;
+        SelectedInspectorTab = 5;
         AddLog($"Compared external snapshot '{DiffBaselineLabel}' against '{DiffTargetLabel}'.");
+    }
+
+    partial void OnSelectedMeshLodIndexChanged(int value) => UpdateSelectedLodBadges();
+
+    private void SetSingleMeshSceneInternal(MeshPreviewData mesh)
+    {
+        DetachSceneEntries();
+        SceneMeshes.Clear();
+        AddSceneEntry(mesh);
+        CurrentMeshData = mesh;
+        HasMesh = true;
+
+        SelectedMeshLodIndex = -1;
+        MeshLodLabels.Clear();
+        foreach (var lod in mesh.Lods)
+            MeshLodLabels.Add(lod.Label);
+        SelectedMeshLodIndex = 0;
+
+        RefreshSceneMetadata();
+        SceneVersion++;
+    }
+
+    private void AddMeshToSceneInternal(MeshPreviewData mesh, bool autoOpenPartsPanel)
+    {
+        var existing = SceneMeshes.FirstOrDefault(e => e.Id.Equals(mesh.AssetPath, StringComparison.OrdinalIgnoreCase));
+        if (existing != null)
+        {
+            existing.IsVisible = true;
+            CurrentMeshData = mesh;
+            SceneVersion++;
+            return;
+        }
+
+        AddSceneEntry(mesh);
+        CurrentMeshData = mesh;
+        HasMesh = true;
+
+        if (MeshLodLabels.Count == 0)
+        {
+            SelectedMeshLodIndex = -1;
+            foreach (var lod in mesh.Lods)
+                MeshLodLabels.Add(lod.Label);
+            SelectedMeshLodIndex = 0;
+        }
+
+        if (autoOpenPartsPanel && SceneMeshes.Count > 1)
+            ShowScenePartsPanel = true;
+
+        RefreshSceneMetadata();
+        SceneVersion++;
+    }
+
+    private void ClearSceneInternal()
+    {
+        DetachSceneEntries();
+        SceneMeshes.Clear();
+        HasMesh = false;
+        CurrentMeshData = null;
+        MeshLodLabels.Clear();
+        HasMeshBones = false;
+        OnPropertyChanged(nameof(ScenePartsHeader));
+        SceneVersion++;
+    }
+
+    private void AddSceneEntry(MeshPreviewData mesh)
+    {
+        var entry = new SceneMeshEntry { Mesh = mesh, IsVisible = true };
+        entry.PropertyChanged += OnSceneEntryPropertyChanged;
+        SceneMeshes.Add(entry);
+    }
+
+    private void DetachSceneEntries()
+    {
+        foreach (var entry in SceneMeshes)
+            entry.PropertyChanged -= OnSceneEntryPropertyChanged;
+    }
+
+    private void OnSceneEntryPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(SceneMeshEntry.IsVisible))
+        {
+            RefreshSceneMetadata();
+            SceneVersion++;
+        }
+    }
+
+    private void SetWorldMapSceneInternal(List<SceneMeshEntry> worldEntries)
+    {
+        StopAndResetPose();
+        foreach (var existing in SceneMeshes)
+            existing.PropertyChanged -= OnSceneEntryPropertyChanged;
+        SceneMeshes.Clear();
+
+        foreach (var entry in worldEntries)
+        {
+            entry.PropertyChanged += OnSceneEntryPropertyChanged;
+            SceneMeshes.Add(entry);
+        }
+
+        CurrentMeshData = worldEntries[0].Mesh;
+        HasMesh = true;
+        ShowScenePartsPanel = true;
+
+        MeshLodLabels.Clear();
+        MeshLodLabels.Add("LOD0 (World)");
+        SelectedMeshLodIndex = -1;
+        SelectedMeshLodIndex = 0;
+
+        RefreshSceneMetadata();
+        SceneVersion++;
+    }
+
+    private void RefreshFilteredSceneMeshes()
+    {
+        FilteredSceneMeshes.Clear();
+        var q = HierarchySearchQuery?.Trim();
+        bool hasQuery = !string.IsNullOrEmpty(q);
+        foreach (var entry in SceneMeshes)
+        {
+            if (!hasQuery ||
+                entry.Name.Contains(q!, StringComparison.OrdinalIgnoreCase) ||
+                entry.Mesh.Name.Contains(q!, StringComparison.OrdinalIgnoreCase))
+            {
+                FilteredSceneMeshes.Add(entry);
+            }
+        }
+    }
+
+    [RelayCommand]
+    private void SelectSceneEntry(SceneMeshEntry? entry)
+    {
+        SelectedSceneEntry = entry;
+    }
+
+    [RelayCommand]
+    private void ToggleSceneEntryVisibility(SceneMeshEntry? entry)
+    {
+        if (entry == null) return;
+        entry.IsVisible = !entry.IsVisible;
+    }
+
+    [RelayCommand]
+    private void FocusSelectedSceneEntry(SceneMeshEntry? entry)
+    {
+        var target = entry ?? SelectedSceneEntry;
+        if (target == null) return;
+        SelectedSceneEntry = target;
+        FocusSceneEntryRequested?.Invoke(target);
+    }
+
+    private void RefreshSceneMetadata()
+    {
+        OnPropertyChanged(nameof(ScenePartsHeader));
+        RefreshFilteredSceneMeshes();
+        if (SelectedSceneEntry != null && !SceneMeshes.Contains(SelectedSceneEntry))
+            SelectedSceneEntry = null;
+        if (SceneMeshes.Count == 0)
+        {
+            MeshKindBadge = string.Empty;
+            MeshMaterialsBadge = string.Empty;
+            MeshBonesBadge = string.Empty;
+            HasMeshBones = false;
+            UpdateSelectedLodBadges();
+            return;
+        }
+
+        if (SceneMeshes.Count == 1)
+        {
+            var m = SceneMeshes[0].Mesh;
+            MeshKindBadge = m.MeshKind;
+            int mapCount = m.Materials.Sum(mat => mat.LoadedMapCount);
+            MeshMaterialsBadge = mapCount > 0 ? $"{m.Materials.Count} mat(s) • {mapCount} PBR maps" : $"{m.Materials.Count} mat(s)";
+            HasMeshBones = m.BoneCount > 0;
+            MeshBonesBadge = $"{m.BoneCount} bones";
+        }
+        else
+        {
+            int uniqueMeshCount = SceneMeshes.Select(e => e.MeshId).Distinct(StringComparer.OrdinalIgnoreCase).Count();
+            int totalInstances = SceneMeshes.Sum(e => e.InstanceCount);
+            MeshKindBadge = uniqueMeshCount < SceneMeshes.Count
+                ? $"World ({totalInstances:N0} actors • {uniqueMeshCount} unique)"
+                : $"Scene ({SceneMeshes.Count} parts)";
+
+            var uniqueMeshes = SceneMeshes.GroupBy(e => e.MeshId, StringComparer.OrdinalIgnoreCase).Select(g => g.First().Mesh).ToList();
+            int totalMats = uniqueMeshes.Sum(m => m.Materials.Count);
+            int totalMaps = uniqueMeshes.Sum(m => m.Materials.Sum(mat => mat.LoadedMapCount));
+            MeshMaterialsBadge = totalMaps > 0 ? $"{totalMats} mat(s) • {totalMaps} PBR maps" : $"{totalMats} mat(s)";
+            int maxBones = uniqueMeshes.Max(m => m.BoneCount);
+            HasMeshBones = maxBones > 0;
+            MeshBonesBadge = $"{maxBones} bones";
+        }
+
+        UpdateSelectedLodBadges();
+    }
+
+    private void UpdateSelectedLodBadges()
+    {
+        if (SceneMeshes.Count == 0)
+        {
+            MeshVerticesBadge = string.Empty;
+            MeshTrianglesBadge = string.Empty;
+            return;
+        }
+
+        int totalVerts = 0;
+        int totalTris = 0;
+        foreach (var entry in SceneMeshes)
+        {
+            if (!entry.IsVisible || entry.Mesh.Lods.Count == 0) continue;
+            int idx = Math.Clamp(SelectedMeshLodIndex, 0, entry.Mesh.Lods.Count - 1);
+            var lod = entry.Mesh.Lods[idx];
+            totalVerts += lod.VertexCount;
+            totalTris += lod.TriangleCount;
+        }
+
+        MeshVerticesBadge = $"{totalVerts:N0} verts";
+        MeshTrianglesBadge = $"{totalTris:N0} tris";
+    }
+
+    [RelayCommand]
+    private void RemoveScenePart(SceneMeshEntry? entry)
+    {
+        if (entry == null) return;
+        entry.PropertyChanged -= OnSceneEntryPropertyChanged;
+        SceneMeshes.Remove(entry);
+
+        if (SceneMeshes.Count == 0)
+        {
+            HasMesh = false;
+            CurrentMeshData = null;
+            MeshLodLabels.Clear();
+            ShowScenePartsPanel = false;
+        }
+        else
+        {
+            CurrentMeshData = SceneMeshes[^1].Mesh;
+        }
+
+        RefreshSceneMetadata();
+        SceneVersion++;
+    }
+
+    [RelayCommand]
+    private void ClearSceneParts()
+    {
+        ClearSceneInternal();
+        ShowScenePartsPanel = false;
+        StatusText = "Cleared 3D scene.";
+    }
+
+    [RelayCommand]
+    private void ToggleScenePartsPanel() => ShowScenePartsPanel = !ShowScenePartsPanel;
+
+    public async Task AppendAssetToSceneAsync(VirtualFileItem? item)
+    {
+        if (item == null || item.DeltaStatus == FileDeltaStatus.Removed) return;
+
+        IsBusy = true;
+        StatusText = $"Loading '{item.Name}' into 3D scene...";
+        try
+        {
+            var result = await _workspace.InspectAssetAsync(item);
+            if (result.Mesh == null || result.Mesh.Lods.Count == 0)
+            {
+                StatusText = $"'{item.Name}' does not contain a renderable StaticMesh or SkeletalMesh.";
+                return;
+            }
+
+            HasSelectedAsset = true;
+            if (SceneMeshes.Count == 0)
+            {
+                SetSingleMeshSceneInternal(result.Mesh);
+                ShowScenePartsPanel = true;
+            }
+            else
+            {
+                AddMeshToSceneInternal(result.Mesh, autoOpenPartsPanel: true);
+            }
+
+            SelectedInspectorTab = 2; // 3D Mesh
+            StatusText = $"Added '{result.Mesh.Name}' to 3D scene ({SceneMeshes.Count} part(s)).";
+            AddLog(StatusText);
+        }
+        catch (Exception ex)
+        {
+            StatusText = $"Failed to append mesh: {ex.Message}";
+            AddLog($"[ERROR] Append to 3D scene: {ex.Message}");
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    [RelayCommand]
+    private void ToggleMeshWireframeOverlay() => ShowMeshWireframeOverlay = !ShowMeshWireframeOverlay;
+
+    [RelayCommand]
+    private void ToggleMeshGrid() => ShowMeshGrid = !ShowMeshGrid;
+
+    public async Task ExportCurrentMeshAsync(string filePath, bool asPsk)
+    {
+        if (CurrentMeshData == null) return;
+        IsBusy = true;
+        var format = asPsk ? EMeshFormat.ActorX : EMeshFormat.Gltf2;
+        StatusText = $"Exporting 3D mesh ({(asPsk ? "PSK" : "glTF")})...";
+        try
+        {
+            var written = await _workspace.ExportMeshAsync(CurrentMeshData.AssetPath, filePath, format);
+            StatusText = written.Count == 1
+                ? $"Exported 3D mesh → {written[0]}"
+                : $"Exported {written.Count} mesh file(s) → {Path.GetDirectoryName(filePath)}";
+            AddLog(StatusText);
+        }
+        catch (Exception ex)
+        {
+            StatusText = $"Mesh export failed: {ex.Message}";
+            AddLog($"[ERROR] Mesh export: {ex.Message}");
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    private void OnAnimationTimerTick(object? sender, EventArgs e)
+    {
+        if (!IsAnimationPlaying || ActiveAnimation == null || ActiveAnimation.FrameCount <= 1)
+            return;
+
+        double dt = _animStopwatch.Elapsed.TotalSeconds;
+        _animStopwatch.Restart();
+        if (dt <= 0 || dt > 0.25)
+            dt = 0.016;
+
+        double maxFrame = Math.Max(1.0, ActiveAnimation.FrameCount - 1);
+        double next = AnimationFrame + dt * ActiveAnimation.FrameRate * AnimationSpeed;
+        if (next >= maxFrame)
+        {
+            if (IsAnimationLooping)
+                next %= maxFrame;
+            else
+            {
+                next = maxFrame;
+                IsAnimationPlaying = false;
+            }
+        }
+
+        AnimationFrame = next;
+    }
+
+    private void AddAndPlayAnimationInternal(AnimationClipData clip, bool autoOpenPartsPanel)
+    {
+        var existing = SceneAnimations.FirstOrDefault(a => a.Id.Equals(clip.AssetPath, StringComparison.OrdinalIgnoreCase));
+        if (existing == null)
+        {
+            existing = new SceneAnimationEntry { Clip = clip };
+            SceneAnimations.Add(existing);
+            OnPropertyChanged(nameof(SceneAnimationsHeader));
+            OnPropertyChanged(nameof(HasSceneAnimations));
+        }
+
+        ActivateAnimationEntry(existing);
+        if (autoOpenPartsPanel)
+            ShowScenePartsPanel = true;
+    }
+
+    private void ActivateAnimationEntry(SceneAnimationEntry entry)
+    {
+        foreach (var item in SceneAnimations)
+            item.IsActive = ReferenceEquals(item, entry);
+
+        ActiveAnimation = entry.Clip;
+        AnimationFrame = 0.0;
+        IsAnimationPlaying = entry.Clip.FrameCount > 1;
+    }
+
+    [RelayCommand]
+    private void ToggleAnimationPlay()
+    {
+        if (ActiveAnimation == null) return;
+        if (!IsAnimationPlaying && AnimationFrame >= AnimationMaxFrame - 0.01)
+            AnimationFrame = 0.0;
+        IsAnimationPlaying = !IsAnimationPlaying;
+    }
+
+    [RelayCommand]
+    private void JumpAnimationStart()
+    {
+        if (ActiveAnimation == null) return;
+        AnimationFrame = 0.0;
+    }
+
+    [RelayCommand]
+    private void StepAnimationPrevFrame()
+    {
+        if (ActiveAnimation == null) return;
+        IsAnimationPlaying = false;
+        AnimationFrame = Math.Max(0.0, Math.Floor(AnimationFrame) - 1.0);
+    }
+
+    [RelayCommand]
+    private void StepAnimationNextFrame()
+    {
+        if (ActiveAnimation == null) return;
+        IsAnimationPlaying = false;
+        AnimationFrame = Math.Min(AnimationMaxFrame, Math.Floor(AnimationFrame) + 1.0);
+    }
+
+    [RelayCommand]
+    private void SelectSceneAnimation(SceneAnimationEntry? entry)
+    {
+        if (entry == null) return;
+        ActivateAnimationEntry(entry);
+        StatusText = $"Playing animation '{entry.Name}' ({entry.SummaryText}).";
+    }
+
+    [RelayCommand]
+    private void RemoveSceneAnimation(SceneAnimationEntry? entry)
+    {
+        if (entry == null) return;
+        bool wasActive = ReferenceEquals(ActiveAnimation, entry.Clip);
+        SceneAnimations.Remove(entry);
+        OnPropertyChanged(nameof(SceneAnimationsHeader));
+        OnPropertyChanged(nameof(HasSceneAnimations));
+
+        if (wasActive)
+        {
+            if (SceneAnimations.Count > 0)
+            {
+                ActivateAnimationEntry(SceneAnimations[0]);
+            }
+            else
+            {
+                StopAndResetPose();
+            }
+        }
+    }
+
+    [RelayCommand]
+    private void StopAndResetPose()
+    {
+        IsAnimationPlaying = false;
+        AnimationFrame = 0.0;
+        ActiveAnimation = null;
+        foreach (var item in SceneAnimations)
+            item.IsActive = false;
+    }
+
+    [RelayCommand]
+    private void ClearSceneAnimations()
+    {
+        StopAndResetPose();
+        SceneAnimations.Clear();
+        OnPropertyChanged(nameof(SceneAnimationsHeader));
+        OnPropertyChanged(nameof(HasSceneAnimations));
+    }
+
+    public async Task AppendAssetsToSceneAsync(IReadOnlyList<VirtualFileItem> items)
+    {
+        if (!_workspace.IsLoaded || items.Count == 0) return;
+
+        IsBusy = true;
+        int addedMeshes = 0;
+        int addedAnims = 0;
+        try
+        {
+            foreach (var item in items)
+            {
+                var result = await _workspace.InspectAssetAsync(item);
+                if (result.Mesh != null && result.Mesh.Lods.Count > 0)
+                {
+                    if (SceneMeshes.Count == 0)
+                    {
+                        SetSingleMeshSceneInternal(result.Mesh);
+                        ShowScenePartsPanel = true;
+                    }
+                    else
+                    {
+                        AddMeshToSceneInternal(result.Mesh, autoOpenPartsPanel: true);
+                    }
+                    addedMeshes++;
+                }
+                else if (result.Animation != null)
+                {
+                    AddAndPlayAnimationInternal(result.Animation, autoOpenPartsPanel: true);
+                    addedAnims++;
+                }
+                else if (!string.IsNullOrEmpty(result.WarningMessage))
+                {
+                    AddLog($"[WARN] {item.Name}: {result.WarningMessage}");
+                    StatusText = result.WarningMessage;
+                }
+            }
+
+            if (addedMeshes > 0 || addedAnims > 0)
+            {
+                HasSelectedAsset = true;
+                if (HasMesh)
+                    SelectedInspectorTab = 2;
+                StatusText = $"Added {addedMeshes} mesh(es) and {addedAnims} animation(s) to 3D scene.";
+                AddLog(StatusText);
+            }
+        }
+        catch (Exception ex)
+        {
+            StatusText = $"Failed to add asset(s) to 3D scene: {ex.Message}";
+            AddLog($"[ERROR] Add to 3D scene: {ex.Message}");
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    public async Task ExportCurrentAnimationAsync(string filePath)
+    {
+        if (ActiveAnimation == null) return;
+        IsBusy = true;
+        StatusText = "Exporting animation (.psa)...";
+        try
+        {
+            var written = await _workspace.ExportAnimationAsync(ActiveAnimation.AssetPath, filePath);
+            StatusText = written.Count == 1
+                ? $"Exported animation → {written[0]}"
+                : $"Exported {written.Count} animation file(s) → {Path.GetDirectoryName(filePath)}";
+            AddLog(StatusText);
+        }
+        catch (Exception ex)
+        {
+            StatusText = $"Animation export failed: {ex.Message}";
+            AddLog($"[ERROR] Animation export: {ex.Message}");
+        }
+        finally
+        {
+            IsBusy = false;
+        }
     }
 
     private void RunSideBySideDiff(string left, string right)

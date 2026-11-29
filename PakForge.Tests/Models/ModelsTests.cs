@@ -82,4 +82,21 @@ public sealed class ModelsTests
         Assert.Equal(initialCount, vm.Profiles.Count);
         Assert.DoesNotContain(vm.Profiles, p => p.Id == temp.Id);
     }
+
+    [Theory]
+    [InlineData("Config", false, "Config")]
+    [InlineData("Audio", false, "Audio")]
+    [InlineData("Blueprints", false, "Blueprints")]
+    [InlineData("Localization", false, "Localization")]
+    [InlineData("Materials", false, "Materials")]
+    [InlineData("Movies", false, "Movies")]
+    [InlineData("Meshes", false, "Meshes")]
+    [InlineData("Textures", false, "Textures")]
+    [InlineData("Characters", false, "Characters")]
+    [InlineData("RandomFolder", false, "Folder")]
+    [InlineData("All Files", true, "Root")]
+    public void IconCatalog_ClassifiesSemanticFolderKinds(string name, bool isRoot, string expectedKind)
+    {
+        Assert.Equal(expectedKind, IconCatalog.ClassifyFolderKind(name, isRoot));
+    }
 }
