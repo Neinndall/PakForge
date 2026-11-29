@@ -140,7 +140,18 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     public ObservableCollection<string> MeshLodLabels { get; } = [];
     public ObservableCollection<SceneMeshEntry> SceneMeshes { get; } = [];
     public ObservableCollection<SceneMeshEntry> FilteredSceneMeshes { get; } = [];
+    public ObservableCollection<MeshMaterialData> SelectedMeshMaterials { get; } = [];
     [ObservableProperty] private string _hierarchySearchQuery = string.Empty;
+    [ObservableProperty] private string _materialSearchQuery = string.Empty;
+    [ObservableProperty] private int _sceneRightPanelTabIndex;
+    public bool IsHierarchyTabActive => SceneRightPanelTabIndex == 0;
+    public bool IsMaterialsTabActive => SceneRightPanelTabIndex == 1;
+    public string HierarchyTabForeground => IsHierarchyTabActive ? "#E2E8F0" : "#64748B";
+    public string MaterialsTabForeground => IsMaterialsTabActive ? "#E2E8F0" : "#64748B";
+    public string HierarchyTabBorder => IsHierarchyTabActive ? "#38BDF8" : "Transparent";
+    public string MaterialsTabBorder => IsMaterialsTabActive ? "#38BDF8" : "Transparent";
+    public string SceneMaterialsHeader => $"MATERIALS ({SelectedMeshMaterials.Count})";
+
     [ObservableProperty] private SceneMeshEntry? _selectedSceneEntry;
     public bool HasSelectedSceneEntry => SelectedSceneEntry != null;
     public string? SelectedSceneEntryId => SelectedSceneEntry?.Id;
@@ -152,12 +163,23 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     public string ScenePartsHeader => $"HIERARCHY ({SceneMeshes.Count})";
 
     partial void OnHierarchySearchQueryChanged(string value) => RefreshFilteredSceneMeshes();
+    partial void OnMaterialSearchQueryChanged(string value) => RefreshSelectedMeshMaterials();
+    partial void OnSceneRightPanelTabIndexChanged(int value)
+    {
+        OnPropertyChanged(nameof(IsHierarchyTabActive));
+        OnPropertyChanged(nameof(IsMaterialsTabActive));
+        OnPropertyChanged(nameof(HierarchyTabForeground));
+        OnPropertyChanged(nameof(MaterialsTabForeground));
+        OnPropertyChanged(nameof(HierarchyTabBorder));
+        OnPropertyChanged(nameof(MaterialsTabBorder));
+    }
     partial void OnSelectedSceneEntryChanged(SceneMeshEntry? value)
     {
         foreach (var item in SceneMeshes)
             item.IsSelected = ReferenceEquals(item, value);
         OnPropertyChanged(nameof(HasSelectedSceneEntry));
         OnPropertyChanged(nameof(SelectedSceneEntryId));
+        RefreshSelectedMeshMaterials();
     }
     [ObservableProperty] private MeshShadingMode _selectedMeshShadingMode = MeshShadingMode.Textured;
     public IReadOnlyList<MeshShadingMode> MeshShadingModes { get; } =
@@ -1273,6 +1295,61 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     }
 
     [RelayCommand]
+    private void SelectHierarchyTab() => SceneRightPanelTabIndex = 0;
+
+    [RelayCommand]
+    private void SelectMaterialsTab() => SceneRightPanelTabIndex = 1;
+
+    [RelayCommand]
+    private void ToggleMaterialVisibility(MeshMaterialData? material)
+    {
+        if (material == null) return;
+        material.IsVisible = !material.IsVisible;
+        SceneVersion++;
+    }
+
+    [RelayCommand]
+    private void ShowAllSelectedMaterials()
+    {
+        var target = SelectedSceneEntry ?? (SceneMeshes.Count > 0 ? SceneMeshes[0] : null);
+        if (target == null) return;
+        foreach (var mat in target.Mesh.Materials)
+            mat.IsVisible = true;
+        SceneVersion++;
+    }
+
+    [RelayCommand]
+    private void HideAllSelectedMaterials()
+    {
+        var target = SelectedSceneEntry ?? (SceneMeshes.Count > 0 ? SceneMeshes[0] : null);
+        if (target == null) return;
+        foreach (var mat in target.Mesh.Materials)
+            mat.IsVisible = false;
+        SceneVersion++;
+    }
+
+    private void RefreshSelectedMeshMaterials()
+    {
+        SelectedMeshMaterials.Clear();
+        var target = SelectedSceneEntry ?? (SceneMeshes.Count > 0 ? SceneMeshes[0] : null);
+        if (target != null)
+        {
+            var q = MaterialSearchQuery?.Trim();
+            bool hasQuery = !string.IsNullOrEmpty(q);
+            foreach (var mat in target.Mesh.Materials)
+            {
+                if (!hasQuery ||
+                    mat.Name.Contains(q!, StringComparison.OrdinalIgnoreCase) ||
+                    mat.SlotIndexLabel.Contains(q!, StringComparison.OrdinalIgnoreCase))
+                {
+                    SelectedMeshMaterials.Add(mat);
+                }
+            }
+        }
+        OnPropertyChanged(nameof(SceneMaterialsHeader));
+    }
+
+    [RelayCommand]
     private void ToggleSceneEntryVisibility(SceneMeshEntry? entry)
     {
         if (entry == null) return;
@@ -1294,6 +1371,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         RefreshFilteredSceneMeshes();
         if (SelectedSceneEntry != null && !SceneMeshes.Contains(SelectedSceneEntry))
             SelectedSceneEntry = null;
+        RefreshSelectedMeshMaterials();
         if (SceneMeshes.Count == 0)
         {
             MeshKindBadge = string.Empty;

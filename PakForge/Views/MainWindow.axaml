@@ -852,62 +852,124 @@
                             BorderThickness="1,0,0,0"
                             IsVisible="{Binding ShowScenePartsPanel}">
                       <Grid RowDefinitions="Auto,Auto,*,Auto,Auto">
-                        <!-- Row 0: Hierarchy Header -->
-                        <Border Grid.Row="0" Background="#0B0F16" BorderBrush="#1C2433" BorderThickness="0,0,0,1" Padding="10,7">
-                          <Grid ColumnDefinitions="*,Auto,Auto">
-                            <TextBlock Grid.Column="0"
-                                       Text="{Binding ScenePartsHeader}"
-                                       FontSize="10.5"
-                                       FontWeight="Bold"
-                                       LetterSpacing="0.8"
-                                       Foreground="#94A3B8"
-                                       VerticalAlignment="Center" />
-                            <Button Grid.Column="1"
+                        <!-- Row 0: Hierarchy / Materials Tabbed Header -->
+                        <Border Grid.Row="0" Background="#0B0F16" BorderBrush="#1C2433" BorderThickness="0,0,0,1" Padding="6,0,6,0">
+                          <Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto">
+                            <Border Grid.Column="0" BorderBrush="{Binding HierarchyTabBorder}" BorderThickness="0,0,0,2" Margin="2,0,4,0">
+                              <Button Classes="ghost"
+                                      Command="{Binding SelectHierarchyTabCommand}"
+                                      Padding="6,7"
+                                      CornerRadius="0">
+                                <TextBlock Text="{Binding ScenePartsHeader}"
+                                           FontSize="10"
+                                           FontWeight="Bold"
+                                           LetterSpacing="0.6"
+                                           Foreground="{Binding HierarchyTabForeground}" />
+                              </Button>
+                            </Border>
+                            <Border Grid.Column="1" BorderBrush="{Binding MaterialsTabBorder}" BorderThickness="0,0,0,2">
+                              <Button Classes="ghost"
+                                      Command="{Binding SelectMaterialsTabCommand}"
+                                      Padding="6,7"
+                                      CornerRadius="0">
+                                <TextBlock Text="{Binding SceneMaterialsHeader}"
+                                           FontSize="10"
+                                           FontWeight="Bold"
+                                           LetterSpacing="0.6"
+                                           Foreground="{Binding MaterialsTabForeground}" />
+                              </Button>
+                            </Border>
+                            <Button Grid.Column="3"
                                     Classes="ghost"
                                     Content="Clear"
+                                    IsVisible="{Binding IsHierarchyTabActive}"
                                     Command="{Binding ClearScenePartsCommand}"
-                                    FontSize="10.5"
-                                    Padding="6,2"
-                                    Margin="0,0,2,0" />
-                            <Button Grid.Column="2"
+                                    FontSize="10"
+                                    Padding="5,2"
+                                    Margin="0,0,2,0"
+                                    VerticalAlignment="Center" />
+                            <StackPanel Grid.Column="3"
+                                        Orientation="Horizontal"
+                                        Spacing="2"
+                                        IsVisible="{Binding IsMaterialsTabActive}"
+                                        VerticalAlignment="Center"
+                                        Margin="0,0,2,0">
+                              <Button Classes="ghost"
+                                      Content="All"
+                                      ToolTip.Tip="Show all material slots"
+                                      Command="{Binding ShowAllSelectedMaterialsCommand}"
+                                      FontSize="10"
+                                      Padding="5,2" />
+                              <Button Classes="ghost"
+                                      Content="None"
+                                      ToolTip.Tip="Hide all material slots"
+                                      Command="{Binding HideAllSelectedMaterialsCommand}"
+                                      FontSize="10"
+                                      Padding="5,2" />
+                            </StackPanel>
+                            <Button Grid.Column="4"
                                     Classes="ghost"
                                     Content="✕"
                                     Command="{Binding ToggleScenePartsPanelCommand}"
                                     FontSize="11"
-                                    Padding="5,2" />
+                                    Padding="5,2"
+                                    VerticalAlignment="Center" />
                           </Grid>
                         </Border>
 
-                        <!-- Row 1: Filter Actors Search Box -->
+                        <!-- Row 1: Search Box (Hierarchy or Materials) -->
                         <Border Grid.Row="1" Background="#0B0F16" BorderBrush="#1C2433" BorderThickness="0,0,0,1" Padding="8,6">
-                          <TextBox Text="{Binding HierarchySearchQuery}"
-                                   Watermark="Filter actors..."
-                                   FontSize="11.5"
-                                   MinHeight="28"
-                                   VerticalContentAlignment="Center"
-                                   Padding="6,4">
-                            <TextBox.InnerLeftContent>
-                              <Viewbox Width="12" Height="12" Margin="9,0,2,0" VerticalAlignment="Center">
-                                <Canvas Width="24" Height="24">
-                                  <Path Data="M11 19A8 8 0 1 0 11 3A8 8 0 1 0 11 19ZM21 21L16.65 16.65"
-                                        Stroke="#64748B"
-                                        StrokeThickness="2.1"
-                                        StrokeLineCap="Round"
-                                        StrokeJoin="Round" />
-                                </Canvas>
-                              </Viewbox>
-                            </TextBox.InnerLeftContent>
-                          </TextBox>
+                          <Grid>
+                            <TextBox Text="{Binding HierarchySearchQuery}"
+                                     IsVisible="{Binding IsHierarchyTabActive}"
+                                     Watermark="Filter actors..."
+                                     FontSize="11.5"
+                                     MinHeight="28"
+                                     VerticalContentAlignment="Center"
+                                     Padding="6,4">
+                              <TextBox.InnerLeftContent>
+                                <Viewbox Width="12" Height="12" Margin="9,0,2,0" VerticalAlignment="Center">
+                                  <Canvas Width="24" Height="24">
+                                    <Path Data="M11 19A8 8 0 1 0 11 3A8 8 0 1 0 11 19ZM21 21L16.65 16.65"
+                                          Stroke="#64748B"
+                                          StrokeThickness="2.1"
+                                          StrokeLineCap="Round"
+                                          StrokeJoin="Round" />
+                                  </Canvas>
+                                </Viewbox>
+                              </TextBox.InnerLeftContent>
+                            </TextBox>
+                            <TextBox Text="{Binding MaterialSearchQuery}"
+                                     IsVisible="{Binding IsMaterialsTabActive}"
+                                     Watermark="Filter materials..."
+                                     FontSize="11.5"
+                                     MinHeight="28"
+                                     VerticalContentAlignment="Center"
+                                     Padding="6,4">
+                              <TextBox.InnerLeftContent>
+                                <Viewbox Width="12" Height="12" Margin="9,0,2,0" VerticalAlignment="Center">
+                                  <Canvas Width="24" Height="24">
+                                    <Path Data="M11 19A8 8 0 1 0 11 3A8 8 0 1 0 11 19ZM21 21L16.65 16.65"
+                                          Stroke="#64748B"
+                                          StrokeThickness="2.1"
+                                          StrokeLineCap="Round"
+                                          StrokeJoin="Round" />
+                                  </Canvas>
+                                </Viewbox>
+                              </TextBox.InnerLeftContent>
+                            </TextBox>
+                          </Grid>
                         </Border>
 
-                        <!-- Row 2: Virtualized Hierarchy List with auto-scroll on 3D pick -->
-                        <ListBox Grid.Row="2"
-                                 x:Name="HierarchyListBox"
-                                 ItemsSource="{Binding FilteredSceneMeshes}"
-                                 SelectedItem="{Binding SelectedSceneEntry, Mode=TwoWay}"
-                                 Background="Transparent"
-                                 BorderThickness="0"
-                                 Padding="5,5">
+                        <!-- Row 2: Virtualized Hierarchy List (Tab 0) OR Materials Visibility List (Tab 1) -->
+                        <Grid Grid.Row="2">
+                          <ListBox x:Name="HierarchyListBox"
+                                   IsVisible="{Binding IsHierarchyTabActive}"
+                                   ItemsSource="{Binding FilteredSceneMeshes}"
+                                   SelectedItem="{Binding SelectedSceneEntry, Mode=TwoWay}"
+                                   Background="Transparent"
+                                   BorderThickness="0"
+                                   Padding="5,5">
                           <ListBox.Styles>
                             <Style Selector="ListBoxItem">
                               <Setter Property="Padding" Value="0" />
@@ -984,7 +1046,79 @@
                               </Border>
                             </DataTemplate>
                           </ListBox.ItemTemplate>
-                        </ListBox>
+                          </ListBox>
+
+                          <ListBox IsVisible="{Binding IsMaterialsTabActive}"
+                                   ItemsSource="{Binding SelectedMeshMaterials}"
+                                   Background="Transparent"
+                                   BorderThickness="0"
+                                   Padding="5,5">
+                            <ListBox.Styles>
+                              <Style Selector="ListBoxItem">
+                                <Setter Property="Padding" Value="0" />
+                                <Setter Property="Margin" Value="0,0,0,2" />
+                                <Setter Property="Background" Value="Transparent" />
+                                <Setter Property="CornerRadius" Value="5" />
+                              </Style>
+                              <Style Selector="ListBoxItem:pointerover /template/ ContentPresenter">
+                                <Setter Property="Background" Value="Transparent" />
+                              </Style>
+                              <Style Selector="ListBoxItem:selected /template/ ContentPresenter">
+                                <Setter Property="Background" Value="Transparent" />
+                              </Style>
+                            </ListBox.Styles>
+                            <ListBox.ItemTemplate>
+                              <DataTemplate DataType="models:MeshMaterialData">
+                                <Border Background="#111722"
+                                        BorderBrush="#1C2433"
+                                        BorderThickness="1"
+                                        CornerRadius="5"
+                                        Padding="6,4"
+                                        Opacity="{Binding RowOpacity}"
+                                        ToolTip.Tip="{Binding Name}">
+                                  <Grid ColumnDefinitions="Auto,*,Auto">
+                                    <Border Grid.Column="0"
+                                            Background="#0B0F16"
+                                            BorderBrush="#243045"
+                                            BorderThickness="1"
+                                            CornerRadius="4"
+                                            Padding="4,1"
+                                            Margin="0,0,6,0"
+                                            VerticalAlignment="Center">
+                                      <TextBlock Text="{Binding SlotIndexLabel}"
+                                                 FontSize="9.5"
+                                                 FontWeight="SemiBold"
+                                                 Foreground="#38BDF8" />
+                                    </Border>
+                                    <TextBlock Grid.Column="1"
+                                               Text="{Binding Name}"
+                                               FontSize="11"
+                                               Foreground="#E2E8F0"
+                                               VerticalAlignment="Center"
+                                               TextTrimming="CharacterEllipsis" />
+                                    <Button Grid.Column="2"
+                                            Classes="ghost"
+                                            Width="22" Height="22" Padding="0"
+                                            HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                                            ToolTip.Tip="Toggle material slot visibility"
+                                            Command="{Binding $parent[Window].DataContext.ToggleMaterialVisibilityCommand}"
+                                            CommandParameter="{Binding}">
+                                      <Viewbox Width="12" Height="12">
+                                        <Canvas Width="24" Height="24">
+                                          <Path Data="M2 12C4.5 7 8 5 12 5C16 5 19.5 7 22 12C19.5 17 16 19 12 19C8 19 4.5 17 2 12Z"
+                                                Stroke="{Binding EyeColor}"
+                                                StrokeThickness="2"
+                                                StrokeJoin="Round" />
+                                          <Ellipse Width="6" Height="6" Canvas.Left="9" Canvas.Top="9" Fill="{Binding EyeColor}" />
+                                        </Canvas>
+                                      </Viewbox>
+                                    </Button>
+                                  </Grid>
+                                </Border>
+                              </DataTemplate>
+                            </ListBox.ItemTemplate>
+                          </ListBox>
+                        </Grid>
 
                         <!-- Row 3: Queued Animations Section (only when animations are loaded) -->
                         <StackPanel Grid.Row="3" IsVisible="{Binding HasSceneAnimations}">

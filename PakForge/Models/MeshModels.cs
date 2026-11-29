@@ -123,7 +123,7 @@ public sealed partial class SceneMeshEntry : ObservableObject
     }
 }
 
-public sealed class MeshMaterialData
+public sealed partial class MeshMaterialData : ObservableObject
 {
     public required int Index { get; init; }
     public required string Name { get; init; }
@@ -135,6 +135,18 @@ public sealed class MeshMaterialData
     public bool UseAlphaCutout { get; init; }
     public bool IsTranslucent { get; init; }
     public MaterialShadingProfile ShadingProfile { get; init; } = MaterialShadingProfile.DefaultLit;
+
+    [ObservableProperty] private bool _isVisible = true;
+
+    public string SlotIndexLabel => $"#{Index:00}";
+    public string EyeColor => IsVisible ? "#94A3B8" : "#334155";
+    public double RowOpacity => IsVisible ? 1.0 : 0.45;
+
+    partial void OnIsVisibleChanged(bool value)
+    {
+        OnPropertyChanged(nameof(EyeColor));
+        OnPropertyChanged(nameof(RowOpacity));
+    }
 
     /// <summary>
     /// Channel indices inside OrmMap: X = AO (0..2 or -1), Y = Roughness (0..2), Z = Metallic (0..2).

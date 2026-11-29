@@ -1354,6 +1354,7 @@ public sealed class UnrealWorkspaceService : IDisposable
             float alphaCutoff = 0.35f;
             bool useAlphaCutout = false;
             bool isTranslucent = false;
+            bool isVisibleByDefault = true;
             Vector3 ormChannelMap = new(0, 1, 2);
             var shadingProfile = MaterialShadingProfile.DefaultLit;
 
@@ -1396,8 +1397,12 @@ public sealed class UnrealWorkspaceService : IDisposable
                         explicitOpaque = matParams.BlendMode == EBlendMode.BLEND_Opaque;
                         if (matParams.BlendMode is EBlendMode.BLEND_Masked or EBlendMode.BLEND_Translucent)
                             useAlphaCutout = true;
-                        if (matParams.BlendMode is EBlendMode.BLEND_Translucent or EBlendMode.BLEND_AlphaComposite)
+                        if (matParams.BlendMode is EBlendMode.BLEND_Translucent or EBlendMode.BLEND_AlphaComposite or EBlendMode.BLEND_Additive)
+                        {
                             isTranslucent = true;
+                            if (matParams.Scalars.TryGetValue("OverallOpacity", out float overallOpacity) && overallOpacity <= 0.001f)
+                                isVisibleByDefault = false;
+                        }
 
                         foreach (var kvp in matParams.Textures)
                         {
@@ -1405,8 +1410,13 @@ public sealed class UnrealWorkspaceService : IDisposable
                                 loadedTexDict[kvp.Key] = t2d;
                         }
 
-                        // Prefer canonical CUE4Parse PM_* and standard primary Diffuse/Normal/ORM slots first
-                        if (loadedTexDict.TryGetValue("PM_Diffuse", out var pmDiff) && pmDiff is UTexture2D pmDiff2d && !IsPlaceholderTexture(pmDiff2d) && !IsNonColorDiffuseName(pmDiff2d.Name))
+                        // Author-assigned primary diffuse parameter on the MIC itself takes precedence over CUE4Parse's
+                        // heuristic PM_Diffuse (prevents Light_Mask / overlay masks from hijacking Diffuse_Texture).
+                        if (micTexDict.Count > 0)
+                            diffuseTex = PickExplicitPrimaryDiffuse(micTexDict);
+
+                        // Prefer canonical CUE4Parse PM_* and standard primary Diffuse/Normal/ORM slots next
+                        if (diffuseTex == null && loadedTexDict.TryGetValue("PM_Diffuse", out var pmDiff) && pmDiff is UTexture2D pmDiff2d && !IsPlaceholderTexture(pmDiff2d) && !IsNonColorDiffuseName(pmDiff2d.Name))
                             diffuseTex = pmDiff2d;
                         if (diffuseTex == null && matParams.TryGetTexture2d(out var standardDiff, CMaterialParams2.Diffuse[0]) && standardDiff is UTexture2D stdTex && !IsPlaceholderTexture(stdTex) && !IsNonColorDiffuseName(stdTex.Name))
                             diffuseTex = stdTex;
@@ -1578,6 +1588,7 @@ public sealed class UnrealWorkspaceService : IDisposable
                 AlphaCutoff = alphaCutoff,
                 UseAlphaCutout = useAlphaCutout,
                 IsTranslucent = isTranslucent,
+                IsVisible = isVisibleByDefault,
                 ShadingProfile = shadingProfile,
                 OrmChannelMap = ormChannelMap,
                 AlbedoMap = albedoMap,
@@ -1637,12 +1648,30 @@ public sealed class UnrealWorkspaceService : IDisposable
     {
         if (tex == null) return true;
         string name = (tex.Name ?? string.Empty).ToLowerInvariant();
-        if (name.EndsWith("_default") || name.Contains("colorbars") || name.Contains("rgbmask"))
+        if (name.EndsWith("_default") || name.Contains("colorbars") || name.Contains("rgbmask") ||
+            name.StartsWith("aicon-") || name.StartsWith("aicon_"))
             return true;
 
         return name is "flatnormal" or "defaulttexture" or "defaultdiffuse" or "black" or "black_linear"
             or "white" or "white_linear" or "green_linear" or "blue" or "none" or "t_deafult_black_mask"
             or "t_ev_blankwhite_01" or "t_base_n";
+    }
+
+    private static UTexture2D? PickExplicitPrimaryDiffuse(IReadOnlyDictionary<string, UTexture> micTextures)
+    {
+        foreach (var kvp in micTextures)
+        {
+            if (kvp.Value is not UTexture2D tex || IsPlaceholderTexture(tex) || IsNonColorDiffuseName(tex.Name))
+                continue;
+
+            string key = kvp.Key.Trim().ToLowerInvariant();
+            if (key is "diffuse_texture" or "diffuse" or "basecolor" or "base_color" or "basecolortexture"
+                or "base_color_texture" or "albedo" or "albedo_texture" or "maintex" or "main_tex")
+            {
+                return tex;
+            }
+        }
+        return null;
     }
 
     private static bool IsNonColorDiffuseName(string? texName)

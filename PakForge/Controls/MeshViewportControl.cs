@@ -1273,6 +1273,8 @@ public sealed class MeshViewportControl : OpenGlControlBase, ICustomHitTest
                         var mat = sec.MaterialIndex >= 0 && sec.MaterialIndex < res.Mesh.Materials.Count
                             ? res.Mesh.Materials[sec.MaterialIndex]
                             : null;
+                        if (mat != null && !mat.IsVisible)
+                            continue;
                         if (mat?.IsTranslucent == true && mat.ShadingProfile != MaterialShadingProfile.Hair)
                             continue;
                         gl.DrawElements(GL_TRIANGLES, sec.IndexCount, GL_UNSIGNED_INT, (IntPtr)(sec.FirstIndex * sizeof(uint)));
@@ -1434,6 +1436,9 @@ public sealed class MeshViewportControl : OpenGlControlBase, ICustomHitTest
                         var mat = sec.MaterialIndex >= 0 && sec.MaterialIndex < res.Mesh.Materials.Count
                             ? res.Mesh.Materials[sec.MaterialIndex]
                             : null;
+
+                        if (mat != null && !mat.IsVisible)
+                            continue;
 
                         bool isMatTranslucent = mat?.IsTranslucent == true && mat.ShadingProfile != MaterialShadingProfile.Hair;
                         if (isMatTranslucent != translucentPass)
