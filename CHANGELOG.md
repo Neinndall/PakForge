@@ -19,7 +19,7 @@ New Features
 Improvements
   - Explorer Tree / Upgrade directory tree icons to multi-layer filled vector icons with semantic folder artwork (Config, Audio, Blueprints, Localization, Materials, Movies, Textures, Meshes, Maps, Effects, Animations, Data, Characters, and Plugins) and refine expand/collapse chevrons and row spacing for a tighter IDE layout.
   - Smart Inspector / Automatically open the 3D Mesh tab when clicking StaticMesh, SkeletalMesh, or Animation assets, display live scene metrics (parts, vertices, triangles, PBR map count, and bone count), and separate the inspector header into a clean two-tier bar with segmented Path / /Game copy buttons, a dedicated folder breadcrumb strip, and right-aligned size and archive chips.
-  - Studio Dock / Compact and auto-scale the bottom 3D control dock with a centralized Export menu so controls stay balanced and never clip while the Scene Parts panel is open.
+  - Studio Dock / Compact and auto-scale the bottom 3D control dock with crisp vector SVG icon toggles (Wireframe, Grid, Append Mode, Scene Panel, Reset Camera), wider LOD selector, and a centralized Export menu alongside vector SVG transport and Loop controls in the animation timeline.
   - Asset List / Enable multi-selection (Ctrl/Shift) and a right-click context menu to batch-add meshes or animations to the 3D scene and copy full or /Game paths.
   - Automated Tests / Expand the unit test suite with coverage for 3D bounding box computation, coordinate conversion, wireframe edge generation, ORM channel layouts, skeletal keyframe interpolation, GPU skinning matrices, and multi-part scene bounds.
 
