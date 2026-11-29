@@ -676,7 +676,9 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
         HasSelectedAsset = true;
         CurrentAssetTitle = item.Name;
-        CurrentAssetBreadcrumb = item.Path.Replace("/", "  ›  ");
+        int lastSlash = item.Path.LastIndexOf('/');
+        string parentDir = lastSlash > 0 ? item.Path[..lastSlash] : item.Path;
+        CurrentAssetBreadcrumb = parentDir.Replace("/", " › ");
         CurrentAssetSizeText = item.SizeFormatted;
         CurrentAssetArchive = item.ArchiveName;
         CurrentAssetIconColor = item.IconColor;

@@ -368,34 +368,42 @@
       <!-- PANE 3: SMART INSPECTOR WORKBENCH (hidden until an asset is clicked) -->
       <Border Grid.Column="5" Background="#0C1018" IsVisible="{Binding HasSelectedAsset}">
         <Grid RowDefinitions="Auto,*">
-            <!-- Rich Asset Hero Header -->
-            <Border Grid.Row="0" Background="#0E131B" BorderBrush="#1C2433" BorderThickness="0,0,0,1" Padding="14,10">
-              <Grid ColumnDefinitions="Auto,*,Auto">
-                <!-- Large Type Icon Tile -->
-                <Border Grid.Column="0"
-                        Width="38" Height="38"
-                        CornerRadius="8"
-                        Background="{Binding CurrentAssetBadgeBg}"
-                        BorderBrush="#243045"
-                        BorderThickness="1"
-                        Margin="0,0,12,0"
-                        VerticalAlignment="Center">
-                  <Viewbox Width="20" Height="20" HorizontalAlignment="Center" VerticalAlignment="Center">
-                    <Canvas Width="24" Height="24">
-                      <Path Data="{Binding CurrentAssetIconGeometry}"
-                            Stroke="{Binding CurrentAssetIconColor}"
-                            StrokeThickness="1.8"
-                            StrokeJoin="Round"
-                            StrokeLineCap="Round" />
-                    </Canvas>
-                  </Viewbox>
-                </Border>
+            <!-- Rich Asset Hero Header (2-tier IDE bar: Title + Actions on top, Breadcrumb + Metadata chips below) -->
+            <Border Grid.Row="0" Background="#0E131B" BorderBrush="#1C2433" BorderThickness="0,0,0,1">
+              <Grid RowDefinitions="Auto,Auto">
+                <!-- Row 0: Icon + Title + Export Badges + Segmented Copy Capsule + Close -->
+                <Grid Grid.Row="0" ColumnDefinitions="Auto,*,Auto" Margin="14,9,10,8">
+                  <!-- Type Icon Tile -->
+                  <Border Grid.Column="0"
+                          Width="32" Height="32"
+                          CornerRadius="7"
+                          Background="{Binding CurrentAssetBadgeBg}"
+                          BorderBrush="#243045"
+                          BorderThickness="1"
+                          Margin="0,0,11,0"
+                          VerticalAlignment="Center">
+                    <Viewbox Width="17" Height="17" HorizontalAlignment="Center" VerticalAlignment="Center">
+                      <Canvas Width="24" Height="24">
+                        <Path Data="{Binding CurrentAssetIconGeometry}"
+                              Stroke="{Binding CurrentAssetIconColor}"
+                              StrokeThickness="1.8"
+                              StrokeJoin="Round"
+                              StrokeLineCap="Round" />
+                      </Canvas>
+                    </Viewbox>
+                  </Border>
 
-                <!-- Title + Export Type Pills + Breadcrumb -->
-                <StackPanel Grid.Column="1" Spacing="4" Margin="0,0,12,0" VerticalAlignment="Center">
-                  <StackPanel Orientation="Horizontal" Spacing="8">
-                    <TextBlock Text="{Binding CurrentAssetTitle}" FontSize="14.5" FontWeight="Bold" Foreground="#F8FAFC" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                    <ItemsControl ItemsSource="{Binding CurrentExportBadges}" VerticalAlignment="Center">
+                  <!-- Title + Export Type Pills -->
+                  <Grid Grid.Column="1" ColumnDefinitions="Auto,*" Margin="0,0,12,0" VerticalAlignment="Center">
+                    <TextBlock Grid.Column="0"
+                               Text="{Binding CurrentAssetTitle}"
+                               FontSize="14"
+                               FontWeight="Bold"
+                               Foreground="#F8FAFC"
+                               VerticalAlignment="Center"
+                               TextTrimming="CharacterEllipsis"
+                               ToolTip.Tip="{Binding CurrentAssetTitle}" />
+                    <ItemsControl Grid.Column="1" ItemsSource="{Binding CurrentExportBadges}" Margin="8,0,0,0" VerticalAlignment="Center">
                       <ItemsControl.ItemsPanel>
                         <ItemsPanelTemplate>
                           <StackPanel Orientation="Horizontal" Spacing="5" />
@@ -403,30 +411,119 @@
                       </ItemsControl.ItemsPanel>
                       <ItemsControl.ItemTemplate>
                         <DataTemplate>
-                          <Border Background="#132238" BorderBrush="#1E3A5F" BorderThickness="1" CornerRadius="4" Padding="6,1">
+                          <Border Background="#132238" BorderBrush="#1E3A5F" BorderThickness="1" CornerRadius="4" Padding="6,1.5">
                             <TextBlock Text="{Binding}" FontSize="10" FontWeight="SemiBold" Foreground="#7DD3FC" />
                           </Border>
                         </DataTemplate>
                       </ItemsControl.ItemTemplate>
                     </ItemsControl>
-                  </StackPanel>
+                  </Grid>
 
-                  <StackPanel Orientation="Horizontal" Spacing="10">
-                    <TextBlock Text="{Binding CurrentAssetBreadcrumb}" FontSize="11" Foreground="#64748B" TextTrimming="CharacterEllipsis" MaxWidth="620" />
-                    <TextBlock Text="•" FontSize="11" Foreground="#334155" />
-                    <TextBlock Text="{Binding CurrentAssetSizeText}" FontSize="11" FontWeight="Medium" Foreground="#94A3B8" />
-                    <TextBlock Text="•" FontSize="11" Foreground="#334155" />
-                    <TextBlock Text="{Binding CurrentAssetArchive}" FontSize="11" Foreground="#64748B" />
+                  <!-- Segmented Copy Capsule + Close -->
+                  <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                    <Border Background="#0A0E15" BorderBrush="#1E293B" BorderThickness="1" CornerRadius="6" Padding="2">
+                      <StackPanel Orientation="Horizontal" Spacing="0" VerticalAlignment="Center">
+                        <Button Classes="ghost"
+                                Click="OnCopyPathClick"
+                                Padding="8,3.5"
+                                CornerRadius="4"
+                                ToolTip.Tip="Copy full virtual path">
+                          <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                            <Viewbox Width="11" Height="11" VerticalAlignment="Center">
+                              <Canvas Width="24" Height="24">
+                                <Path Data="M9 9h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2V11a2 2 0 0 1 2-2zM5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"
+                                      Stroke="#94A3B8"
+                                      StrokeThickness="2"
+                                      StrokeLineCap="Round"
+                                      StrokeJoin="Round" />
+                              </Canvas>
+                            </Viewbox>
+                            <TextBlock Text="Path" FontSize="11" FontWeight="Medium" Foreground="#CBD5E1" VerticalAlignment="Center" />
+                          </StackPanel>
+                        </Button>
+                        <Border Width="1" Height="14" Background="#1E293B" Margin="1,0" VerticalAlignment="Center" />
+                        <Button Classes="ghost"
+                                Click="OnCopyUePathClick"
+                                Padding="8,3.5"
+                                CornerRadius="4"
+                                ToolTip.Tip="Copy Unreal /Game reference path">
+                          <TextBlock Text="/Game" FontSize="11" FontWeight="Medium" Foreground="#7DD3FC" VerticalAlignment="Center" />
+                        </Button>
+                      </StackPanel>
+                    </Border>
+                    <Button Classes="ghost"
+                            Content="✕"
+                            Command="{Binding CloseInspectorCommand}"
+                            ToolTip.Tip="Close Inspector Panel"
+                            FontSize="11.5"
+                            Padding="7,4" />
                   </StackPanel>
-                </StackPanel>
+                </Grid>
 
-                <!-- Quick Copy & Close Actions -->
-                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-                  <Button Classes="ghost" Content="Copy Path" Click="OnCopyPathClick" FontSize="11.5" />
-                  <Button Classes="ghost" Content="Copy /Game" Click="OnCopyUePathClick" FontSize="11.5" />
-                  <Border Width="1" Height="16" Background="#1C2433" Margin="2,0" />
-                  <Button Classes="ghost" Content="✕" Command="{Binding CloseInspectorCommand}" ToolTip.Tip="Close Inspector Panel" FontSize="12" Padding="7,4" />
-                </StackPanel>
+                <!-- Row 1: Dedicated Breadcrumb Strip + Right-Anchored Metadata Chips (Size & Archive) -->
+                <Border Grid.Row="1" Background="#0A0E16" BorderBrush="#161E2C" BorderThickness="0,1,0,0" Padding="14,5">
+                  <Grid ColumnDefinitions="*,Auto">
+                    <!-- Directory Breadcrumb -->
+                    <Grid Grid.Column="0" ColumnDefinitions="Auto,*" Margin="0,0,12,0" VerticalAlignment="Center">
+                      <Viewbox Grid.Column="0" Width="12" Height="12" Margin="0,0,6,0" VerticalAlignment="Center">
+                        <Canvas Width="24" Height="24">
+                          <Path Data="M3 6a2 2 0 0 1 2-2h4.5l2 2H19a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6z"
+                                Stroke="#475569"
+                                StrokeThickness="2"
+                                StrokeJoin="Round" />
+                        </Canvas>
+                      </Viewbox>
+                      <TextBlock Grid.Column="1"
+                                 Text="{Binding CurrentAssetBreadcrumb}"
+                                 FontSize="11"
+                                 Foreground="#64748B"
+                                 VerticalAlignment="Center"
+                                 TextTrimming="CharacterEllipsis"
+                                 ToolTip.Tip="{Binding CurrentAssetBreadcrumb}" />
+                    </Grid>
+
+                    <!-- Metadata Chips: Size + Archive Container -->
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                      <Border Background="#111827"
+                              BorderBrush="#1E293B"
+                              BorderThickness="1"
+                              CornerRadius="4"
+                              Padding="6,1.5"
+                              IsVisible="{Binding CurrentAssetSizeText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                        <TextBlock Text="{Binding CurrentAssetSizeText}"
+                                   FontSize="10.5"
+                                   FontWeight="SemiBold"
+                                   Foreground="#CBD5E1"
+                                   VerticalAlignment="Center" />
+                      </Border>
+                      <Border Background="#0E1525"
+                              BorderBrush="#1E293B"
+                              BorderThickness="1"
+                              CornerRadius="4"
+                              Padding="6,1.5"
+                              IsVisible="{Binding CurrentAssetArchive, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                              ToolTip.Tip="{Binding CurrentAssetArchive}">
+                        <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                          <Viewbox Width="10" Height="10" VerticalAlignment="Center">
+                            <Canvas Width="24" Height="24">
+                              <Path Data="M12 2L3 7v10l9 5 9-5V7l-9-5zM3 7l9 5 9-5M12 12v10"
+                                    Stroke="#64748B"
+                                    StrokeThickness="2"
+                                    StrokeJoin="Round"
+                                    StrokeLineCap="Round" />
+                            </Canvas>
+                          </Viewbox>
+                          <TextBlock Text="{Binding CurrentAssetArchive}"
+                                     FontSize="10.5"
+                                     Foreground="#94A3B8"
+                                     MaxWidth="200"
+                                     TextTrimming="CharacterEllipsis"
+                                     VerticalAlignment="Center" />
+                        </StackPanel>
+                      </Border>
+                    </StackPanel>
+                  </Grid>
+                </Border>
               </Grid>
             </Border>
 
