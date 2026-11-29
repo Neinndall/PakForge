@@ -10,7 +10,7 @@ New Features
   - 3D Material Slot Visibility / Added a searchable Materials tab in the 3D right panel with per-slot eye toggles and All/None actions to hide or isolate stacked expressions, props, and VFX sections.
 
 Improvements
-  - 3D Camera Controls / Anchored LMB Orbit tightly to the model center with clean W/S and scroll-wheel zoom (preventing wide off-center crane swings), while RMB + WASD/QE provides smooth in-place Free-Look and free-fly navigation and MMB or Shift+RMB pans.
+  - 3D Camera Controls / Anchored LMB Orbit tightly to the model center with clean W/S and scroll-wheel zoom (preventing wide off-center crane swings), while preserving RMB Pan on models and Free-Look in .umap worlds.
 
 Bug Fixes
   - 3D Material Resolution / Prioritize author-assigned diffuse overrides over heuristic mask matches, support layered diffuse parameters (_LayerTex01), ignore engine icon and solid placeholders (AICON-*, T_white, T_black), and automatically hide zero-opacity translucent/additive VFX slots by default.

@@ -1828,12 +1828,10 @@ public sealed class MeshViewportControl : OpenGlControlBase, ICustomHitTest
         }
         else if (props.IsRightButtonPressed)
         {
-            // Unreal Editor / FModel style: RMB pivots camera in-place (Free-Look + WASD fly),
-            // Shift+RMB (or MMB) pans laterally/vertically.
-            if (e.KeyModifiers.HasFlag(KeyModifiers.Shift))
-                _isPanning = true;
-            else
+            if (_isWorldFreeCamera)
                 _isFreeLooking = true;
+            else
+                _isPanning = true;
             e.Pointer.Capture(this);
             e.Handled = true;
         }
