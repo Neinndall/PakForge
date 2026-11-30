@@ -99,6 +99,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
     // Inspector State
     [ObservableProperty] private bool _hasSelectedAsset;
+    public bool IsAssetListVisible => !HasSelectedAsset || ShowAssetListPanel;
+    partial void OnHasSelectedAssetChanged(bool value) => OnPropertyChanged(nameof(IsAssetListVisible));
     [ObservableProperty] private int _selectedInspectorTab;
     [ObservableProperty] private string _currentAssetTitle = "No asset selected";
     [ObservableProperty] private string _currentAssetBreadcrumb = string.Empty;
@@ -138,23 +140,46 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     public ObservableCollection<string> MeshLodLabels { get; } = [];
     public ObservableCollection<SceneMeshEntry> SceneMeshes { get; } = [];
     public ObservableCollection<SceneMeshEntry> FilteredSceneMeshes { get; } = [];
+    public ObservableCollection<MeshMaterialData> SelectedMeshMaterials { get; } = [];
     [ObservableProperty] private string _hierarchySearchQuery = string.Empty;
+    [ObservableProperty] private string _materialSearchQuery = string.Empty;
+    [ObservableProperty] private int _sceneRightPanelTabIndex;
+    public bool IsHierarchyTabActive => SceneRightPanelTabIndex == 0;
+    public bool IsMaterialsTabActive => SceneRightPanelTabIndex == 1;
+    public string HierarchyTabForeground => IsHierarchyTabActive ? "#E2E8F0" : "#64748B";
+    public string MaterialsTabForeground => IsMaterialsTabActive ? "#E2E8F0" : "#64748B";
+    public string HierarchyTabBorder => IsHierarchyTabActive ? "#38BDF8" : "Transparent";
+    public string MaterialsTabBorder => IsMaterialsTabActive ? "#38BDF8" : "Transparent";
+    public string SceneMaterialsHeader => $"MATERIALS ({SelectedMeshMaterials.Count})";
+
     [ObservableProperty] private SceneMeshEntry? _selectedSceneEntry;
     public bool HasSelectedSceneEntry => SelectedSceneEntry != null;
     public string? SelectedSceneEntryId => SelectedSceneEntry?.Id;
     public event Action<SceneMeshEntry>? FocusSceneEntryRequested;
+    public event Action<FolderNode, VirtualFileItem?>? RevealInExplorerRequested;
     [ObservableProperty] private int _sceneVersion;
     [ObservableProperty] private bool _isMeshAppendMode;
     [ObservableProperty] private bool _showScenePartsPanel;
     public string ScenePartsHeader => $"HIERARCHY ({SceneMeshes.Count})";
 
     partial void OnHierarchySearchQueryChanged(string value) => RefreshFilteredSceneMeshes();
+    partial void OnMaterialSearchQueryChanged(string value) => RefreshSelectedMeshMaterials();
+    partial void OnSceneRightPanelTabIndexChanged(int value)
+    {
+        OnPropertyChanged(nameof(IsHierarchyTabActive));
+        OnPropertyChanged(nameof(IsMaterialsTabActive));
+        OnPropertyChanged(nameof(HierarchyTabForeground));
+        OnPropertyChanged(nameof(MaterialsTabForeground));
+        OnPropertyChanged(nameof(HierarchyTabBorder));
+        OnPropertyChanged(nameof(MaterialsTabBorder));
+    }
     partial void OnSelectedSceneEntryChanged(SceneMeshEntry? value)
     {
         foreach (var item in SceneMeshes)
             item.IsSelected = ReferenceEquals(item, value);
         OnPropertyChanged(nameof(HasSelectedSceneEntry));
         OnPropertyChanged(nameof(SelectedSceneEntryId));
+        RefreshSelectedMeshMaterials();
     }
     [ObservableProperty] private MeshShadingMode _selectedMeshShadingMode = MeshShadingMode.Textured;
     public IReadOnlyList<MeshShadingMode> MeshShadingModes { get; } =
@@ -301,6 +326,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
     partial void OnShowAssetListPanelChanged(bool value)
     {
+        OnPropertyChanged(nameof(IsAssetListVisible));
         if (_suppressExpandSync) return;
         _suppressExpandSync = true;
         IsInspectorExpanded = !ShowExplorerPanel && !ShowAssetListPanel && HasSelectedAsset;
@@ -987,6 +1013,58 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     }
 
     [RelayCommand]
+    public void GoToFolderInExplorer(VirtualFileItem? item)
+    {
+        var targetItem = item ?? SelectedFile;
+        if (targetItem == null || RootFolders.Count == 0)
+            return;
+
+        var root = RootFolders[0];
+        root.IsExpanded = true;
+
+        var dirPath = (targetItem.DirectoryPath ?? string.Empty).Trim('/');
+        if (string.IsNullOrEmpty(dirPath))
+        {
+            int slash = targetItem.Path.LastIndexOf('/');
+            if (slash > 0)
+                dirPath = targetItem.Path[..slash].Trim('/');
+        }
+
+        FolderNode current = root;
+        if (!string.IsNullOrEmpty(dirPath))
+        {
+            var segments = dirPath.Split('/', StringSplitOptions.RemoveEmptyEntries);
+            foreach (var seg in segments)
+            {
+                var next = current.Children.FirstOrDefault(c => c.Name.Equals(seg, StringComparison.OrdinalIgnoreCase));
+                if (next == null) break;
+                current.IsExpanded = true;
+                current = next;
+            }
+        }
+
+        // Reveal Explorer + Asset List if user was in Focus Mode
+        if (IsInspectorExpanded)
+            IsInspectorExpanded = false;
+        ShowExplorerPanel = true;
+        ShowAssetListPanel = true;
+
+        // Exit global search so sibling files in the target folder are listed
+        SearchGlobally = false;
+        SearchQuery = string.Empty;
+        SelectedExtensionFilter = "All Types";
+
+        SelectedFolder = current;
+
+        var matchInFolder = FilteredFiles.FirstOrDefault(f => f.Path.Equals(targetItem.Path, StringComparison.OrdinalIgnoreCase));
+        if (matchInFolder != null)
+            SelectedFile = matchInFolder;
+
+        RevealInExplorerRequested?.Invoke(current, matchInFolder ?? targetItem);
+        StatusText = $"Navigated to folder: {(string.IsNullOrEmpty(current.FullPath) ? "All Files" : current.FullPath)}";
+    }
+
+    [RelayCommand]
     private void CloseInspector()
     {
         if (IsInspectorExpanded)
@@ -1217,6 +1295,61 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     }
 
     [RelayCommand]
+    private void SelectHierarchyTab() => SceneRightPanelTabIndex = 0;
+
+    [RelayCommand]
+    private void SelectMaterialsTab() => SceneRightPanelTabIndex = 1;
+
+    [RelayCommand]
+    private void ToggleMaterialVisibility(MeshMaterialData? material)
+    {
+        if (material == null) return;
+        material.IsVisible = !material.IsVisible;
+        SceneVersion++;
+    }
+
+    [RelayCommand]
+    private void ShowAllSelectedMaterials()
+    {
+        var target = SelectedSceneEntry ?? (SceneMeshes.Count > 0 ? SceneMeshes[0] : null);
+        if (target == null) return;
+        foreach (var mat in target.Mesh.Materials)
+            mat.IsVisible = true;
+        SceneVersion++;
+    }
+
+    [RelayCommand]
+    private void HideAllSelectedMaterials()
+    {
+        var target = SelectedSceneEntry ?? (SceneMeshes.Count > 0 ? SceneMeshes[0] : null);
+        if (target == null) return;
+        foreach (var mat in target.Mesh.Materials)
+            mat.IsVisible = false;
+        SceneVersion++;
+    }
+
+    private void RefreshSelectedMeshMaterials()
+    {
+        SelectedMeshMaterials.Clear();
+        var target = SelectedSceneEntry ?? (SceneMeshes.Count > 0 ? SceneMeshes[0] : null);
+        if (target != null)
+        {
+            var q = MaterialSearchQuery?.Trim();
+            bool hasQuery = !string.IsNullOrEmpty(q);
+            foreach (var mat in target.Mesh.Materials)
+            {
+                if (!hasQuery ||
+                    mat.Name.Contains(q!, StringComparison.OrdinalIgnoreCase) ||
+                    mat.SlotIndexLabel.Contains(q!, StringComparison.OrdinalIgnoreCase))
+                {
+                    SelectedMeshMaterials.Add(mat);
+                }
+            }
+        }
+        OnPropertyChanged(nameof(SceneMaterialsHeader));
+    }
+
+    [RelayCommand]
     private void ToggleSceneEntryVisibility(SceneMeshEntry? entry)
     {
         if (entry == null) return;
@@ -1238,6 +1371,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         RefreshFilteredSceneMeshes();
         if (SelectedSceneEntry != null && !SceneMeshes.Contains(SelectedSceneEntry))
             SelectedSceneEntry = null;
+        RefreshSelectedMeshMaterials();
         if (SceneMeshes.Count == 0)
         {
             MeshKindBadge = string.Empty;

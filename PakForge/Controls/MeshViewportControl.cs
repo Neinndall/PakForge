@@ -1273,6 +1273,8 @@ public sealed class MeshViewportControl : OpenGlControlBase, ICustomHitTest
                         var mat = sec.MaterialIndex >= 0 && sec.MaterialIndex < res.Mesh.Materials.Count
                             ? res.Mesh.Materials[sec.MaterialIndex]
                             : null;
+                        if (mat != null && !mat.IsVisible)
+                            continue;
                         if (mat?.IsTranslucent == true && mat.ShadingProfile != MaterialShadingProfile.Hair)
                             continue;
                         gl.DrawElements(GL_TRIANGLES, sec.IndexCount, GL_UNSIGNED_INT, (IntPtr)(sec.FirstIndex * sizeof(uint)));
@@ -1434,6 +1436,9 @@ public sealed class MeshViewportControl : OpenGlControlBase, ICustomHitTest
                         var mat = sec.MaterialIndex >= 0 && sec.MaterialIndex < res.Mesh.Materials.Count
                             ? res.Mesh.Materials[sec.MaterialIndex]
                             : null;
+
+                        if (mat != null && !mat.IsVisible)
+                            continue;
 
                         bool isMatTranslucent = mat?.IsTranslucent == true && mat.ShadingProfile != MaterialShadingProfile.Hair;
                         if (isMatTranslucent != translucentPass)
@@ -2050,6 +2055,45 @@ public sealed class MeshViewportControl : OpenGlControlBase, ICustomHitTest
         var right = Vector3.Normalize(Vector3.Cross(forward, Vector3.UnitY));
         var up = Vector3.UnitY;
 
+        float boost = 1.0f;
+        if (_heldKeys.Contains(Key.LeftShift) || _heldKeys.Contains(Key.RightShift))
+            boost = 3.0f;
+        else if (_heldKeys.Contains(Key.LeftCtrl) || _heldKeys.Contains(Key.RightCtrl))
+            boost = 0.25f;
+
+        // In model Orbit mode (without holding RMB Free-Look), W/S cleanly dolly zoom distance
+        // so _target stays anchored on the model instead of drifting behind it during LMB orbit.
+        if (!_isWorldFreeCamera && !_isFreeLooking)
+        {
+            bool changed = false;
+            float zoomDir = 0f;
+            if (_heldKeys.Contains(Key.W)) zoomDir -= 1f;
+            if (_heldKeys.Contains(Key.S)) zoomDir += 1f;
+            if (zoomDir != 0f)
+            {
+                float factor = MathF.Exp(zoomDir * 1.45f * boost * dt);
+                _distance = Math.Clamp(_distance * factor, _boundsRadius * 0.05f, _boundsRadius * 24.0f);
+                changed = true;
+            }
+
+            var panMove = Vector3.Zero;
+            if (_heldKeys.Contains(Key.D)) panMove += right;
+            if (_heldKeys.Contains(Key.A)) panMove -= right;
+            if (_heldKeys.Contains(Key.E)) panMove += up;
+            if (_heldKeys.Contains(Key.Q)) panMove -= up;
+            if (panMove.LengthSquared() > 1e-6f)
+            {
+                panMove = Vector3.Normalize(panMove);
+                float panSpeed = Math.Clamp(_distance * 0.45f, 20f, 600f);
+                _target += panMove * (panSpeed * boost * dt);
+                changed = true;
+            }
+
+            if (changed)
+                RequestNextFrameRendering();
+            return;
+        }
+
         var move = Vector3.Zero;
         if (_heldKeys.Contains(Key.W)) move += forward;
         if (_heldKeys.Contains(Key.S)) move -= forward;
@@ -2061,11 +2105,6 @@ public sealed class MeshViewportControl : OpenGlControlBase, ICustomHitTest
         if (move.LengthSquared() > 1e-6f)
         {
             move = Vector3.Normalize(move);
-            float boost = 1.0f;
-            if (_heldKeys.Contains(Key.LeftShift) || _heldKeys.Contains(Key.RightShift))
-                boost = 3.0f;
-            else if (_heldKeys.Contains(Key.LeftCtrl) || _heldKeys.Contains(Key.RightCtrl))
-                boost = 0.25f;
 
             // Keep fly speed human-comfortable even in huge .umap worlds (never Mach 1)
             float baseSpeed = Math.Clamp(_distance * 0.32f, 40f, 900f);

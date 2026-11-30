@@ -2,6 +2,7 @@ using System;
 using System.Collections.ObjectModel;
 using System.Globalization;
 using Avalonia.Media;
+using CommunityToolkit.Mvvm.ComponentModel;
 
 namespace PakForge.Models;
 
@@ -109,12 +110,13 @@ public sealed class VirtualFileItem
     }
 }
 
-public sealed class FolderNode
+public sealed partial class FolderNode : ObservableObject
 {
     public required string Name { get; init; }
     public required string FullPath { get; init; }
     public int FileCount { get; set; }
     public ObservableCollection<FolderNode> Children { get; } = [];
+    [ObservableProperty] private bool _isExpanded;
 
     public bool IsRoot => string.IsNullOrEmpty(FullPath);
     public string CountLabel => FileCount > 0 ? $"{FileCount:N0}" : string.Empty;

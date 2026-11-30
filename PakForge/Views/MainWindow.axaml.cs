@@ -69,6 +69,22 @@ public partial class MainWindow : Window
             Dispatcher.UIThread.Post(() => MeshViewport?.FocusOnEntry(entry));
         };
 
+        Vm.RevealInExplorerRequested += (folder, file) =>
+        {
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (file != null)
+                    AssetDataGrid?.ScrollIntoView(file, null);
+
+                // Wait one layout pass after expanding ancestor nodes so the TreeViewItem container exists
+                Dispatcher.UIThread.Post(() =>
+                {
+                    var container = ExplorerTreeView?.TreeContainerFromItem(folder);
+                    container?.BringIntoView();
+                }, DispatcherPriority.Background);
+            });
+        };
+
         Vm.PropertyChanged += (_, args) =>
         {
             if (args.PropertyName is nameof(MainWindowViewModel.HasSelectedAsset)
@@ -173,6 +189,13 @@ public partial class MainWindow : Window
         var result = await dlg.ShowDialog<GameProfile?>(this);
         if (result != null)
             Vm.UpdateProfile(result);
+    }
+
+    private void OnGoToFolderClick(object? sender, RoutedEventArgs e)
+    {
+        if (Vm == null) return;
+        var item = AssetDataGrid.SelectedItem as VirtualFileItem ?? Vm.SelectedFile;
+        Vm.GoToFolderInExplorer(item);
     }
 
     private async void OnCopyPathClick(object? sender, RoutedEventArgs e)
