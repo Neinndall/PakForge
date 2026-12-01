@@ -26,6 +26,7 @@ public sealed class WorkspaceSnapshot
     public string EngineVersion { get; set; } = string.Empty;
     public DateTime CreatedUtc { get; set; } = DateTime.UtcNow;
     public int FileCount { get; set; }
+    public int CachedJsonCount { get; set; }
     public List<SnapshotFileEntry> Files { get; set; } = [];
     public Dictionary<string, string>? CachedJsonByPath { get; set; }
 }

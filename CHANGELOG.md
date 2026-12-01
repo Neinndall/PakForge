@@ -1,5 +1,24 @@
 >>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>
 
+PakForge | v1.1.0.2
+
+HOTFIX UPDATE
+This update overhauls the Compare & Snapshot workbench with a dynamically filtered Explorer tree in Patch Delta mode, an IDE-grade OLD vs NEW Diff viewer with Split/Unified modes, context folding, colored diff gutters, and hunk navigation, plus a unified streaming Snapshot format that caches JSON diffs for all readable assets.
+
+New Features
+  - Filtered Explorer Diff Tree / Automatically prune and recount the Explorer folder tree when a Patch Delta or Archive filter is active (New + Mod, New, Modified, Removed), displaying only matching folders and exact counts with a DIFF TREE indicator.
+  - IDE-Grade OLD vs NEW Diff Viewer / Upgraded the text and JSON comparison view with Split and Unified modes, automatic unchanged-line folding (Changes Only with 3 lines of context), colored accent bars and +/-/~ sign gutters, previous/next change hunk navigation, live diff search, colored stat pills, and one-click Copy Patch.
+  - Unified Full Snapshots (.pfsnap) / Consolidated Quick and Smart snapshots into a single streaming compressed snapshot that caches JSON diffs for all readable assets (.uasset, .umap, .locres, .ini, .json, etc.) in parallel with real-time progress, Cancel support, instant manifest loading, and on-demand per-file diff lookup while remaining backward-compatible with older snapshots.
+
+Improvements
+  - Background Diff Computation / Moved diff calculation to a background thread so large localization (.locres) and configuration files compare smoothly without freezing the interface.
+  - Activity Rail & Compare Menu / Removed the redundant Compare Old Profile shortcut from the left activity rail so all comparison modes stay cleanly centralized in the top Compare menu and Mount Mode selector.
+
+Bug Fixes
+  - Diff Summary Bar Layout / Fixed text overlap in the OLD vs NEW summary strip when displaying long asset paths or status notices on assets without a cached baseline.
+
+>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>
+
 PakForge | v1.1.0.1
 
 HOTFIX UPDATE

@@ -43,8 +43,7 @@
           </MenuItem>
 
           <MenuItem Header="_Snapshots">
-            <MenuItem Header="Quick Save Snapshot (.pfsnap)" Command="{Binding QuickSaveSnapshotCommand}" />
-            <MenuItem Header="Save Smart Snapshot (Index + Filtered JSONs)..." Click="OnSaveSmartSnapshotClick" />
+            <MenuItem Header="Save Snapshot (.pfsnap)" Command="{Binding SaveSnapshotCommand}" />
             <MenuItem Header="Save Snapshot As (.pfsnap)..." Click="OnSaveSnapshotAsClick" />
             <Separator />
             <MenuItem Header="Open Snapshots Folder" Click="OnOpenSnapshotsFolderClick" />
@@ -178,8 +177,8 @@
       <Border Grid.Column="0" Background="#0A0D12" BorderBrush="#1C2433" BorderThickness="0,0,1,0" Padding="0,10">
         <Grid RowDefinitions="Auto,*,Auto">
           <StackPanel Grid.Row="0" Spacing="5" HorizontalAlignment="Center">
-            <!-- Quick Save Snapshot (.pfsnap) -->
-            <Button Classes="rail" Command="{Binding QuickSaveSnapshotCommand}" ToolTip.Tip="Quick Save Snapshot (.pfsnap)">
+            <!-- Save Snapshot (.pfsnap) -->
+            <Button Classes="rail" Command="{Binding SaveSnapshotCommand}" ToolTip.Tip="Save Snapshot (.pfsnap)">
               <Viewbox Width="17" Height="17">
                 <Canvas Width="24" Height="24">
                   <Path Data="M19,21 H5 A2,2 0 0,1 3,19 V5 A2,2 0 0,1 5,3 H16 L21,8 V19 A2,2 0 0,1 19,21 Z M17,21 V13 H7 V21 M7,3 V8 H15"
@@ -188,17 +187,7 @@
               </Viewbox>
             </Button>
 
-            <!-- Directory / Profile Diff (Full OLD vs NEW) -->
-            <Button Classes="rail" Click="OnCompareOldProfileClick" ToolTip.Tip="Directory Diff: Compare against Old Profile (Full OLD vs NEW: Text &amp; Images)">
-              <Viewbox Width="17" Height="17">
-                <Canvas Width="24" Height="24">
-                  <Path Data="M12,3 V21 M3,5 H9 V19 H3 Z M15,5 H21 V19 H15 Z"
-                        Stroke="#A78BFA" StrokeThickness="1.7" StrokeJoin="Round" StrokeLineCap="Round" />
-                </Canvas>
-              </Viewbox>
-            </Button>
-
-            <!-- Group 3: Filters -->
+            <!-- Reset All Search & Filters -->
             <Button Classes="rail" Command="{Binding ClearFiltersCommand}" ToolTip.Tip="Reset All Search &amp; Filters">
               <Viewbox Width="17" Height="17">
                 <Canvas Width="24" Height="24">
@@ -241,7 +230,7 @@
           <Border Grid.Row="0" Padding="12,9,10,6">
             <Grid ColumnDefinitions="*,Auto">
               <TextBlock Text="EXPLORER" FontSize="10.5" FontWeight="Bold" LetterSpacing="0.8" Foreground="#64748B" VerticalAlignment="Center" />
-              <TextBlock Grid.Column="1" Text="PAK / UTOC" FontSize="9.5" FontWeight="SemiBold" Foreground="#38BDF8" VerticalAlignment="Center" />
+              <TextBlock Grid.Column="1" Text="{Binding ExplorerModeBadge}" FontSize="9.5" FontWeight="SemiBold" Foreground="{Binding ExplorerModeBadgeColor}" VerticalAlignment="Center" />
             </Grid>
           </Border>
 
@@ -1393,32 +1382,105 @@
               <TabItem Header="OLD vs NEW" IsVisible="{Binding HasActiveComparison}">
               <Grid RowDefinitions="Auto,Auto,*">
                 <!-- Controls Bar -->
-                <Border Grid.Row="0" Background="#0D121A" BorderBrush="#1C2433" BorderThickness="0,1,0,1" Padding="12,5">
-                  <Grid ColumnDefinitions="*,Auto">
-                    <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="6">
-                      <Button Classes="subtle" Content="Compare Directory / Profile..." Click="OnCompareOldProfileClick" FontSize="11.5" />
-                      <Button Classes="subtle" Content="Compare Snapshot (.pfsnap)..." Click="OnLoadSnapshotClick" FontSize="11.5" />
-                      <Button Classes="ghost" Content="Load External .json..." Click="OnLoadExternalDiffClick" FontSize="11.5" />
+                <Border Grid.Row="0" Background="#0D121A" BorderBrush="#1C2433" BorderThickness="0,1,0,1" Padding="10,5">
+                  <Grid ColumnDefinitions="Auto,*,Auto">
+                    <!-- Left: Baseline Source Actions -->
+                    <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                      <Button Classes="subtle" Content="Directory / Profile..." Click="OnCompareOldProfileClick" FontSize="11" Padding="8,3.5" />
+                      <Button Classes="subtle" Content="Snapshot (.pfsnap)..." Click="OnLoadSnapshotClick" FontSize="11" Padding="8,3.5" />
+                      <Button Classes="ghost" Content="External .json..." Click="OnLoadExternalDiffClick" FontSize="11" Padding="7,3.5" />
+                      <Border Width="1" Height="16" Background="#1E293B" Margin="2,0" IsVisible="{Binding HasSideBySideTextDiff}" />
+                      <Button Classes="ghost" Content="Copy Patch" Click="OnCopyDiffPatchClick" IsVisible="{Binding HasSideBySideTextDiff}" FontSize="11" Padding="7,3.5" ToolTip.Tip="Copy unified diff patch to clipboard" />
                     </StackPanel>
-                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+
+                    <!-- Right: View Mode, Hunk Folding, Navigation, Search & Image Heatmap -->
+                    <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
+                      <!-- Image Diff Heatmap Controls -->
                       <Border Background="#2E1065" CornerRadius="4" Padding="7,2" IsVisible="{Binding HasImageDiff}">
-                        <TextBlock Text="{Binding DiffPixelChangeText}" FontSize="11" FontWeight="SemiBold" Foreground="#F472B6" />
+                        <TextBlock Text="{Binding DiffPixelChangeText}" FontSize="10.5" FontWeight="SemiBold" Foreground="#F472B6" />
                       </Border>
-                      <CheckBox Content="Pixel Heatmap" IsChecked="{Binding ShowPixelHeatmap}" IsVisible="{Binding HasImageDiff}" FontSize="11.5" Foreground="#CBD5E1" />
+                      <CheckBox Content="Heatmap" IsChecked="{Binding ShowPixelHeatmap}" IsVisible="{Binding HasImageDiff}" FontSize="11" Foreground="#CBD5E1" />
+
+                      <!-- Split / Unified Segmented Toggle -->
+                      <Border Background="#080C12" BorderBrush="#1E293B" BorderThickness="1" CornerRadius="5" Padding="2" IsVisible="{Binding HasSideBySideTextDiff}">
+                        <StackPanel Orientation="Horizontal" Spacing="2">
+                          <Button Classes="ghost"
+                                  Content="Split"
+                                  Command="{Binding SetDiffViewModeCommand}"
+                                  CommandParameter="Split"
+                                  Background="{Binding SplitModeBackground}"
+                                  Foreground="{Binding SplitModeForeground}"
+                                  FontSize="10.5" FontWeight="SemiBold" Padding="8,2.5" CornerRadius="4" />
+                          <Button Classes="ghost"
+                                  Content="Unified"
+                                  Command="{Binding SetDiffViewModeCommand}"
+                                  CommandParameter="Unified"
+                                  Background="{Binding UnifiedModeBackground}"
+                                  Foreground="{Binding UnifiedModeForeground}"
+                                  FontSize="10.5" FontWeight="SemiBold" Padding="8,2.5" CornerRadius="4" />
+                        </StackPanel>
+                      </Border>
+
+                      <!-- Changes Only (Context Folding) -->
+                      <CheckBox Content="Changes Only"
+                                IsChecked="{Binding ShowDiffChangesOnly}"
+                                IsVisible="{Binding HasSideBySideTextDiff}"
+                                FontSize="11"
+                                Foreground="#CBD5E1"
+                                ToolTip.Tip="Show only changed hunks with 3 lines of surrounding context (uncheck to view the full file)" />
+
+                      <!-- Prev / Next Change Hunk Navigation -->
+                      <Border Background="#080C12" BorderBrush="#1E293B" BorderThickness="1" CornerRadius="5" Padding="2" IsVisible="{Binding CanNavigateDiffHunks}">
+                        <StackPanel Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+                          <Button Classes="ghost" Content="▲" Command="{Binding PrevDiffChangeCommand}" FontSize="9.5" Padding="6,2.5" ToolTip.Tip="Previous change hunk" />
+                          <TextBlock Text="{Binding DiffHunkNavLabel}" FontFamily="Cascadia Mono, Consolas, monospace" FontSize="10.5" Foreground="#94A3B8" VerticalAlignment="Center" Margin="3,0" />
+                          <Button Classes="ghost" Content="▼" Command="{Binding NextDiffChangeCommand}" FontSize="9.5" Padding="6,2.5" ToolTip.Tip="Next change hunk" />
+                        </StackPanel>
+                      </Border>
+
+                      <!-- Diff Search -->
+                      <TextBox Width="140"
+                               Text="{Binding DiffSearchQuery}"
+                               Watermark="Filter diff..."
+                               IsVisible="{Binding HasSideBySideTextDiff}"
+                               FontSize="11" />
                     </StackPanel>
                   </Grid>
                 </Border>
 
-                <!-- Summary Strip -->
+                <!-- Summary Strip with Colored Stat Pills -->
                 <Border Grid.Row="1" Background="#0E131B" BorderBrush="#1C2433" BorderThickness="0,0,0,1" Padding="12,5">
                   <Grid ColumnDefinitions="*,Auto">
-                    <TextBlock Grid.Column="0" FontSize="11.5" Foreground="#94A3B8" TextTrimming="CharacterEllipsis">
-                      <Run Text="OLD: " Foreground="#FCA5A5" FontWeight="Bold" />
-                      <Run Text="{Binding DiffBaselineLabel}" Foreground="#F8FAFC" />
-                      <Run Text="   ⇄   NEW: " Foreground="#6EE7B7" FontWeight="Bold" />
-                      <Run Text="{Binding DiffTargetLabel}" Foreground="#38BDF8" />
-                    </TextBlock>
-                    <TextBlock Grid.Column="1" Text="{Binding DiffStats}" FontSize="11.5" FontWeight="SemiBold" Foreground="#CBD5E1" />
+                    <Grid Grid.Column="0" ColumnDefinitions="Auto,Auto,Auto,Auto,*" Margin="0,0,12,0" VerticalAlignment="Center">
+                      <Border Grid.Column="0" Background="#2E1117" BorderBrush="#7F1D1D" BorderThickness="1" CornerRadius="3" Padding="5,1" Margin="0,0,6,0" VerticalAlignment="Center">
+                        <TextBlock Text="OLD" FontSize="9" FontWeight="Bold" Foreground="#FCA5A5" />
+                      </Border>
+                      <TextBlock Grid.Column="1" Text="{Binding DiffBaselineLabel}" FontSize="11.5" Foreground="#E2E8F0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="260" />
+                      <TextBlock Grid.Column="2" Text="⇄" FontSize="12" Foreground="#475569" VerticalAlignment="Center" Margin="8,0" />
+                      <Border Grid.Column="3" Background="#0A291E" BorderBrush="#065F46" BorderThickness="1" CornerRadius="3" Padding="5,1" Margin="0,0,6,0" VerticalAlignment="Center">
+                        <TextBlock Text="NEW" FontSize="9" FontWeight="Bold" Foreground="#6EE7B7" />
+                      </Border>
+                      <TextBlock Grid.Column="4" Text="{Binding DiffTargetLabel}" FontSize="11.5" Foreground="#38BDF8" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                    </Grid>
+
+                    <!-- Right: Structured Diff Stat Pills -->
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="5" VerticalAlignment="Center" IsVisible="{Binding HasSideBySideTextDiff}">
+                      <Border Background="#0A291E" BorderBrush="#065F46" BorderThickness="1" CornerRadius="4" Padding="6,1.5" IsVisible="{Binding HasDiffChanges}">
+                        <TextBlock Text="{Binding DiffAddedLabel}" FontFamily="Cascadia Mono, Consolas, monospace" FontSize="10.5" FontWeight="Bold" Foreground="#34D399" />
+                      </Border>
+                      <Border Background="#2E1117" BorderBrush="#7F1D1D" BorderThickness="1" CornerRadius="4" Padding="6,1.5" IsVisible="{Binding HasDiffChanges}">
+                        <TextBlock Text="{Binding DiffRemovedLabel}" FontFamily="Cascadia Mono, Consolas, monospace" FontSize="10.5" FontWeight="Bold" Foreground="#F87171" />
+                      </Border>
+                      <Border Background="#2B1D08" BorderBrush="#92400E" BorderThickness="1" CornerRadius="4" Padding="6,1.5" IsVisible="{Binding HasDiffModified}">
+                        <TextBlock Text="{Binding DiffModifiedLabel}" FontFamily="Cascadia Mono, Consolas, monospace" FontSize="10.5" FontWeight="Bold" Foreground="#FBBF24" />
+                      </Border>
+                      <Border Background="#111C2D" BorderBrush="#1E3A5F" BorderThickness="1" CornerRadius="4" Padding="7,1.5" IsVisible="{Binding IsDiffIdentical}">
+                        <TextBlock Text="Identical text (binary/metadata change)" FontSize="10.5" FontWeight="SemiBold" Foreground="#7DD3FC" />
+                      </Border>
+                      <Border Background="#111722" BorderBrush="#1E293B" BorderThickness="1" CornerRadius="4" Padding="6,1.5">
+                        <TextBlock Text="{Binding DiffTotalLinesLabel}" FontFamily="Cascadia Mono, Consolas, monospace" FontSize="10.5" Foreground="#94A3B8" />
+                      </Border>
+                    </StackPanel>
                   </Grid>
                 </Border>
 
@@ -1483,20 +1545,27 @@
                     </Grid>
                   </Border>
 
-                  <!-- SIDE-BY-SIDE TEXT / JSON DIFF VIEW (DiffPlex Myers) -->
+                  <!-- TEXT / JSON DIFF VIEW (Split Side-by-Side OR Unified) -->
                   <Grid Grid.Row="1" Background="#0A0E15">
-                    <Grid RowDefinitions="Auto,*" IsVisible="{Binding HasSideBySideTextDiff}">
-                      <Grid Grid.Row="0" ColumnDefinitions="*,1,*" Background="#0E131B">
-                        <Border Grid.Column="0" Padding="10,4" BorderBrush="#1C2433" BorderThickness="0,0,0,1">
-                          <TextBlock Text="OLD (Baseline)" FontSize="10.5" FontWeight="Bold" Foreground="#FCA5A5" />
+                    <!-- SPLIT (SIDE-BY-SIDE) DIFF VIEW -->
+                    <Grid RowDefinitions="Auto,*" IsVisible="{Binding IsSplitDiffVisible}">
+                      <Grid Grid.Row="0" ColumnDefinitions="*,1,*">
+                        <Border Grid.Column="0" Background="#160E13" Padding="10,4" BorderBrush="#1C2433" BorderThickness="0,0,0,1">
+                          <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                            <Ellipse Width="7" Height="7" Fill="#EF4444" VerticalAlignment="Center" />
+                            <TextBlock Text="OLD (Baseline)" FontSize="10.5" FontWeight="Bold" Foreground="#FCA5A5" />
+                          </StackPanel>
                         </Border>
                         <Border Grid.Column="1" Background="#1C2433" />
-                        <Border Grid.Column="2" Padding="10,4" BorderBrush="#1C2433" BorderThickness="0,0,0,1">
-                          <TextBlock Text="NEW (Current)" FontSize="10.5" FontWeight="Bold" Foreground="#6EE7B7" />
+                        <Border Grid.Column="2" Background="#0B1B16" Padding="10,4" BorderBrush="#1C2433" BorderThickness="0,0,0,1">
+                          <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                            <Ellipse Width="7" Height="7" Fill="#10B981" VerticalAlignment="Center" />
+                            <TextBlock Text="NEW (Current)" FontSize="10.5" FontWeight="Bold" Foreground="#6EE7B7" />
+                          </StackPanel>
                         </Border>
                       </Grid>
 
-                      <ListBox Grid.Row="1" ItemsSource="{Binding SideBySideDiffRows}" Background="#0A0E15" BorderThickness="0">
+                      <ListBox Grid.Row="1" x:Name="SplitDiffListBox" ItemsSource="{Binding SideBySideDiffRows}" Background="#0A0E15" BorderThickness="0">
                         <ListBox.Styles>
                           <Style Selector="ListBoxItem">
                             <Setter Property="Padding" Value="0" />
@@ -1505,33 +1574,125 @@
                         </ListBox.Styles>
                         <ListBox.ItemTemplate>
                           <DataTemplate DataType="models:SideBySideDiffRow">
-                            <Grid ColumnDefinitions="*,1,*">
-                              <!-- LEFT (OLD) -->
-                              <Border Grid.Column="0" Background="{Binding LeftBackground}" Padding="6,1">
-                                <Grid ColumnDefinitions="42,*">
-                                  <TextBlock Grid.Column="0" Text="{Binding LeftNumber}" FontFamily="Cascadia Code, Consolas, monospace" FontSize="11" Foreground="#475569" HorizontalAlignment="Right" Margin="0,0,8,0" />
-                                  <TextBlock Grid.Column="1" Text="{Binding LeftText}" FontFamily="Cascadia Code, Consolas, monospace" FontSize="11.5" Foreground="{Binding LeftForeground}" TextTrimming="CharacterEllipsis" />
+                            <Grid>
+                              <!-- HUNK HEADER SEPARATOR -->
+                              <Border IsVisible="{Binding IsHunkHeader}"
+                                      Background="#0F1D30"
+                                      BorderBrush="#1E3A5F"
+                                      BorderThickness="0,1,0,1">
+                                <Grid ColumnDefinitions="3,*">
+                                  <Border Grid.Column="0" Background="#38BDF8" />
+                                  <TextBlock Grid.Column="1"
+                                             Text="{Binding HunkHeaderText}"
+                                             FontFamily="Cascadia Code, Consolas, monospace"
+                                             FontSize="10.5"
+                                             FontWeight="SemiBold"
+                                             Foreground="#7DD3FC"
+                                             Padding="10,4" />
                                 </Grid>
                               </Border>
 
-                              <Border Grid.Column="1" Background="#1C2433" />
-
-                              <!-- RIGHT (NEW) -->
-                              <Border Grid.Column="2" Background="{Binding RightBackground}" Padding="6,1">
-                                <Grid ColumnDefinitions="42,*">
-                                  <TextBlock Grid.Column="0" Text="{Binding RightNumber}" FontFamily="Cascadia Code, Consolas, monospace" FontSize="11" Foreground="#475569" HorizontalAlignment="Right" Margin="0,0,8,0" />
-                                  <TextBlock Grid.Column="1" Text="{Binding RightText}" FontFamily="Cascadia Code, Consolas, monospace" FontSize="11.5" Foreground="{Binding RightForeground}" TextTrimming="CharacterEllipsis" />
+                              <!-- NORMAL DIFF ROW -->
+                              <Grid ColumnDefinitions="*,1,*" IsVisible="{Binding !IsHunkHeader}">
+                                <!-- LEFT (OLD) -->
+                                <Grid Grid.Column="0" ColumnDefinitions="3,46,18,*">
+                                  <Border Grid.Column="0" Background="{Binding LeftAccent}" />
+                                  <Border Grid.Column="1" Background="{Binding LeftGutterBackground}" Padding="0,1.5,7,1.5">
+                                    <TextBlock Text="{Binding LeftNumber}" FontFamily="Cascadia Code, Consolas, monospace" FontSize="10.5" Foreground="#475569" HorizontalAlignment="Right" />
+                                  </Border>
+                                  <Border Grid.Column="2" Background="{Binding LeftBackground}" Padding="0,1.5">
+                                    <TextBlock Text="{Binding LeftPrefix}" FontFamily="Cascadia Code, Consolas, monospace" FontSize="11" FontWeight="Bold" Foreground="{Binding LeftPrefixForeground}" HorizontalAlignment="Center" />
+                                  </Border>
+                                  <Border Grid.Column="3" Background="{Binding LeftBackground}" Padding="2,1.5,8,1.5">
+                                    <TextBlock Text="{Binding LeftText}" FontFamily="Cascadia Code, Consolas, monospace" FontSize="11.5" Foreground="{Binding LeftForeground}" TextTrimming="CharacterEllipsis" />
+                                  </Border>
                                 </Grid>
-                              </Border>
+
+                                <Border Grid.Column="1" Background="#1C2433" />
+
+                                <!-- RIGHT (NEW) -->
+                                <Grid Grid.Column="2" ColumnDefinitions="3,46,18,*">
+                                  <Border Grid.Column="0" Background="{Binding RightAccent}" />
+                                  <Border Grid.Column="1" Background="{Binding RightGutterBackground}" Padding="0,1.5,7,1.5">
+                                    <TextBlock Text="{Binding RightNumber}" FontFamily="Cascadia Code, Consolas, monospace" FontSize="10.5" Foreground="#475569" HorizontalAlignment="Right" />
+                                  </Border>
+                                  <Border Grid.Column="2" Background="{Binding RightBackground}" Padding="0,1.5">
+                                    <TextBlock Text="{Binding RightPrefix}" FontFamily="Cascadia Code, Consolas, monospace" FontSize="11" FontWeight="Bold" Foreground="{Binding RightPrefixForeground}" HorizontalAlignment="Center" />
+                                  </Border>
+                                  <Border Grid.Column="3" Background="{Binding RightBackground}" Padding="2,1.5,8,1.5">
+                                    <TextBlock Text="{Binding RightText}" FontFamily="Cascadia Code, Consolas, monospace" FontSize="11.5" Foreground="{Binding RightForeground}" TextTrimming="CharacterEllipsis" />
+                                  </Border>
+                                </Grid>
+                              </Grid>
                             </Grid>
                           </DataTemplate>
                         </ListBox.ItemTemplate>
                       </ListBox>
                     </Grid>
 
-                    <TextBlock Text="Select 'Compare Old Profile...' (for full text + image OLD vs NEW) or load a Smart Snapshot (.pfsnap) to inspect side-by-side differences."
+                    <!-- UNIFIED DIFF VIEW -->
+                    <Grid RowDefinitions="Auto,*" IsVisible="{Binding IsUnifiedDiffVisible}">
+                      <Border Grid.Row="0" Background="#0E131B" BorderBrush="#1C2433" BorderThickness="0,0,0,1" Padding="3,4,10,4">
+                        <Grid ColumnDefinitions="46,46,20,*">
+                          <TextBlock Grid.Column="0" Text="OLD" FontSize="9.5" FontWeight="Bold" Foreground="#64748B" HorizontalAlignment="Right" Margin="0,0,7,0" />
+                          <TextBlock Grid.Column="1" Text="NEW" FontSize="9.5" FontWeight="Bold" Foreground="#64748B" HorizontalAlignment="Right" Margin="0,0,7,0" />
+                          <TextBlock Grid.Column="2" Text="±" FontSize="10" FontWeight="Bold" Foreground="#64748B" HorizontalAlignment="Center" />
+                          <TextBlock Grid.Column="3" Text="UNIFIED DIFF (OLD → NEW)" FontSize="10" FontWeight="Bold" Foreground="#94A3B8" Margin="4,0,0,0" />
+                        </Grid>
+                      </Border>
+
+                      <ListBox Grid.Row="1" x:Name="UnifiedDiffListBox" ItemsSource="{Binding UnifiedDiffRows}" Background="#0A0E15" BorderThickness="0">
+                        <ListBox.Styles>
+                          <Style Selector="ListBoxItem">
+                            <Setter Property="Padding" Value="0" />
+                            <Setter Property="MinHeight" Value="20" />
+                          </Style>
+                        </ListBox.Styles>
+                        <ListBox.ItemTemplate>
+                          <DataTemplate DataType="models:DiffLineItem">
+                            <Grid>
+                              <!-- HUNK HEADER SEPARATOR -->
+                              <Border IsVisible="{Binding IsHunkHeader}"
+                                      Background="#0F1D30"
+                                      BorderBrush="#1E3A5F"
+                                      BorderThickness="0,1,0,1">
+                                <Grid ColumnDefinitions="3,*">
+                                  <Border Grid.Column="0" Background="#38BDF8" />
+                                  <TextBlock Grid.Column="1"
+                                             Text="{Binding Text}"
+                                             FontFamily="Cascadia Code, Consolas, monospace"
+                                             FontSize="10.5"
+                                             FontWeight="SemiBold"
+                                             Foreground="#7DD3FC"
+                                             Padding="10,4" />
+                                </Grid>
+                              </Border>
+
+                              <!-- UNIFIED LINE ROW -->
+                              <Grid ColumnDefinitions="3,46,46,20,*" IsVisible="{Binding !IsHunkHeader}">
+                                <Border Grid.Column="0" Background="{Binding AccentBorder}" />
+                                <Border Grid.Column="1" Background="{Binding GutterBackground}" Padding="0,1.5,7,1.5">
+                                  <TextBlock Text="{Binding LeftNumberText}" FontFamily="Cascadia Code, Consolas, monospace" FontSize="10.5" Foreground="#475569" HorizontalAlignment="Right" />
+                                </Border>
+                                <Border Grid.Column="2" Background="{Binding GutterBackground}" BorderBrush="#151D2B" BorderThickness="1,0,0,0" Padding="0,1.5,7,1.5">
+                                  <TextBlock Text="{Binding RightNumberText}" FontFamily="Cascadia Code, Consolas, monospace" FontSize="10.5" Foreground="#475569" HorizontalAlignment="Right" />
+                                </Border>
+                                <Border Grid.Column="3" Background="{Binding RowBackground}" Padding="0,1.5">
+                                  <TextBlock Text="{Binding Prefix}" FontFamily="Cascadia Code, Consolas, monospace" FontSize="11" FontWeight="Bold" Foreground="{Binding PrefixForeground}" HorizontalAlignment="Center" />
+                                </Border>
+                                <Border Grid.Column="4" Background="{Binding RowBackground}" Padding="2,1.5,10,1.5">
+                                  <TextBlock Text="{Binding Text}" FontFamily="Cascadia Code, Consolas, monospace" FontSize="11.5" Foreground="{Binding TextForeground}" TextTrimming="CharacterEllipsis" />
+                                </Border>
+                              </Grid>
+                            </Grid>
+                          </DataTemplate>
+                        </ListBox.ItemTemplate>
+                      </ListBox>
+                    </Grid>
+
+                    <TextBlock Text="{Binding DiffStats}"
                                IsVisible="{Binding !HasSideBySideTextDiff}"
-                               Foreground="#64748B" FontSize="12.5" TextWrapping="Wrap" MaxWidth="520" TextAlignment="Center"
+                               Foreground="#94A3B8" FontSize="12" TextWrapping="Wrap" MaxWidth="560" TextAlignment="Center"
                                HorizontalAlignment="Center" VerticalAlignment="Center" />
                   </Grid>
                 </Grid>
@@ -1562,10 +1723,11 @@
 
     <!-- ROW 4: RAZOR-THIN IDE STATUS BAR -->
     <Border Grid.Row="4" Background="#080B10" BorderBrush="#1C2433" BorderThickness="0,1,0,0" Padding="12,4">
-      <Grid ColumnDefinitions="*,Auto,Auto">
+      <Grid ColumnDefinitions="*,Auto,Auto,Auto">
         <TextBlock Grid.Column="0" Text="{Binding StatusText}" FontSize="11" Foreground="#94A3B8" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,0,16,0" />
-        <ProgressBar Grid.Column="1" Width="110" Height="4" IsIndeterminate="True" IsVisible="{Binding IsBusy}" VerticalAlignment="Center" Margin="0,0,16,0" />
-        <TextBlock Grid.Column="2" Text="{Binding StatusFooterVersion}" FontSize="10.5" Foreground="#475569" VerticalAlignment="Center" />
+        <Button Grid.Column="1" Classes="ghost" Content="Cancel" Command="{Binding CancelSaveSnapshotCommand}" IsVisible="{Binding IsSavingSnapshot}" FontSize="10.5" Padding="7,1.5" Margin="0,0,10,0" Foreground="#F87171" />
+        <ProgressBar Grid.Column="2" Width="110" Height="4" IsIndeterminate="True" IsVisible="{Binding IsBusy}" VerticalAlignment="Center" Margin="0,0,16,0" />
+        <TextBlock Grid.Column="3" Text="{Binding StatusFooterVersion}" FontSize="10.5" Foreground="#475569" VerticalAlignment="Center" />
       </Grid>
     </Border>
   </Grid>

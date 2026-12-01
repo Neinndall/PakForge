@@ -116,6 +116,43 @@ public sealed class SnapshotServiceTests : IDisposable
         Assert.All(current, f => Assert.Equal(FileDeltaStatus.None, f.DeltaStatus));
     }
 
+    [Fact]
+    public void SaveStreamingSmartSnapshot_RoundTrip_LoadsManifestAndReadsAnyJsonOnDemand()
+    {
+        var profile = new GameProfile { Name = "DeadByDaylight", EngineVersion = "GAME_DeadByDaylight" };
+        var files = new List<VirtualFileItem>
+        {
+            MakeFile("DeadByDaylight/Content/Blueprints/Snowman/SnowmanTunableDB.uasset", 4200, "pakchunk15-Windows.utoc"),
+            MakeFile("DeadByDaylight/Content/Localization/DeadByDaylight/es/DeadByDaylight.locres", 10760000, "pakchunk4-Windows.pak"),
+            MakeFile("DeadByDaylight/Config/DefaultGameplayTags.ini", 464000, "pakchunk4-Windows.pak")
+        };
+
+        var snapPath = Path.Combine(_tempDir, "full_smart.pfsnap");
+        var (savedPath, cachedCount) = _service.SaveStreamingSmartSnapshot(
+            profile,
+            files,
+            files,
+            f => $"{{\"Asset\":\"{f.Name}\",\"Size\":{f.Size}}}",
+            snapPath);
+
+        Assert.Equal(snapPath, savedPath);
+        Assert.Equal(3, cachedCount);
+        Assert.True(SnapshotService.IsArchiveSnapshot(savedPath));
+
+        var loaded = _service.LoadSnapshot(savedPath);
+        Assert.Equal(3, loaded.FileCount);
+        Assert.Equal(3, loaded.CachedJsonCount);
+        Assert.Null(loaded.CachedJsonByPath); // On-demand ZIP: zero RAM dictionary bloat
+
+        Assert.True(SnapshotService.TryReadCachedJsonFromArchive(savedPath, "DeadByDaylight/Content/Blueprints/Snowman/SnowmanTunableDB.uasset", out var snowmanJson));
+        Assert.Contains("SnowmanTunableDB.uasset", snowmanJson);
+
+        Assert.True(SnapshotService.TryReadCachedJsonFromArchive(savedPath, "deadbydaylight/content/localization/deadbydaylight/es/deadbydaylight.locres", out var locresJson));
+        Assert.Contains("DeadByDaylight.locres", locresJson);
+
+        Assert.False(SnapshotService.TryReadCachedJsonFromArchive(savedPath, "NonExistent/File.uasset", out _));
+    }
+
     private static VirtualFileItem MakeFile(string path, long size, string archive)
     {
         var slash = path.LastIndexOf('/');
