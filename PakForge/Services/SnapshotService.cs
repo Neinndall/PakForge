@@ -5,12 +5,17 @@ using System.IO.Compression;
 using System.Linq;
 using System.Text;
 using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
 using PakForge.Models;
 
 namespace PakForge.Services;
 
 public sealed class SnapshotService
 {
+    private const string ManifestEntryName = "manifest.json";
+    private const string JsonEntryPrefix = "json/";
+
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         WriteIndented = false
@@ -68,12 +73,169 @@ public sealed class SnapshotService
         return path;
     }
 
+    public (string FilePath, int CachedCount) SaveStreamingSmartSnapshot(
+        GameProfile profile,
+        IReadOnlyList<VirtualFileItem> allFiles,
+        IReadOnlyList<VirtualFileItem> targets,
+        Func<VirtualFileItem, string?> jsonExtractor,
+        string? customFilePath = null,
+        Action<int, int, int, string>? onProgress = null,
+        CancellationToken ct = default)
+    {
+        var now = DateTime.UtcNow;
+        var safeName = string.Concat(profile.Name.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c));
+        var path = string.IsNullOrWhiteSpace(customFilePath)
+            ? Path.Combine(SnapshotsDirectory, $"{safeName}_{now:yyyyMMdd_HHmmss}.pfsnap")
+            : customFilePath;
+
+        var dir = Path.GetDirectoryName(path);
+        if (!string.IsNullOrEmpty(dir))
+            Directory.CreateDirectory(dir);
+
+        var tempPath = path + ".tmp";
+        int cachedCount = 0;
+        int processed = 0;
+        var zipLock = new object();
+        var writtenKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        try
+        {
+            using (var fs = File.Create(tempPath))
+            using (var archive = new ZipArchive(fs, ZipArchiveMode.Create, leaveOpen: false))
+            {
+                var options = new ParallelOptions
+                {
+                    MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount - 1, 2, 8),
+                    CancellationToken = ct
+                };
+
+                Parallel.ForEach(targets, options, item =>
+                {
+                    string? json = null;
+                    try
+                    {
+                        json = jsonExtractor(item);
+                    }
+                    catch
+                    {
+                        // Skip unparseable entries
+                    }
+
+                    if (!string.IsNullOrEmpty(json))
+                    {
+                        var entryName = BuildJsonEntryName(item.Path);
+                        lock (zipLock)
+                        {
+                            if (writtenKeys.Add(entryName))
+                            {
+                                var entry = archive.CreateEntry(entryName, CompressionLevel.Fastest);
+                                using var writer = new StreamWriter(entry.Open(), Encoding.UTF8);
+                                writer.Write(json);
+                                cachedCount++;
+                            }
+                        }
+                    }
+
+                    int done = Interlocked.Increment(ref processed);
+                    if (done % 100 == 0 || done == targets.Count)
+                    {
+                        onProgress?.Invoke(done, targets.Count, Volatile.Read(ref cachedCount), item.Name);
+                    }
+                });
+
+                var snapshot = new WorkspaceSnapshot
+                {
+                    Label = $"{profile.Name} ({now.ToLocalTime():yyyy-MM-dd HH:mm})",
+                    ProfileName = profile.Name,
+                    EngineVersion = profile.EngineVersion,
+                    CreatedUtc = now,
+                    FileCount = allFiles.Count,
+                    CachedJsonCount = cachedCount,
+                    Files = allFiles.Select(f => new SnapshotFileEntry
+                    {
+                        Path = f.Path,
+                        Size = f.Size,
+                        ArchiveName = f.ArchiveName
+                    }).ToList()
+                };
+
+                var manifestEntry = archive.CreateEntry(ManifestEntryName, CompressionLevel.Fastest);
+                using var manifestStream = manifestEntry.Open();
+                JsonSerializer.Serialize(manifestStream, snapshot, JsonOptions);
+            }
+
+            File.Move(tempPath, path, overwrite: true);
+            return (path, cachedCount);
+        }
+        catch
+        {
+            try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch { }
+            throw;
+        }
+    }
+
+    public static bool IsArchiveSnapshot(string filePath)
+    {
+        if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath)) return false;
+        using var fs = File.OpenRead(filePath);
+        int b0 = fs.ReadByte();
+        int b1 = fs.ReadByte();
+        return b0 == 'P' && b1 == 'K';
+    }
+
     public WorkspaceSnapshot LoadSnapshot(string filePath)
     {
+        if (IsArchiveSnapshot(filePath))
+        {
+            using var archive = ZipFile.OpenRead(filePath);
+            var manifest = archive.GetEntry(ManifestEntryName)
+                           ?? throw new InvalidDataException("Smart Snapshot archive is missing manifest.json.");
+            using var stream = manifest.Open();
+            var snap = JsonSerializer.Deserialize<WorkspaceSnapshot>(stream, JsonOptions)
+                       ?? throw new InvalidDataException("Snapshot manifest is empty or corrupted.");
+            if (snap.CachedJsonCount == 0 && snap.CachedJsonByPath is { Count: > 0 })
+                snap.CachedJsonCount = snap.CachedJsonByPath.Count;
+            return snap;
+        }
+
         using var fs = File.OpenRead(filePath);
         using var gz = new GZipStream(fs, CompressionMode.Decompress);
-        return JsonSerializer.Deserialize<WorkspaceSnapshot>(gz, JsonOptions)
-               ?? throw new InvalidDataException("Snapshot file is empty or corrupted.");
+        var legacy = JsonSerializer.Deserialize<WorkspaceSnapshot>(gz, JsonOptions)
+                     ?? throw new InvalidDataException("Snapshot file is empty or corrupted.");
+        if (legacy.CachedJsonCount == 0 && legacy.CachedJsonByPath is { Count: > 0 })
+            legacy.CachedJsonCount = legacy.CachedJsonByPath.Count;
+        return legacy;
+    }
+
+    public static bool TryReadCachedJsonFromArchive(string snapshotFilePath, string virtualAssetPath, out string jsonText)
+    {
+        jsonText = string.Empty;
+        if (string.IsNullOrWhiteSpace(snapshotFilePath) || !File.Exists(snapshotFilePath))
+            return false;
+
+        try
+        {
+            using var archive = ZipFile.OpenRead(snapshotFilePath);
+            var targetName = BuildJsonEntryName(virtualAssetPath);
+            var entry = archive.GetEntry(targetName)
+                        ?? archive.Entries.FirstOrDefault(e => e.FullName.Equals(targetName, StringComparison.OrdinalIgnoreCase));
+            if (entry == null)
+                return false;
+
+            using var reader = new StreamReader(entry.Open(), Encoding.UTF8);
+            jsonText = reader.ReadToEnd();
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static string BuildJsonEntryName(string virtualAssetPath)
+    {
+        var norm = virtualAssetPath.Replace('\\', '/').TrimStart('/');
+        return $"{JsonEntryPrefix}{norm}.json";
     }
 
     public List<string> ListSavedSnapshotPaths()

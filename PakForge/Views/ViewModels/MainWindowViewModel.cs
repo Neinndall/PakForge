@@ -28,17 +28,26 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
     private List<VirtualFileItem> _allFiles = [];
     private List<VirtualFileItem> _removedFiles = [];
+    private FolderNode? _fullRootFolder;
+    private bool _suppressFilterRefresh;
     private Dictionary<string, VirtualFileItem> _baselineFilesByPath = new(StringComparer.OrdinalIgnoreCase);
     private Dictionary<string, string>? _snapshotCachedJson;
+    private string? _activeSnapshotFilePath;
+    private bool _activeSnapshotIsArchive;
+    private int _activeSnapshotCachedCount;
     private PatchDeltaSummary? _activeDelta;
+    private ComputedDiffResult? _currentDiffResult;
+    private List<int> _diffChangeAnchorIndices = [];
     private CancellationTokenSource? _loadCts;
     private CancellationTokenSource? _inspectCts;
+    private CancellationTokenSource? _snapshotCts;
     private TexturePreviewData? _currentTextureData;
     private StructuredTableData? _currentTableData;
     private string _baselineDiffText = string.Empty;
 
     public event Action<string>? JsonDocumentUpdated;
     public event Action<StructuredTableData?>? TableDataUpdated;
+    public event Action<int, bool>? ScrollDiffToIndexRequested;
 
     // Profiles
     public ObservableCollection<GameProfile> Profiles { get; } = [];
@@ -47,6 +56,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     // Tree & Filters
     public ObservableCollection<FolderNode> RootFolders { get; } = [];
     [ObservableProperty] private FolderNode? _selectedFolder;
+    [ObservableProperty] private string _explorerModeBadge = "PAK / UTOC";
+    [ObservableProperty] private string _explorerModeBadgeColor = "#38BDF8";
 
     public ObservableCollection<string> ArchiveFilters { get; } = ["All Archives"];
     [ObservableProperty] private string _selectedArchiveFilter = "All Archives";
@@ -272,7 +283,53 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     [ObservableProperty] private string _diffOldTextureMeta = "OLD";
     [ObservableProperty] private string _diffNewTextureMeta = "NEW";
     [ObservableProperty] private string _diffPixelChangeText = string.Empty;
+    [ObservableProperty] private bool _isDiffUnifiedView;
+    [ObservableProperty] private bool _showDiffChangesOnly = true;
+    [ObservableProperty] private string _diffSearchQuery = string.Empty;
+    [ObservableProperty] private int _diffAddedCount;
+    [ObservableProperty] private int _diffRemovedCount;
+    [ObservableProperty] private int _diffModifiedCount;
+    [ObservableProperty] private int _diffTotalLinesCount;
+    [ObservableProperty] private int _currentDiffHunkIndex;
     public ObservableCollection<SideBySideDiffRow> SideBySideDiffRows { get; } = [];
+    public ObservableCollection<DiffLineItem> UnifiedDiffRows { get; } = [];
+
+    public bool IsSplitDiffVisible => HasSideBySideTextDiff && !IsDiffUnifiedView;
+    public bool IsUnifiedDiffVisible => HasSideBySideTextDiff && IsDiffUnifiedView;
+    public bool HasDiffChanges => DiffAddedCount > 0 || DiffRemovedCount > 0 || DiffModifiedCount > 0;
+    public bool IsDiffIdentical => HasSideBySideTextDiff && !HasDiffChanges;
+    public bool HasDiffModified => DiffModifiedCount > 0;
+    public bool CanNavigateDiffHunks => _diffChangeAnchorIndices.Count > 0;
+    public string DiffAddedLabel => $"+{DiffAddedCount:N0} added";
+    public string DiffRemovedLabel => $"-{DiffRemovedCount:N0} removed";
+    public string DiffModifiedLabel => $"~{DiffModifiedCount:N0} modified";
+    public string DiffTotalLinesLabel => $"{DiffTotalLinesCount:N0} lines";
+    public string DiffHunkNavLabel => _diffChangeAnchorIndices.Count == 0 ? "0 / 0" : $"{CurrentDiffHunkIndex} / {_diffChangeAnchorIndices.Count}";
+    public string SplitModeBackground => !IsDiffUnifiedView ? "#16263E" : "Transparent";
+    public string UnifiedModeBackground => IsDiffUnifiedView ? "#16263E" : "Transparent";
+    public string SplitModeForeground => !IsDiffUnifiedView ? "#38BDF8" : "#94A3B8";
+    public string UnifiedModeForeground => IsDiffUnifiedView ? "#38BDF8" : "#94A3B8";
+
+    partial void OnHasSideBySideTextDiffChanged(bool value)
+    {
+        OnPropertyChanged(nameof(IsSplitDiffVisible));
+        OnPropertyChanged(nameof(IsUnifiedDiffVisible));
+        OnPropertyChanged(nameof(IsDiffIdentical));
+    }
+
+    partial void OnIsDiffUnifiedViewChanged(bool value)
+    {
+        OnPropertyChanged(nameof(IsSplitDiffVisible));
+        OnPropertyChanged(nameof(IsUnifiedDiffVisible));
+        OnPropertyChanged(nameof(SplitModeBackground));
+        OnPropertyChanged(nameof(UnifiedModeBackground));
+        OnPropertyChanged(nameof(SplitModeForeground));
+        OnPropertyChanged(nameof(UnifiedModeForeground));
+        RebuildVisibleDiffRows();
+    }
+
+    partial void OnShowDiffChangesOnlyChanged(bool value) => RebuildVisibleDiffRows();
+    partial void OnDiffSearchQueryChanged(string value) => RebuildVisibleDiffRows();
 
     // Export
     public IReadOnlyList<string> ExportModes { get; } = ["JSON", "Raw", "PNG"];
@@ -280,6 +337,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
     // Status & Logs
     [ObservableProperty] private bool _isBusy;
+    [ObservableProperty] private bool _isSavingSnapshot;
     [ObservableProperty] private string _statusText = "Ready — Create or select a Game Profile to mount .pak / .utoc archives.";
     [ObservableProperty] private string _workspaceStats = "0 archives | 0 files";
     [ObservableProperty] private bool _showLogDrawer;
@@ -289,7 +347,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     private bool _preExpandExplorer = true;
     private bool _preExpandAssetList = true;
     private bool _suppressExpandSync;
-    public ObservableCollection<string> ActivityLogs { get; } = [];
+    public ObservableCollection<ActivityLogEntry> ActivityLogs { get; } = [];
+    public string ActivityLogCountText => ActivityLogs.Count.ToString();
 
     partial void OnIsInspectorExpandedChanged(bool value)
     {
@@ -404,16 +463,25 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         {
             var summary = await _workspace.LoadProfileAsync(SelectedProfile, ct);
             _allFiles = summary.Files;
+            _fullRootFolder = summary.RootFolder;
 
-            RootFolders.Clear();
-            RootFolders.Add(summary.RootFolder);
-            SelectedFolder = summary.RootFolder;
+            _suppressFilterRefresh = true;
+            try
+            {
+                RootFolders.Clear();
+                RootFolders.Add(summary.RootFolder);
+                SelectedFolder = summary.RootFolder;
 
-            ArchiveFilters.Clear();
-            ArchiveFilters.Add("All Archives");
-            foreach (var arch in summary.Archives)
-                ArchiveFilters.Add(arch);
-            SelectedArchiveFilter = "All Archives";
+                ArchiveFilters.Clear();
+                ArchiveFilters.Add("All Archives");
+                foreach (var arch in summary.Archives)
+                    ArchiveFilters.Add(arch);
+                SelectedArchiveFilter = "All Archives";
+            }
+            finally
+            {
+                _suppressFilterRefresh = false;
+            }
 
             foreach (var log in summary.Logs)
                 AddLog(log);
@@ -455,13 +523,149 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         }
     }
 
-    partial void OnSelectedFolderChanged(FolderNode? value) => ApplyFilters();
-    partial void OnSelectedArchiveFilterChanged(string value) => ApplyFilters();
-    partial void OnSelectedExtensionFilterChanged(string value) => ApplyFilters();
-    partial void OnSearchQueryChanged(string value) => ApplyFilters();
-    partial void OnUseRegexSearchChanged(bool value) => ApplyFilters();
-    partial void OnSearchGloballyChanged(bool value) => ApplyFilters();
-    partial void OnSelectedDeltaModeChanged(string value) => ApplyFilters();
+    partial void OnSelectedFolderChanged(FolderNode? value)
+    {
+        if (!_suppressFilterRefresh)
+            ApplyFilters();
+    }
+
+    partial void OnSelectedArchiveFilterChanged(string value)
+    {
+        if (_suppressFilterRefresh) return;
+        RebuildExplorerTree();
+        ApplyFilters();
+    }
+
+    partial void OnSelectedExtensionFilterChanged(string value)
+    {
+        if (!_suppressFilterRefresh)
+            ApplyFilters();
+    }
+
+    partial void OnSearchQueryChanged(string value)
+    {
+        if (!_suppressFilterRefresh)
+            ApplyFilters();
+    }
+
+    partial void OnUseRegexSearchChanged(bool value)
+    {
+        if (!_suppressFilterRefresh)
+            ApplyFilters();
+    }
+
+    partial void OnSearchGloballyChanged(bool value)
+    {
+        if (!_suppressFilterRefresh)
+            ApplyFilters();
+    }
+
+    partial void OnSelectedDeltaModeChanged(string value)
+    {
+        if (_suppressFilterRefresh) return;
+        RebuildExplorerTree();
+        ApplyFilters();
+    }
+
+    private void RebuildExplorerTree()
+    {
+        if (_allFiles.Count == 0 && _removedFiles.Count == 0)
+            return;
+
+        string? previousPath = SelectedFolder?.FullPath;
+        bool isDeltaFiltered = HasActiveComparison && SelectedDeltaMode != "All";
+        bool isArchiveFiltered = SelectedArchiveFilter != "All Archives";
+
+        FolderNode nextRoot;
+        if (!isDeltaFiltered && !isArchiveFiltered && _fullRootFolder != null)
+        {
+            nextRoot = _fullRootFolder;
+            ExplorerModeBadge = "PAK / UTOC";
+            ExplorerModeBadgeColor = "#38BDF8";
+        }
+        else
+        {
+            var sourceList = SelectedDeltaMode == "Removed" ? _removedFiles : _allFiles;
+            var filterArchive = isArchiveFiltered ? SelectedArchiveFilter : null;
+
+            IEnumerable<VirtualFileItem> matching = sourceList;
+            if (isDeltaFiltered && SelectedDeltaMode != "Removed")
+            {
+                matching = SelectedDeltaMode switch
+                {
+                    "New" => matching.Where(f => f.DeltaStatus == FileDeltaStatus.New),
+                    "Modified" => matching.Where(f => f.DeltaStatus == FileDeltaStatus.Modified),
+                    "New + Mod" => matching.Where(f => f.DeltaStatus is FileDeltaStatus.New or FileDeltaStatus.Modified),
+                    _ => matching
+                };
+            }
+
+            if (filterArchive != null)
+            {
+                matching = matching.Where(f => f.ArchiveName.Equals(filterArchive, StringComparison.OrdinalIgnoreCase));
+            }
+
+            string rootName = isDeltaFiltered
+                ? SelectedDeltaMode switch
+                {
+                    "New + Mod" => "New + Modified",
+                    "New" => "New Files",
+                    "Modified" => "Modified Files",
+                    "Removed" => "Removed Files",
+                    _ => "Filtered Files"
+                }
+                : SelectedArchiveFilter;
+
+            nextRoot = UnrealWorkspaceService.BuildFolderTree(matching, rootName);
+            nextRoot.IsExpanded = true;
+
+            // Auto-expand top-level game folder(s) when viewing a focused delta tree
+            if (isDeltaFiltered && nextRoot.Children.Count <= 3)
+            {
+                foreach (var child in nextRoot.Children)
+                    child.IsExpanded = true;
+            }
+
+            ExplorerModeBadge = isDeltaFiltered ? "DIFF TREE" : "FILTERED";
+            ExplorerModeBadgeColor = SelectedDeltaMode switch
+            {
+                "New" => "#34D399",
+                "Modified" => "#F59E0B",
+                "Removed" => "#F87171",
+                _ => "#38BDF8"
+            };
+        }
+
+        _suppressFilterRefresh = true;
+        try
+        {
+            RootFolders.Clear();
+            RootFolders.Add(nextRoot);
+
+            FolderNode? restored = !string.IsNullOrEmpty(previousPath)
+                ? FindFolderByPath(nextRoot, previousPath)
+                : null;
+            SelectedFolder = restored ?? nextRoot;
+        }
+        finally
+        {
+            _suppressFilterRefresh = false;
+        }
+    }
+
+    private static FolderNode? FindFolderByPath(FolderNode root, string fullPath)
+    {
+        var segments = fullPath.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        var current = root;
+        foreach (var seg in segments)
+        {
+            var next = current.Children.FirstOrDefault(c => c.Name.Equals(seg, StringComparison.OrdinalIgnoreCase));
+            if (next == null) return null;
+            current.IsExpanded = true;
+            current = next;
+        }
+        return current;
+    }
 
     [RelayCommand]
     private void SetDeltaMode(string mode) => SelectedDeltaMode = mode;
@@ -479,87 +683,161 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     }
 
     [RelayCommand]
-    public void QuickSaveSnapshot()
-    {
-        if (SelectedProfile == null || _allFiles.Count == 0)
-        {
-            StatusText = "Mount a workspace before saving a snapshot.";
-            return;
-        }
+    public Task SaveSnapshotAsync() => SaveSnapshotToPathAsync(null);
 
-        var path = _snapshotService.SaveSnapshot(SelectedProfile, _allFiles);
-        StatusText = $"Saved snapshot ({_allFiles.Count:N0} files) → {Path.GetFileName(path)}";
-        AddLog($"Saved snapshot: {path}");
+    [RelayCommand]
+    private void CancelSaveSnapshot()
+    {
+        _snapshotCts?.Cancel();
+        StatusText = "Cancelling snapshot...";
     }
 
-    public void SaveSnapshotAs(string filePath)
+    public async Task SaveSnapshotToPathAsync(string? customFilePath = null)
     {
         if (SelectedProfile == null || _allFiles.Count == 0)
         {
-            StatusText = "Mount a workspace before saving a snapshot.";
+            StatusText = "Mount a workspace before saving a Snapshot.";
             return;
         }
 
-        var path = _snapshotService.SaveSnapshot(SelectedProfile, _allFiles, filePath);
-        StatusText = $"Saved snapshot ({_allFiles.Count:N0} files) → {path}";
-        AddLog($"Saved snapshot: {path}");
-    }
+        if (IsSavingSnapshot)
+            return;
 
-    public async Task SaveSmartSnapshotAsync(string? customFilePath = null)
-    {
-        if (SelectedProfile == null || _allFiles.Count == 0)
+        var targets = SelectAllReadableSmartSnapshotTargets();
+        if (targets.Count == 0)
         {
-            StatusText = "Mount a workspace before saving a Smart Snapshot.";
+            StatusText = "No readable assets found in current scope to save.";
             return;
         }
 
-        var targets = FilteredFiles
-            .Where(f => f.Extension.Equals(".uasset", StringComparison.OrdinalIgnoreCase) ||
-                        f.Extension.Equals(".umap", StringComparison.OrdinalIgnoreCase) ||
-                        f.Extension.Equals(".locres", StringComparison.OrdinalIgnoreCase) ||
-                        f.Extension.Equals(".ini", StringComparison.OrdinalIgnoreCase) ||
-                        f.Extension.Equals(".json", StringComparison.OrdinalIgnoreCase))
-            .Take(2000)
-            .ToList();
+        _snapshotCts?.Cancel();
+        _snapshotCts = new CancellationTokenSource();
+        var ct = _snapshotCts.Token;
 
         IsBusy = true;
-        StatusText = $"Building Smart Snapshot (caching JSON for {targets.Count:N0} filtered assets)...";
-        AddLog($"Building Smart Snapshot with {targets.Count:N0} cached JSONs...");
+        IsSavingSnapshot = true;
+        var sw = Stopwatch.StartNew();
+        StatusText = $"Saving Snapshot (0 / {targets.Count:N0} assets)...";
+        AddLog($"Saving Snapshot for {targets.Count:N0} readable assets...");
 
         try
         {
-            var cached = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            int done = 0;
-            foreach (var item in targets)
-            {
-                try
-                {
-                    var res = await _workspace.InspectAssetAsync(item);
-                    cached[item.Path] = res.JsonText;
-                }
-                catch
-                {
-                    // Skip unparseable entries
-                }
+            var profile = SelectedProfile;
+            var (path, cachedCount) = await Task.Run(() =>
+                _snapshotService.SaveStreamingSmartSnapshot(
+                    profile,
+                    _allFiles,
+                    targets,
+                    item => _workspace.TryExportJsonFast(item, out var json) ? json : null,
+                    customFilePath,
+                    (done, total, cachedSoFar, currentName) =>
+                    {
+                        double pct = total > 0 ? done * 100.0 / total : 0;
+                        double rate = sw.Elapsed.TotalSeconds > 0.2 ? done / sw.Elapsed.TotalSeconds : 0;
+                        Dispatcher.UIThread.Post(() =>
+                            StatusText = $"Saving Snapshot: {done:N0}/{total:N0} ({pct:0.#}%) • {cachedSoFar:N0} JSONs • {rate:0}/s — {currentName}");
+                    },
+                    ct), ct);
 
-                done++;
-                if (done % 25 == 0 || done == targets.Count)
-                    StatusText = $"Smart Snapshot: parsed {done:N0}/{targets.Count:N0} ({item.Name})...";
-            }
-
-            var path = _snapshotService.SaveSnapshot(SelectedProfile, _allFiles, customFilePath, cached);
-            StatusText = $"Saved Smart Snapshot ({_allFiles.Count:N0} files, {cached.Count:N0} cached JSONs) → {Path.GetFileName(path)}";
-            AddLog($"Saved Smart Snapshot: {path}");
+            sw.Stop();
+            StatusText = $"Saved Snapshot ({_allFiles.Count:N0} files, {cachedCount:N0} JSONs in {sw.Elapsed.TotalSeconds:0.#}s) → {Path.GetFileName(path)}";
+            AddLog($"Saved Snapshot: {path} ({cachedCount:N0} JSONs in {sw.Elapsed.TotalSeconds:0.#}s)");
+        }
+        catch (OperationCanceledException)
+        {
+            StatusText = "Snapshot cancelled.";
+            AddLog("Snapshot save cancelled by user.");
         }
         catch (Exception ex)
         {
-            StatusText = $"Smart Snapshot failed: {ex.Message}";
-            AddLog($"[ERROR] Smart Snapshot: {ex.Message}");
+            StatusText = $"Snapshot failed: {ex.Message}";
+            AddLog($"[ERROR] Snapshot: {ex.Message}");
         }
         finally
         {
+            IsSavingSnapshot = false;
             IsBusy = false;
         }
+    }
+
+    private List<VirtualFileItem> SelectAllReadableSmartSnapshotTargets()
+    {
+        bool hasUserScope = !string.IsNullOrWhiteSpace(SearchQuery)
+            || SelectedArchiveFilter != "All Archives"
+            || SelectedExtensionFilter != "All Types"
+            || (SelectedFolder != null && !string.IsNullOrEmpty(SelectedFolder.FullPath))
+            || (HasActiveComparison && SelectedDeltaMode != "All");
+
+        IEnumerable<VirtualFileItem> source = hasUserScope ? EnumerateAllMatchingFilteredFiles() : _allFiles;
+        return source.Where(IsReadableSnapshotAsset).ToList();
+    }
+
+    private IEnumerable<VirtualFileItem> EnumerateAllMatchingFilteredFiles()
+    {
+        var sourceList = SelectedDeltaMode == "Removed" ? _removedFiles : _allFiles;
+        var query = SearchQuery?.Trim() ?? string.Empty;
+        var hasQuery = !string.IsNullOrEmpty(query);
+        Regex? regex = null;
+        if (hasQuery && UseRegexSearch)
+        {
+            try { regex = new Regex(query, RegexOptions.IgnoreCase | RegexOptions.Compiled); }
+            catch { yield break; }
+        }
+
+        var folderPrefix = (!SearchGlobally || !hasQuery) && SelectedFolder != null && !string.IsNullOrEmpty(SelectedFolder.FullPath)
+            ? SelectedFolder.FullPath
+            : null;
+        var filterArchive = SelectedArchiveFilter != "All Archives" ? SelectedArchiveFilter : null;
+        var filterExt = SelectedExtensionFilter != "All Types" ? SelectedExtensionFilter : null;
+
+        foreach (var f in sourceList)
+        {
+            if (HasActiveComparison && SelectedDeltaMode != "All" && SelectedDeltaMode != "Removed")
+            {
+                bool passDelta = SelectedDeltaMode switch
+                {
+                    "New" => f.DeltaStatus == FileDeltaStatus.New,
+                    "Modified" => f.DeltaStatus == FileDeltaStatus.Modified,
+                    "New + Mod" => f.DeltaStatus is FileDeltaStatus.New or FileDeltaStatus.Modified,
+                    _ => true
+                };
+                if (!passDelta) continue;
+            }
+
+            if (folderPrefix != null &&
+                !f.DirectoryPath.Equals(folderPrefix, StringComparison.OrdinalIgnoreCase) &&
+                !f.DirectoryPath.StartsWith(folderPrefix + "/", StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            if (filterArchive != null && !f.ArchiveName.Equals(filterArchive, StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            if (filterExt != null && !f.Extension.Equals(filterExt, StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            if (hasQuery)
+            {
+                if (regex != null) { if (!regex.IsMatch(f.Path)) continue; }
+                else { if (!f.Path.Contains(query, StringComparison.OrdinalIgnoreCase)) continue; }
+            }
+
+            yield return f;
+        }
+    }
+
+    private static bool IsReadableSnapshotAsset(VirtualFileItem f)
+    {
+        return f.Extension.Equals(".uasset", StringComparison.OrdinalIgnoreCase) ||
+               f.Extension.Equals(".umap", StringComparison.OrdinalIgnoreCase) ||
+               f.Extension.Equals(".locres", StringComparison.OrdinalIgnoreCase) ||
+               f.Extension.Equals(".ini", StringComparison.OrdinalIgnoreCase) ||
+               f.Extension.Equals(".json", StringComparison.OrdinalIgnoreCase) ||
+               f.Extension.Equals(".cfg", StringComparison.OrdinalIgnoreCase) ||
+               f.Extension.Equals(".csv", StringComparison.OrdinalIgnoreCase) ||
+               f.Extension.Equals(".txt", StringComparison.OrdinalIgnoreCase) ||
+               f.Extension.Equals(".xml", StringComparison.OrdinalIgnoreCase) ||
+               f.Extension.Equals(".uproject", StringComparison.OrdinalIgnoreCase) ||
+               f.Extension.Equals(".uplugin", StringComparison.OrdinalIgnoreCase);
     }
 
     public async Task CompareWithProfileAsync(GameProfile oldProfile)
@@ -579,6 +857,9 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             var oldSummary = await _baselineWorkspace.LoadProfileAsync(oldProfile);
             _baselineFilesByPath = oldSummary.Files.ToDictionary(f => f.Path, f => f, StringComparer.OrdinalIgnoreCase);
             _snapshotCachedJson = null;
+            _activeSnapshotFilePath = null;
+            _activeSnapshotIsArchive = false;
+            _activeSnapshotCachedCount = 0;
 
             var virtualSnap = new WorkspaceSnapshot
             {
@@ -607,8 +888,11 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             ActiveComparisonLabel = $"{oldProfile.Name} ({oldProfile.EngineVersion})  →  {SelectedProfile?.Name}";
             DiffBaselineLabel = $"OLD Directory: {oldProfile.Name}";
             PatchDeltaSummaryText = $"+{delta.NewCount:N0} New  •  ~{delta.ModifiedCount:N0} Modified  •  -{delta.RemovedCount:N0} Removed (Text + Images)";
+            _suppressFilterRefresh = true;
             SelectedDeltaMode = "New + Mod";
+            _suppressFilterRefresh = false;
             AddLog($"Directory Diff active: {ActiveComparisonLabel} | {PatchDeltaSummaryText}");
+            RebuildExplorerTree();
             ApplyFilters();
 
             if (SelectedFile != null)
@@ -640,6 +924,11 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
             var snap = _snapshotService.LoadSnapshot(filePath);
             _snapshotCachedJson = snap.CachedJsonByPath;
+            _activeSnapshotFilePath = filePath;
+            _activeSnapshotIsArchive = SnapshotService.IsArchiveSnapshot(filePath);
+            _activeSnapshotCachedCount = snap.CachedJsonCount > 0
+                ? snap.CachedJsonCount
+                : (_snapshotCachedJson?.Count ?? 0);
             var delta = _snapshotService.ApplyDelta(snap, _allFiles);
             _activeDelta = delta;
             _removedFiles = delta.RemovedFiles;
@@ -651,10 +940,13 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             ComparisonBannerBorder = "#0369A1";
             ActiveComparisonLabel = snap.Label;
             DiffBaselineLabel = snap.Label;
-            var cachedNote = _snapshotCachedJson is { Count: > 0 } ? $" • {_snapshotCachedJson.Count:N0} JSONs cached" : string.Empty;
+            var cachedNote = _activeSnapshotCachedCount > 0 ? $" • {_activeSnapshotCachedCount:N0} JSONs cached" : string.Empty;
             PatchDeltaSummaryText = $"+{delta.NewCount:N0} New  •  ~{delta.ModifiedCount:N0} Modified  •  -{delta.RemovedCount:N0} Removed{cachedNote}";
+            _suppressFilterRefresh = true;
             SelectedDeltaMode = targetDeltaMode;
+            _suppressFilterRefresh = false;
             AddLog($"Applied snapshot '{snap.Label}' (mode: {targetDeltaMode}): {PatchDeltaSummaryText}");
+            RebuildExplorerTree();
             ApplyFilters();
         }
         catch (Exception ex)
@@ -671,20 +963,29 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         _baselineWorkspace.Dispose();
         _baselineFilesByPath.Clear();
         _snapshotCachedJson = null;
+        _activeSnapshotFilePath = null;
+        _activeSnapshotIsArchive = false;
+        _activeSnapshotCachedCount = 0;
         _activeDelta = null;
         _removedFiles = [];
         HasActiveComparison = false;
         IsDirectoryComparison = false;
         ActiveComparisonLabel = "No comparison active";
         PatchDeltaSummaryText = string.Empty;
+        _suppressFilterRefresh = true;
         SelectedDeltaMode = "All";
+        _suppressFilterRefresh = false;
         ClearDiffView();
+        RebuildExplorerTree();
         ApplyFilters();
     }
 
     private void ClearDiffView()
     {
+        _currentDiffResult = null;
+        _diffChangeAnchorIndices.Clear();
         SideBySideDiffRows.Clear();
+        UnifiedDiffRows.Clear();
         HasSideBySideTextDiff = false;
         HasImageDiff = false;
         ShowPixelHeatmap = false;
@@ -694,6 +995,13 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         DiffOldTextureMeta = "OLD";
         DiffNewTextureMeta = "NEW";
         DiffPixelChangeText = string.Empty;
+        DiffAddedCount = 0;
+        DiffRemovedCount = 0;
+        DiffModifiedCount = 0;
+        DiffTotalLinesCount = 0;
+        CurrentDiffHunkIndex = 0;
+        DiffSearchQuery = string.Empty;
+        NotifyDiffSummaryChanged();
         DiffStats = "Compare against a Snapshot or an Old Profile to inspect OLD vs NEW differences (text & images).";
     }
 
@@ -1098,7 +1406,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
                 ct.ThrowIfCancellationRequested();
 
                 DiffBaselineLabel = $"OLD Directory — {oldItem.Name}";
-                RunSideBySideDiff(oldResult.JsonText, newResult.JsonText);
+                await RunSideBySideDiffAsync(oldResult.JsonText, newResult.JsonText, ct);
 
                 if (oldResult.Texture != null && newResult.Texture != null)
                 {
@@ -1123,7 +1431,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             {
                 // Brand new file in the patch
                 DiffBaselineLabel = "OLD (did not exist)";
-                RunSideBySideDiff(string.Empty, newResult.JsonText);
+                await RunSideBySideDiffAsync(string.Empty, newResult.JsonText, ct);
                 if (newResult.Texture != null)
                 {
                     HasImageDiff = true;
@@ -1136,18 +1444,38 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             return;
         }
 
-        // Case 2: Smart Snapshot with cached JSONs
+        // Case 2: Streaming ZIP Smart Snapshot v2 (on-demand lookup for ALL cached readable assets)
+        if (_activeSnapshotIsArchive && !string.IsNullOrEmpty(_activeSnapshotFilePath))
+        {
+            var snapPath = _activeSnapshotFilePath;
+            var oldArchiveJson = await Task.Run(
+                () => SnapshotService.TryReadCachedJsonFromArchive(snapPath, item.Path, out var j) ? j : null,
+                ct);
+            ct.ThrowIfCancellationRequested();
+
+            if (oldArchiveJson != null)
+            {
+                DiffBaselineLabel = ActiveComparisonLabel;
+                await RunSideBySideDiffAsync(oldArchiveJson, newResult.JsonText, ct);
+                return;
+            }
+        }
+
+        // Case 3: Legacy GZip Smart Snapshot v1 with in-memory cached JSON dictionary
         if (_snapshotCachedJson != null && _snapshotCachedJson.TryGetValue(item.Path, out var oldJson))
         {
             DiffBaselineLabel = ActiveComparisonLabel;
-            RunSideBySideDiff(oldJson, newResult.JsonText);
+            await RunSideBySideDiffAsync(oldJson, newResult.JsonText, ct);
             return;
         }
 
         DiffStats = item.DeltaStatus switch
         {
-            FileDeltaStatus.New => "NEW file in this patch (did not exist in baseline).",
-            FileDeltaStatus.Modified => "MODIFIED file. For full OLD vs NEW (text + images), use 'Compare → Compare Directory / Old Profile...' or load a Smart Snapshot.",
+            FileDeltaStatus.New => "NEW file in this patch (did not exist in the baseline snapshot).",
+            FileDeltaStatus.Modified when _activeSnapshotCachedCount > 0 =>
+                $"MODIFIED file, but its old JSON was not included in this snapshot ({_activeSnapshotCachedCount:N0} cached JSONs).\n\nUse 'Directory / Profile...' (if you have the old Paks folder) or save a new snapshot with JSON diffs.",
+            FileDeltaStatus.Modified =>
+                "MODIFIED file. For full OLD vs NEW diffs (JSON + Images), use 'Directory / Profile...' or load a snapshot with JSON diffs (.pfsnap).",
             _ => "Unchanged file compared to baseline."
         };
     }
@@ -1755,15 +2083,138 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         }
     }
 
+    private async Task RunSideBySideDiffAsync(string left, string right, CancellationToken ct)
+    {
+        var computed = await Task.Run(() => _diffService.ComputeDiff(left, right, contextLines: 3), ct);
+        ct.ThrowIfCancellationRequested();
+        ApplyComputedDiff(computed);
+    }
+
     private void RunSideBySideDiff(string left, string right)
     {
-        var (rows, added, removed) = _diffService.ComputeSideBySideDiff(left, right);
-        SideBySideDiffRows.Clear();
-        foreach (var r in rows)
-            SideBySideDiffRows.Add(r);
+        var computed = _diffService.ComputeDiff(left, right, contextLines: 3);
+        ApplyComputedDiff(computed);
+    }
 
-        HasSideBySideTextDiff = rows.Count > 0;
-        DiffStats = $"+{added:N0} added  •  -{removed:N0} removed  •  {rows.Count:N0} rows";
+    private void ApplyComputedDiff(ComputedDiffResult computed)
+    {
+        _currentDiffResult = computed;
+        DiffAddedCount = _currentDiffResult.Added;
+        DiffRemovedCount = _currentDiffResult.Removed;
+        DiffModifiedCount = _currentDiffResult.Modified;
+        DiffTotalLinesCount = _currentDiffResult.TotalLines;
+        HasSideBySideTextDiff = _currentDiffResult.TotalLines > 0;
+
+        RebuildVisibleDiffRows();
+
+        string modPart = DiffModifiedCount > 0 ? $"  •  ~{DiffModifiedCount:N0} modified" : string.Empty;
+        DiffStats = $"+{DiffAddedCount:N0} added  •  -{DiffRemovedCount:N0} removed{modPart}  •  {DiffTotalLinesCount:N0} lines";
+        NotifyDiffSummaryChanged();
+    }
+
+    private void RebuildVisibleDiffRows()
+    {
+        SideBySideDiffRows.Clear();
+        UnifiedDiffRows.Clear();
+        _diffChangeAnchorIndices.Clear();
+        CurrentDiffHunkIndex = 0;
+
+        if (_currentDiffResult == null)
+        {
+            NotifyDiffSummaryChanged();
+            return;
+        }
+
+        string query = DiffSearchQuery?.Trim() ?? string.Empty;
+        bool hasQuery = !string.IsNullOrEmpty(query);
+        bool useFolded = ShowDiffChangesOnly && HasDiffChanges && !hasQuery;
+
+        if (IsDiffUnifiedView)
+        {
+            var source = useFolded ? _currentDiffResult.FoldedUnifiedRows : _currentDiffResult.FullUnifiedRows;
+            bool prevWasChange = false;
+            for (int i = 0; i < source.Count; i++)
+            {
+                var row = source[i];
+                if (hasQuery && !row.IsHunkHeader && !row.Text.Contains(query, StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                int idx = UnifiedDiffRows.Count;
+                UnifiedDiffRows.Add(row);
+
+                if (row.IsChange && !prevWasChange)
+                    _diffChangeAnchorIndices.Add(idx);
+                prevWasChange = row.IsChange;
+            }
+        }
+        else
+        {
+            var source = useFolded ? _currentDiffResult.FoldedSideBySideRows : _currentDiffResult.FullSideBySideRows;
+            bool prevWasChange = false;
+            for (int i = 0; i < source.Count; i++)
+            {
+                var row = source[i];
+                if (hasQuery && !row.IsHunkHeader &&
+                    !row.LeftText.Contains(query, StringComparison.OrdinalIgnoreCase) &&
+                    !row.RightText.Contains(query, StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                int idx = SideBySideDiffRows.Count;
+                SideBySideDiffRows.Add(row);
+
+                if (row.IsChange && !prevWasChange)
+                    _diffChangeAnchorIndices.Add(idx);
+                prevWasChange = row.IsChange;
+            }
+        }
+
+        if (_diffChangeAnchorIndices.Count > 0)
+            CurrentDiffHunkIndex = 1;
+
+        NotifyDiffSummaryChanged();
+    }
+
+    private void NotifyDiffSummaryChanged()
+    {
+        OnPropertyChanged(nameof(HasDiffChanges));
+        OnPropertyChanged(nameof(IsDiffIdentical));
+        OnPropertyChanged(nameof(HasDiffModified));
+        OnPropertyChanged(nameof(DiffAddedLabel));
+        OnPropertyChanged(nameof(DiffRemovedLabel));
+        OnPropertyChanged(nameof(DiffModifiedLabel));
+        OnPropertyChanged(nameof(DiffTotalLinesLabel));
+        OnPropertyChanged(nameof(DiffHunkNavLabel));
+        OnPropertyChanged(nameof(CanNavigateDiffHunks));
+    }
+
+    [RelayCommand]
+    private void SetDiffViewMode(string mode)
+    {
+        IsDiffUnifiedView = mode.Equals("Unified", StringComparison.OrdinalIgnoreCase);
+    }
+
+    [RelayCommand]
+    private void NextDiffChange()
+    {
+        if (_diffChangeAnchorIndices.Count == 0) return;
+        CurrentDiffHunkIndex = CurrentDiffHunkIndex >= _diffChangeAnchorIndices.Count ? 1 : CurrentDiffHunkIndex + 1;
+        OnPropertyChanged(nameof(DiffHunkNavLabel));
+        ScrollDiffToIndexRequested?.Invoke(_diffChangeAnchorIndices[CurrentDiffHunkIndex - 1], IsDiffUnifiedView);
+    }
+
+    [RelayCommand]
+    private void PrevDiffChange()
+    {
+        if (_diffChangeAnchorIndices.Count == 0) return;
+        CurrentDiffHunkIndex = CurrentDiffHunkIndex <= 1 ? _diffChangeAnchorIndices.Count : CurrentDiffHunkIndex - 1;
+        OnPropertyChanged(nameof(DiffHunkNavLabel));
+        ScrollDiffToIndexRequested?.Invoke(_diffChangeAnchorIndices[CurrentDiffHunkIndex - 1], IsDiffUnifiedView);
+    }
+
+    public string GetCurrentUnifiedPatchText()
+    {
+        if (_currentDiffResult == null) return string.Empty;
+        return SimpleDiffService.BuildUnifiedPatchText(DiffBaselineLabel, DiffTargetLabel, _currentDiffResult);
     }
 
     public async Task ExportCurrentTextureAsync(string filePath, bool asDds)
@@ -1871,20 +2322,78 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     private void ToggleLogDrawer() => ShowLogDrawer = !ShowLogDrawer;
 
     [RelayCommand]
-    private void ClearLogs() => ActivityLogs.Clear();
+    private void ClearLogs()
+    {
+        ActivityLogs.Clear();
+        OnPropertyChanged(nameof(ActivityLogCountText));
+    }
+
+    public string GetAllActivityLogsText()
+    {
+        if (ActivityLogs.Count == 0) return string.Empty;
+        return string.Join(Environment.NewLine, ActivityLogs.Select(e => e.RawLine));
+    }
 
     public void AddLog(string message)
     {
-        var line = $"[{DateTime.Now:HH:mm:ss}] {message}";
-        ActivityLogs.Insert(0, line);
+        var raw = (message ?? string.Empty).Trim();
+        if (string.IsNullOrEmpty(raw)) return;
+
+        var level = ActivityLogLevel.Info;
+        if (raw.StartsWith("[ERROR]", StringComparison.OrdinalIgnoreCase))
+        {
+            level = ActivityLogLevel.Error;
+            raw = raw["[ERROR]".Length..].Trim();
+        }
+        else if (raw.StartsWith("[WARN]", StringComparison.OrdinalIgnoreCase))
+        {
+            level = ActivityLogLevel.Warning;
+            raw = raw["[WARN]".Length..].Trim();
+        }
+        else if (raw.StartsWith("[INFO]", StringComparison.OrdinalIgnoreCase))
+        {
+            level = ActivityLogLevel.Info;
+            raw = raw["[INFO]".Length..].Trim();
+        }
+        else if (raw.Contains("failed", StringComparison.OrdinalIgnoreCase) ||
+                 raw.Contains("error", StringComparison.OrdinalIgnoreCase))
+        {
+            level = ActivityLogLevel.Error;
+        }
+        else if (raw.Contains("cancelled", StringComparison.OrdinalIgnoreCase) ||
+                 raw.Contains("warning", StringComparison.OrdinalIgnoreCase))
+        {
+            level = ActivityLogLevel.Warning;
+        }
+        else if (raw.StartsWith("Saved ", StringComparison.OrdinalIgnoreCase) ||
+                 raw.StartsWith("Exported ", StringComparison.OrdinalIgnoreCase) ||
+                 raw.StartsWith("Mounted ", StringComparison.OrdinalIgnoreCase) ||
+                 raw.StartsWith("Indexed ", StringComparison.OrdinalIgnoreCase) ||
+                 raw.StartsWith("Applied ", StringComparison.OrdinalIgnoreCase) ||
+                 raw.StartsWith("Batch export finished", StringComparison.OrdinalIgnoreCase) ||
+                 raw.StartsWith("Directory Diff active", StringComparison.OrdinalIgnoreCase))
+        {
+            level = ActivityLogLevel.Success;
+        }
+
+        ActivityLogs.Insert(0, new ActivityLogEntry
+        {
+            Timestamp = DateTime.Now.ToString("HH:mm:ss"),
+            Level = level,
+            Message = raw
+        });
+
         while (ActivityLogs.Count > 300)
             ActivityLogs.RemoveAt(ActivityLogs.Count - 1);
+
+        OnPropertyChanged(nameof(ActivityLogCountText));
     }
 
     public void Dispose()
     {
         _loadCts?.Cancel();
         _inspectCts?.Cancel();
+        _snapshotCts?.Cancel();
         _workspace.Dispose();
         _baselineWorkspace.Dispose();
     }

@@ -256,16 +256,18 @@ public sealed class UnrealWorkspaceService : IDisposable
         return "Loose / FileSystem";
     }
 
-    private static FolderNode BuildFolderTree(List<VirtualFileItem> files)
+    public static FolderNode BuildFolderTree(IEnumerable<VirtualFileItem> files, string rootName = "All Files")
     {
-        var root = new FolderNode { Name = "All Files", FullPath = string.Empty, FileCount = files.Count };
+        var root = new FolderNode { Name = rootName, FullPath = string.Empty };
         var map = new Dictionary<string, FolderNode>(StringComparer.OrdinalIgnoreCase)
         {
             [string.Empty] = root
         };
 
+        int total = 0;
         foreach (var file in files)
         {
+            total++;
             if (string.IsNullOrEmpty(file.DirectoryPath)) continue;
             var parts = file.DirectoryPath.Split('/', StringSplitOptions.RemoveEmptyEntries);
             var currentPath = string.Empty;
@@ -285,6 +287,7 @@ public sealed class UnrealWorkspaceService : IDisposable
             }
         }
 
+        root.FileCount = total;
         SortTree(root);
         return root;
     }
@@ -304,6 +307,50 @@ public sealed class UnrealWorkspaceService : IDisposable
     public Task<AssetInspectionResult> InspectAssetAsync(VirtualFileItem item, CancellationToken ct = default)
     {
         return Task.Run(() => InspectAssetCore(item, ct), ct);
+    }
+
+    public bool TryExportJsonFast(VirtualFileItem item, out string jsonText)
+    {
+        jsonText = string.Empty;
+        DefaultFileProvider? provider;
+        lock (_gate) provider = _provider;
+        if (provider == null) return false;
+
+        try
+        {
+            var ext = item.Extension.ToLowerInvariant();
+            if (ext is ".uasset" or ".umap")
+            {
+                var pkg = provider.LoadPackage(item.Path);
+                var exports = pkg.GetExports().ToList();
+                if (exports.Count == 0) return false;
+                jsonText = JsonConvert.SerializeObject(exports, Formatting.Indented);
+                return !string.IsNullOrEmpty(jsonText);
+            }
+
+            if (!provider.TrySaveAsset(item.Path, out var rawBytes) || rawBytes == null || rawBytes.Length == 0)
+                return false;
+
+            if (ext == ".locres")
+            {
+                using var archive = new FByteArchive(item.Path, rawBytes);
+                var locres = new FTextLocalizationResource(archive);
+                jsonText = JsonConvert.SerializeObject(locres, Formatting.Indented);
+                return !string.IsNullOrEmpty(jsonText);
+            }
+
+            if (ext is ".json" or ".ini" or ".txt" or ".cfg" or ".xml" or ".uproject" or ".uplugin" or ".csv" or ".log")
+            {
+                jsonText = Encoding.UTF8.GetString(rawBytes);
+                return !string.IsNullOrEmpty(jsonText);
+            }
+
+            return false;
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     private AssetInspectionResult InspectAssetCore(VirtualFileItem item, CancellationToken ct)

@@ -69,6 +69,20 @@ public partial class MainWindow : Window
             Dispatcher.UIThread.Post(() => MeshViewport?.FocusOnEntry(entry));
         };
 
+        Vm.ScrollDiffToIndexRequested += (index, isUnified) =>
+        {
+            Dispatcher.UIThread.Post(() =>
+            {
+                var listBox = isUnified ? UnifiedDiffListBox : SplitDiffListBox;
+                if (listBox == null) return;
+                if (index >= 0 && index < listBox.ItemCount)
+                {
+                    listBox.SelectedIndex = index;
+                    listBox.ScrollIntoView(index);
+                }
+            });
+        };
+
         Vm.RevealInExplorerRequested += (folder, file) =>
         {
             Dispatcher.UIThread.Post(() =>
@@ -210,6 +224,24 @@ public partial class MainWindow : Window
         if (Vm == null || Clipboard == null) return;
         await Clipboard.SetTextAsync(Vm.JsonText);
         Vm.StatusText = "Copied JSON to clipboard.";
+    }
+
+    private async void OnCopyDiffPatchClick(object? sender, RoutedEventArgs e)
+    {
+        if (Vm == null || Clipboard == null) return;
+        var patch = Vm.GetCurrentUnifiedPatchText();
+        if (string.IsNullOrEmpty(patch)) return;
+        await Clipboard.SetTextAsync(patch);
+        Vm.StatusText = "Copied unified diff patch to clipboard.";
+    }
+
+    private async void OnCopyLogsClick(object? sender, RoutedEventArgs e)
+    {
+        if (Vm == null || Clipboard == null) return;
+        var text = Vm.GetAllActivityLogsText();
+        if (string.IsNullOrEmpty(text)) return;
+        await Clipboard.SetTextAsync(text);
+        Vm.StatusText = "Copied output log to clipboard.";
     }
 
     private async void OnExportJsonClick(object? sender, RoutedEventArgs e)
@@ -402,10 +434,12 @@ public partial class MainWindow : Window
     private async void OnSaveSnapshotAsClick(object? sender, RoutedEventArgs e)
     {
         if (Vm == null) return;
+        var suggestedStart = await StorageProvider.TryGetFolderFromPathAsync(Vm.SnapshotsDirectory);
         var suggested = $"{Vm.SelectedProfile?.Name ?? "workspace"}_{DateTime.Now:yyyyMMdd_HHmm}.pfsnap";
         var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
         {
             Title = "Save Workspace Snapshot",
+            SuggestedStartLocation = suggestedStart,
             SuggestedFileName = suggested,
             DefaultExtension = "pfsnap",
             FileTypeChoices =
@@ -416,7 +450,7 @@ public partial class MainWindow : Window
 
         var path = file?.TryGetLocalPath();
         if (!string.IsNullOrEmpty(path))
-            Vm.SaveSnapshotAs(path);
+            await Vm.SaveSnapshotToPathAsync(path);
     }
 
     private async void OnLoadSnapshotClick(object? sender, RoutedEventArgs e)
@@ -503,28 +537,6 @@ public partial class MainWindow : Window
         if (string.IsNullOrEmpty(path)) return;
 
         await Vm.LoadSelectedProfileWithSnapshotAsync(path, mode);
-    }
-
-    private async void OnSaveSmartSnapshotClick(object? sender, RoutedEventArgs e)
-    {
-        if (Vm == null) return;
-        var suggestedStart = await StorageProvider.TryGetFolderFromPathAsync(Vm.SnapshotsDirectory);
-        var suggested = $"{Vm.SelectedProfile?.Name ?? "workspace"}_Smart_{DateTime.Now:yyyyMMdd_HHmm}.pfsnap";
-        var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
-        {
-            Title = "Save Smart Snapshot (Index + Filtered JSONs)",
-            SuggestedStartLocation = suggestedStart,
-            SuggestedFileName = suggested,
-            DefaultExtension = "pfsnap",
-            FileTypeChoices =
-            [
-                new FilePickerFileType("PakForge Snapshot (*.pfsnap)") { Patterns = ["*.pfsnap"] }
-            ]
-        });
-
-        var path = file?.TryGetLocalPath();
-        if (!string.IsNullOrEmpty(path))
-            await Vm.SaveSmartSnapshotAsync(path);
     }
 
     private async void OnCompareOldProfileClick(object? sender, RoutedEventArgs e)
