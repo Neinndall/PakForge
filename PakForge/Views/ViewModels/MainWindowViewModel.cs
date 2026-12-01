@@ -347,7 +347,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     private bool _preExpandExplorer = true;
     private bool _preExpandAssetList = true;
     private bool _suppressExpandSync;
-    public ObservableCollection<string> ActivityLogs { get; } = [];
+    public ObservableCollection<ActivityLogEntry> ActivityLogs { get; } = [];
+    public string ActivityLogCountText => ActivityLogs.Count.ToString();
 
     partial void OnIsInspectorExpandedChanged(bool value)
     {
@@ -2321,14 +2322,71 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     private void ToggleLogDrawer() => ShowLogDrawer = !ShowLogDrawer;
 
     [RelayCommand]
-    private void ClearLogs() => ActivityLogs.Clear();
+    private void ClearLogs()
+    {
+        ActivityLogs.Clear();
+        OnPropertyChanged(nameof(ActivityLogCountText));
+    }
+
+    public string GetAllActivityLogsText()
+    {
+        if (ActivityLogs.Count == 0) return string.Empty;
+        return string.Join(Environment.NewLine, ActivityLogs.Select(e => e.RawLine));
+    }
 
     public void AddLog(string message)
     {
-        var line = $"[{DateTime.Now:HH:mm:ss}] {message}";
-        ActivityLogs.Insert(0, line);
+        var raw = (message ?? string.Empty).Trim();
+        if (string.IsNullOrEmpty(raw)) return;
+
+        var level = ActivityLogLevel.Info;
+        if (raw.StartsWith("[ERROR]", StringComparison.OrdinalIgnoreCase))
+        {
+            level = ActivityLogLevel.Error;
+            raw = raw["[ERROR]".Length..].Trim();
+        }
+        else if (raw.StartsWith("[WARN]", StringComparison.OrdinalIgnoreCase))
+        {
+            level = ActivityLogLevel.Warning;
+            raw = raw["[WARN]".Length..].Trim();
+        }
+        else if (raw.StartsWith("[INFO]", StringComparison.OrdinalIgnoreCase))
+        {
+            level = ActivityLogLevel.Info;
+            raw = raw["[INFO]".Length..].Trim();
+        }
+        else if (raw.Contains("failed", StringComparison.OrdinalIgnoreCase) ||
+                 raw.Contains("error", StringComparison.OrdinalIgnoreCase))
+        {
+            level = ActivityLogLevel.Error;
+        }
+        else if (raw.Contains("cancelled", StringComparison.OrdinalIgnoreCase) ||
+                 raw.Contains("warning", StringComparison.OrdinalIgnoreCase))
+        {
+            level = ActivityLogLevel.Warning;
+        }
+        else if (raw.StartsWith("Saved ", StringComparison.OrdinalIgnoreCase) ||
+                 raw.StartsWith("Exported ", StringComparison.OrdinalIgnoreCase) ||
+                 raw.StartsWith("Mounted ", StringComparison.OrdinalIgnoreCase) ||
+                 raw.StartsWith("Indexed ", StringComparison.OrdinalIgnoreCase) ||
+                 raw.StartsWith("Applied ", StringComparison.OrdinalIgnoreCase) ||
+                 raw.StartsWith("Batch export finished", StringComparison.OrdinalIgnoreCase) ||
+                 raw.StartsWith("Directory Diff active", StringComparison.OrdinalIgnoreCase))
+        {
+            level = ActivityLogLevel.Success;
+        }
+
+        ActivityLogs.Insert(0, new ActivityLogEntry
+        {
+            Timestamp = DateTime.Now.ToString("HH:mm:ss"),
+            Level = level,
+            Message = raw
+        });
+
         while (ActivityLogs.Count > 300)
             ActivityLogs.RemoveAt(ActivityLogs.Count - 1);
+
+        OnPropertyChanged(nameof(ActivityLogCountText));
     }
 
     public void Dispose()

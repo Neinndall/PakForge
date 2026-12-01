@@ -1704,20 +1704,67 @@
       </Border>
     </Grid>
 
-    <!-- ROW 3: COLLAPSIBLE ACTIVITY LOG DRAWER -->
+    <!-- ROW 3: COMPACT NON-SELECTABLE OUTPUT CONSOLE (FModel / IDE style) -->
     <Border Grid.Row="3"
             IsVisible="{Binding ShowLogDrawer}"
-            Height="165"
-            Background="#0B0F15"
+            Height="116"
+            Background="#080B10"
             BorderBrush="#1C2433"
-            BorderThickness="0,1,0,0"
-            Padding="12,8">
+            BorderThickness="0,1,0,0">
       <Grid RowDefinitions="Auto,*">
-        <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="0,0,0,6">
-          <TextBlock Text="OUTPUT / ACTIVITY LOG" FontSize="10.5" FontWeight="Bold" LetterSpacing="0.8" Foreground="#64748B" VerticalAlignment="Center" />
-          <Button Grid.Column="1" Classes="ghost" Content="Clear" Command="{Binding ClearLogsCommand}" FontSize="11" Padding="8,2" />
-        </Grid>
-        <ListBox Grid.Row="1" ItemsSource="{Binding ActivityLogs}" Background="#090C11" BorderThickness="0" FontFamily="Consolas, monospace" FontSize="11.5" />
+        <Border Grid.Row="0" Background="#0B0F17" BorderBrush="#161E2C" BorderThickness="0,0,0,1" Padding="10,3">
+          <Grid ColumnDefinitions="Auto,Auto,*,Auto">
+            <TextBlock Grid.Column="0" Text="OUTPUT" FontSize="10" FontWeight="Bold" LetterSpacing="0.9" Foreground="#64748B" VerticalAlignment="Center" />
+            <Border Grid.Column="1" Background="#111827" BorderBrush="#1E293B" BorderThickness="1" CornerRadius="3" Padding="5,0.5" Margin="7,0,0,0" VerticalAlignment="Center">
+              <TextBlock Text="{Binding ActivityLogCountText}" FontFamily="Cascadia Mono, Consolas, monospace" FontSize="9.5" Foreground="#94A3B8" />
+            </Border>
+            <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+              <Button Classes="ghost" Content="Copy" Click="OnCopyLogsClick" FontSize="10.5" Padding="7,1.5" ToolTip.Tip="Copy all log lines to clipboard" />
+              <Button Classes="ghost" Content="Clear" Command="{Binding ClearLogsCommand}" FontSize="10.5" Padding="7,1.5" />
+              <Button Classes="ghost" Content="✕" Command="{Binding ToggleLogDrawerCommand}" FontSize="10" Padding="6,1.5" ToolTip.Tip="Hide output console" />
+            </StackPanel>
+          </Grid>
+        </Border>
+
+        <ScrollViewer Grid.Row="1"
+                      HorizontalScrollBarVisibility="Disabled"
+                      VerticalScrollBarVisibility="Auto"
+                      Padding="10,4,10,5">
+          <ItemsControl ItemsSource="{Binding ActivityLogs}" Focusable="False">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate DataType="models:ActivityLogEntry">
+                <Grid ColumnDefinitions="Auto,Auto,*" Margin="0,1.2" ToolTip.Tip="{Binding RawLine}">
+                  <TextBlock Grid.Column="0"
+                             Text="{Binding Timestamp}"
+                             FontFamily="Cascadia Mono, Consolas, monospace"
+                             FontSize="10.5"
+                             Foreground="#475569"
+                             VerticalAlignment="Center"
+                             Margin="0,0,7,0" />
+                  <Border Grid.Column="1"
+                          Background="{Binding LevelBackground}"
+                          CornerRadius="3"
+                          Padding="4,0.5"
+                          Margin="0,0,8,0"
+                          VerticalAlignment="Center">
+                    <TextBlock Text="{Binding LevelTag}"
+                               FontFamily="Cascadia Mono, Consolas, monospace"
+                               FontSize="9.5"
+                               FontWeight="Bold"
+                               Foreground="{Binding LevelForeground}" />
+                  </Border>
+                  <TextBlock Grid.Column="2"
+                             Text="{Binding Message}"
+                             FontFamily="Cascadia Mono, Consolas, monospace"
+                             FontSize="11"
+                             Foreground="{Binding MessageForeground}"
+                             TextTrimming="CharacterEllipsis"
+                             VerticalAlignment="Center" />
+                </Grid>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </ScrollViewer>
       </Grid>
     </Border>
 

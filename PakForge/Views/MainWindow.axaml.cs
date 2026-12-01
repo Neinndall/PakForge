@@ -235,6 +235,15 @@ public partial class MainWindow : Window
         Vm.StatusText = "Copied unified diff patch to clipboard.";
     }
 
+    private async void OnCopyLogsClick(object? sender, RoutedEventArgs e)
+    {
+        if (Vm == null || Clipboard == null) return;
+        var text = Vm.GetAllActivityLogsText();
+        if (string.IsNullOrEmpty(text)) return;
+        await Clipboard.SetTextAsync(text);
+        Vm.StatusText = "Copied output log to clipboard.";
+    }
+
     private async void OnExportJsonClick(object? sender, RoutedEventArgs e)
     {
         if (Vm == null) return;

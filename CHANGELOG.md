@@ -13,6 +13,7 @@ New Features
 Improvements
   - Background Diff Computation / Moved diff calculation to a background thread so large localization (.locres) and configuration files compare smoothly without freezing the interface.
   - Activity Rail & Compare Menu / Removed the redundant Compare Old Profile shortcut from the left activity rail so all comparison modes stay cleanly centralized in the top Compare menu and Mount Mode selector.
+  - Output Console / Redesigned the bottom Activity Log into a compact, non-selectable console with color-coded severity badges (INF, OK, WRN, ERR), discrete timestamps, line counter, and one-click Copy and Clear actions.
 
 Bug Fixes
   - Diff Summary Bar Layout / Fixed text overlap in the OLD vs NEW summary strip when displaying long asset paths or status notices on assets without a cached baseline.

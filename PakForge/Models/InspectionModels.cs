@@ -2,6 +2,55 @@ using System.Collections.Generic;
 
 namespace PakForge.Models;
 
+public enum ActivityLogLevel
+{
+    Info,
+    Success,
+    Warning,
+    Error
+}
+
+public sealed class ActivityLogEntry
+{
+    public required string Timestamp { get; init; }
+    public required ActivityLogLevel Level { get; init; }
+    public required string Message { get; init; }
+
+    public string LevelTag => Level switch
+    {
+        ActivityLogLevel.Success => "OK ",
+        ActivityLogLevel.Warning => "WRN",
+        ActivityLogLevel.Error => "ERR",
+        _ => "INF"
+    };
+
+    public string LevelForeground => Level switch
+    {
+        ActivityLogLevel.Success => "#34D399",
+        ActivityLogLevel.Warning => "#FBBF24",
+        ActivityLogLevel.Error => "#F87171",
+        _ => "#38BDF8"
+    };
+
+    public string LevelBackground => Level switch
+    {
+        ActivityLogLevel.Success => "#0A291E",
+        ActivityLogLevel.Warning => "#2B1D08",
+        ActivityLogLevel.Error => "#2E1117",
+        _ => "#0C2238"
+    };
+
+    public string MessageForeground => Level switch
+    {
+        ActivityLogLevel.Success => "#D1FAE5",
+        ActivityLogLevel.Warning => "#FDE68A",
+        ActivityLogLevel.Error => "#FECACA",
+        _ => "#CBD5E1"
+    };
+
+    public string RawLine => $"[{Timestamp}] [{LevelTag.Trim()}] {Message}";
+}
+
 public sealed class TableCellRow
 {
     public required string Key { get; init; }
