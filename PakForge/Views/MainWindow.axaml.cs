@@ -535,6 +535,201 @@ public partial class MainWindow : Window
         }
     }
 
+    private void OnOpenExportFolderClick(object? sender, RoutedEventArgs e)
+    {
+        if (Vm == null) return;
+        try
+        {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = Vm.GetExportDirectory(),
+                UseShellExecute = true
+            });
+        }
+        catch (Exception ex)
+        {
+            Vm.StatusText = $"Could not open export folder: {ex.Message}";
+        }
+    }
+
+    private async void OnExportSettingsClick(object? sender, RoutedEventArgs e)
+    {
+        if (Vm == null) return;
+        var dlg = new ExportSettingsDialog(Vm.ExportSettings);
+        var updated = await dlg.ShowDialog<ExportSettings?>(this);
+        if (updated != null)
+            Vm.SaveExportSettings(updated);
+    }
+
+    private List<VirtualFileItem> GetSelectedAssetItems()
+    {
+        var items = AssetDataGrid?.SelectedItems?.OfType<VirtualFileItem>().ToList() ?? [];
+        if (items.Count == 0 && Vm?.SelectedFile != null)
+            items.Add(Vm.SelectedFile);
+        return items;
+    }
+
+    private void OnAssetContextMenuOpening(object? sender, System.ComponentModel.CancelEventArgs e)
+    {
+        if (Vm == null) return;
+        var items = GetSelectedAssetItems();
+        if (items.Count == 0)
+        {
+            e.Cancel = true;
+            return;
+        }
+
+        var settings = Vm.ExportSettings;
+        var texFmt = settings.TextureFormat;
+        var meshFmt = settings.MeshFormat;
+        bool isSingle = items.Count == 1;
+        var single = isSingle ? items[0] : null;
+        var singleExt = single?.Extension.ToLowerInvariant() ?? string.Empty;
+
+        bool anyUasset = items.Any(f => f.Extension.Equals(".uasset", StringComparison.OrdinalIgnoreCase));
+        bool anyUmap = items.Any(f => f.Extension.Equals(".umap", StringComparison.OrdinalIgnoreCase));
+        bool anyLocres = items.Any(f => f.Extension.Equals(".locres", StringComparison.OrdinalIgnoreCase));
+        bool anyStandaloneImg = items.Any(f => UnrealWorkspaceService.IsStandaloneImageExtension(f.Extension));
+
+        // If the single right-clicked .uasset is currently inspected, tailor actions to its exact export kind
+        bool isInspectedSingle = isSingle && Vm.SelectedFile != null &&
+            string.Equals(Vm.SelectedFile.Path, single!.Path, StringComparison.OrdinalIgnoreCase);
+
+        bool showJson = anyUasset || anyUmap || anyLocres;
+        bool showTexture = anyStandaloneImg || (anyUasset && (!isInspectedSingle || Vm.HasTexture));
+        bool showMesh = anyUasset && (!isInspectedSingle || Vm.HasMesh);
+        bool showAnim = anyUasset && (!isInspectedSingle || Vm.HasActiveAnimation);
+        bool showRaw = !isSingle || anyUasset || anyUmap || anyLocres || anyStandaloneImg;
+
+        // Dynamic primary Export label
+        if (!isSingle)
+        {
+            CtxExportSmart.Header = $"Export Selected ({items.Count:N0})";
+        }
+        else if (isInspectedSingle && singleExt == ".uasset")
+        {
+            CtxExportSmart.Header = Vm.HasTexture
+                ? $"Export Texture ({settings.GetTextureExtension()})"
+                : Vm.HasMesh
+                    ? $"Export 3D Mesh ({settings.GetMeshExtension()})"
+                    : Vm.HasActiveAnimation
+                        ? "Export Animation (.psa)"
+                        : "Export (.json)";
+        }
+        else if (singleExt is ".locres" or ".umap")
+        {
+            CtxExportSmart.Header = "Export (.json)";
+        }
+        else if (singleExt == ".uasset")
+        {
+            CtxExportSmart.Header = "Export (Smart)";
+        }
+        else
+        {
+            CtxExportSmart.Header = string.IsNullOrEmpty(singleExt) ? "Export" : $"Export ({singleExt})";
+        }
+
+        CtxExportJson.IsVisible = showJson;
+        CtxExportRaw.IsVisible = showRaw;
+        CtxExportRaw.Header = isSingle && !string.IsNullOrEmpty(singleExt)
+            ? $"Raw Data ({singleExt})"
+            : "Raw Data (Original)";
+
+        CtxExportTexture.IsVisible = showTexture;
+        CtxExportTexture.Header = $"Texture ({texFmt})";
+
+        CtxExportMesh.IsVisible = showMesh;
+        CtxExportMesh.Header = $"3D Mesh ({meshFmt})";
+
+        CtxExportAnimation.IsVisible = showAnim;
+
+        bool anySubFormat = showJson || showRaw || showTexture || showMesh || showAnim;
+        if (!anySubFormat && isSingle)
+        {
+            // Simple loose file (e.g. .ini, .txt, .cfg): show Export (.ini) + Save As... cleanly without a submenu
+            CtxExportAsMenu.IsVisible = false;
+            CtxExportSaveAsDirect.IsVisible = true;
+        }
+        else
+        {
+            CtxExportSaveAsDirect.IsVisible = false;
+            CtxExportAsMenu.IsVisible = anySubFormat || isSingle;
+            CtxExportSaveAs.IsVisible = isSingle;
+            CtxExportSaveAsSep.IsVisible = isSingle && anySubFormat;
+        }
+
+        CtxAddTo3DScene.IsVisible = anyUasset;
+    }
+
+    private async Task ExportSelectedWithModeAsync(string mode)
+    {
+        if (Vm == null) return;
+        var items = GetSelectedAssetItems();
+        if (items.Count == 0)
+        {
+            Vm.StatusText = "Select one or more files first.";
+            return;
+        }
+
+        var label = items.Count == 1 ? items[0].Name : $"{items.Count} selected files";
+        await Vm.ExportItemsAsync(items, mode, label);
+    }
+
+    private async void OnExportSelectedSmartClick(object? sender, RoutedEventArgs e) => await ExportSelectedWithModeAsync("Smart");
+    private async void OnExportSelectedJsonClick(object? sender, RoutedEventArgs e) => await ExportSelectedWithModeAsync("JSON");
+    private async void OnExportSelectedRawClick(object? sender, RoutedEventArgs e) => await ExportSelectedWithModeAsync("Raw");
+    private async void OnExportSelectedTextureClick(object? sender, RoutedEventArgs e) => await ExportSelectedWithModeAsync("Texture");
+    private async void OnExportSelectedMeshClick(object? sender, RoutedEventArgs e) => await ExportSelectedWithModeAsync("Mesh");
+    private async void OnExportSelectedAnimationClick(object? sender, RoutedEventArgs e) => await ExportSelectedWithModeAsync("Animation");
+
+    private async void OnExportSelectedSaveAsClick(object? sender, RoutedEventArgs e)
+    {
+        if (Vm == null) return;
+        var item = GetSelectedAssetItems().FirstOrDefault();
+        if (item == null) return;
+
+        var ext = item.Extension.TrimStart('.');
+        var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        {
+            Title = $"Save {item.Name} As",
+            SuggestedFileName = item.Name,
+            DefaultExtension = string.IsNullOrEmpty(ext) ? null : ext
+        });
+
+        var path = file?.TryGetLocalPath();
+        if (!string.IsNullOrEmpty(path))
+            await Vm.ExportSingleFileSaveAsAsync(item, path);
+    }
+
+    private async Task ExportSelectedFolderWithModeAsync(string mode)
+    {
+        if (Vm == null) return;
+        var folder = ExplorerTreeView?.SelectedItem as FolderNode ?? Vm.SelectedFolder ?? Vm.RootFolders.FirstOrDefault();
+        if (folder == null)
+        {
+            Vm.StatusText = "No folder selected in Explorer.";
+            return;
+        }
+
+        await Vm.ExportFolderAsync(folder, mode);
+    }
+
+    private async void OnExportFolderSmartClick(object? sender, RoutedEventArgs e) => await ExportSelectedFolderWithModeAsync("Smart");
+    private async void OnExportFolderJsonClick(object? sender, RoutedEventArgs e) => await ExportSelectedFolderWithModeAsync("JSON");
+    private async void OnExportFolderRawClick(object? sender, RoutedEventArgs e) => await ExportSelectedFolderWithModeAsync("Raw");
+    private async void OnExportFolderTextureClick(object? sender, RoutedEventArgs e) => await ExportSelectedFolderWithModeAsync("Texture");
+
+    private async void OnCopyFolderPathClick(object? sender, RoutedEventArgs e)
+    {
+        var folder = ExplorerTreeView?.SelectedItem as FolderNode ?? Vm?.SelectedFolder;
+        if (folder == null) return;
+        var path = folder.IsRoot ? "/" : folder.FullPath;
+        if (Clipboard != null)
+            await Clipboard.SetTextAsync(path);
+        if (Vm != null)
+            Vm.StatusText = $"Copied folder path: {path}";
+    }
+
     private void OnExitClick(object? sender, RoutedEventArgs e) => Close();
 
     private async void OnMountWorkspaceClick(object? sender, RoutedEventArgs e)

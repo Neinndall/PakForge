@@ -21,6 +21,7 @@ namespace PakForge.Views.ViewModels;
 public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 {
     private readonly ProfileStore _profileStore = new();
+    private readonly SettingsStore _settingsStore = new();
     private readonly UnrealWorkspaceService _workspace = new();
     private readonly UnrealWorkspaceService _baselineWorkspace = new();
     private readonly SimpleDiffService _diffService = new();
@@ -41,6 +42,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     private CancellationTokenSource? _loadCts;
     private CancellationTokenSource? _inspectCts;
     private CancellationTokenSource? _snapshotCts;
+    private CancellationTokenSource? _exportCts;
+    public ExportSettings ExportSettings { get; private set; } = new();
     private TexturePreviewData? _currentTextureData;
     private StructuredTableData? _currentTableData;
     private string _baselineDiffText = string.Empty;
@@ -338,6 +341,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     // Status & Logs
     [ObservableProperty] private bool _isBusy;
     [ObservableProperty] private bool _isSavingSnapshot;
+    [ObservableProperty] private bool _isBatchExporting;
     [ObservableProperty] private string _statusText = "Ready — Create or select a Game Profile to mount .pak / .utoc archives.";
     [ObservableProperty] private string _workspaceStats = "0 archives | 0 files";
     [ObservableProperty] private bool _showLogDrawer;
@@ -398,6 +402,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         _animTimer.Tick += OnAnimationTimerTick;
 
         var saved = _profileStore.LoadProfiles();
+        ExportSettings = _settingsStore.Load();
         foreach (var p in saved.OrderByDescending(x => x.LastOpenedUtc))
             Profiles.Add(p);
 
@@ -2276,25 +2281,80 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         return val;
     }
 
-    [RelayCommand]
-    public async Task BatchExportFilteredAsync()
+    public void SaveExportSettings(ExportSettings updated)
     {
-        if (FilteredFiles.Count == 0)
+        ExportSettings = updated.Clone();
+        _settingsStore.Save(ExportSettings);
+        StatusText = $"Export settings saved (Textures: {ExportSettings.TextureFormat}, Meshes: {ExportSettings.MeshFormat}, Layout: {ExportSettings.DirectoryLayoutLabel}).";
+        AddLog(StatusText);
+    }
+
+    public string GetExportDirectory()
+    {
+        var outputDir = SelectedProfile?.ExportDirectory;
+        if (string.IsNullOrWhiteSpace(outputDir))
+            outputDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "PakForge_Exports");
+        Directory.CreateDirectory(outputDir);
+        return outputDir;
+    }
+
+    public List<VirtualFileItem> GetFilesInFolder(FolderNode folder)
+    {
+        bool isDeltaFiltered = HasActiveComparison && SelectedDeltaMode != "All";
+        bool isArchiveFiltered = !string.IsNullOrEmpty(SelectedArchiveFilter) && SelectedArchiveFilter != "All Archives";
+
+        if (isDeltaFiltered && SelectedDeltaMode == "Removed")
+            return [];
+
+        IEnumerable<VirtualFileItem> matching = _allFiles;
+        if (isDeltaFiltered)
         {
-            StatusText = "No files in current filter to export.";
+            matching = SelectedDeltaMode switch
+            {
+                "New" => matching.Where(f => f.DeltaStatus == FileDeltaStatus.New),
+                "Modified" => matching.Where(f => f.DeltaStatus == FileDeltaStatus.Modified),
+                "New + Mod" => matching.Where(f => f.DeltaStatus is FileDeltaStatus.New or FileDeltaStatus.Modified),
+                _ => matching
+            };
+        }
+
+        if (isArchiveFiltered)
+            matching = matching.Where(f => f.ArchiveName.Equals(SelectedArchiveFilter, StringComparison.OrdinalIgnoreCase));
+
+        if (!folder.IsRoot && !string.IsNullOrEmpty(folder.FullPath))
+        {
+            var prefix = folder.FullPath + "/";
+            matching = matching.Where(f =>
+                f.DirectoryPath.Equals(folder.FullPath, StringComparison.OrdinalIgnoreCase) ||
+                f.DirectoryPath.StartsWith(prefix, StringComparison.OrdinalIgnoreCase));
+        }
+
+        return matching.ToList();
+    }
+
+    public Task ExportFolderAsync(FolderNode folder, string mode)
+    {
+        var items = GetFilesInFolder(folder);
+        var label = folder.IsRoot ? "All Files" : folder.FullPath;
+        return ExportItemsAsync(items, mode, label);
+    }
+
+    public async Task ExportItemsAsync(IReadOnlyList<VirtualFileItem> items, string mode, string scopeLabel)
+    {
+        if (items.Count == 0)
+        {
+            StatusText = $"No exportable files in {scopeLabel}.";
             return;
         }
 
-        var outputDir = SelectedProfile?.ExportDirectory;
-        if (string.IsNullOrWhiteSpace(outputDir))
-        {
-            outputDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "PakForge_Exports");
-        }
+        var outputDir = GetExportDirectory();
+        _exportCts?.Cancel();
+        _exportCts = new CancellationTokenSource();
+        var ct = _exportCts.Token;
 
         IsBusy = true;
-        var mode = SelectedExportMode;
-        var items = FilteredFiles.ToList();
-        AddLog($"Starting batch export ({mode}) of {items.Count:N0} file(s) to {outputDir}...");
+        IsBatchExporting = true;
+        AddLog($"Exporting {items.Count:N0} file(s) from '{scopeLabel}' ({mode}) to {outputDir}...");
 
         try
         {
@@ -2303,19 +2363,82 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
                 StatusText = $"Exporting ({mode}) {p.Done:N0}/{p.Total:N0}: {p.Current}";
             });
 
-            var (succeeded, failed) = await _workspace.BatchExportAsync(items, outputDir, mode, progress);
-            StatusText = $"Batch export finished: {succeeded:N0} succeeded, {failed:N0} failed → {outputDir}";
+            var (succeeded, failed) = await _workspace.BatchExportAsync(items, outputDir, mode, ExportSettings, progress, ct);
+            StatusText = $"Export finished: {succeeded:N0} succeeded, {failed:N0} failed → {outputDir}";
             AddLog(StatusText);
+
+            if (ExportSettings.OpenFolderAfterExport && succeeded > 0)
+            {
+                try
+                {
+                    Process.Start(new ProcessStartInfo { FileName = outputDir, UseShellExecute = true });
+                }
+                catch { }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            StatusText = "Export cancelled.";
+            AddLog("[WARN] Export cancelled by user.");
         }
         catch (Exception ex)
         {
-            StatusText = $"Batch export error: {ex.Message}";
-            AddLog($"[ERROR] Batch export: {ex.Message}");
+            StatusText = $"Export error: {ex.Message}";
+            AddLog($"[ERROR] Export: {ex.Message}");
         }
         finally
         {
+            IsBatchExporting = false;
             IsBusy = false;
         }
+    }
+
+    [RelayCommand]
+    private void CancelBatchExport()
+    {
+        _exportCts?.Cancel();
+        StatusText = "Cancelling export...";
+    }
+
+    public async Task ExportSingleFileSaveAsAsync(VirtualFileItem item, string targetFilePath)
+    {
+        try
+        {
+            var targetExt = Path.GetExtension(targetFilePath).ToLowerInvariant();
+            if (targetExt == ".json" && item.Extension.ToLowerInvariant() is ".uasset" or ".umap" or ".locres")
+            {
+                if (_workspace.TryExportJsonFast(item, out var json))
+                {
+                    await File.WriteAllTextAsync(targetFilePath, json, Encoding.UTF8);
+                    StatusText = $"Saved JSON → {targetFilePath}";
+                    AddLog(StatusText);
+                    return;
+                }
+            }
+
+            if (_workspace.TryReadRawBytes(item.Path, out var rawBytes))
+            {
+                await File.WriteAllBytesAsync(targetFilePath, rawBytes);
+                StatusText = $"Saved file → {targetFilePath}";
+                AddLog(StatusText);
+            }
+            else
+            {
+                StatusText = $"Could not extract raw bytes for {item.Name}.";
+                AddLog($"[ERROR] {StatusText}");
+            }
+        }
+        catch (Exception ex)
+        {
+            StatusText = $"Save As failed: {ex.Message}";
+            AddLog($"[ERROR] {StatusText}");
+        }
+    }
+
+    [RelayCommand]
+    public Task BatchExportFilteredAsync()
+    {
+        return ExportItemsAsync(FilteredFiles.ToList(), "Smart", "Filtered List");
     }
 
     [RelayCommand]
@@ -2367,6 +2490,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         }
         else if (raw.StartsWith("Saved ", StringComparison.OrdinalIgnoreCase) ||
                  raw.StartsWith("Exported ", StringComparison.OrdinalIgnoreCase) ||
+                 raw.StartsWith("Export finished", StringComparison.OrdinalIgnoreCase) ||
+                 raw.StartsWith("Export settings saved", StringComparison.OrdinalIgnoreCase) ||
                  raw.StartsWith("Mounted ", StringComparison.OrdinalIgnoreCase) ||
                  raw.StartsWith("Indexed ", StringComparison.OrdinalIgnoreCase) ||
                  raw.StartsWith("Applied ", StringComparison.OrdinalIgnoreCase) ||
@@ -2394,6 +2519,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         _loadCts?.Cancel();
         _inspectCts?.Cancel();
         _snapshotCts?.Cancel();
+        _exportCts?.Cancel();
         _workspace.Dispose();
         _baselineWorkspace.Dispose();
     }

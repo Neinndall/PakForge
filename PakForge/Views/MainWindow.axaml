@@ -29,7 +29,8 @@
             <Separator />
             <MenuItem Header="Export Current JSON..." Click="OnExportJsonClick" />
             <MenuItem Header="Export Current Raw Bytes..." Click="OnExportRawClick" />
-            <MenuItem Header="Batch Export Filtered" Command="{Binding BatchExportFilteredCommand}" />
+            <MenuItem Header="Export Filtered List (Smart)" Command="{Binding BatchExportFilteredCommand}" />
+            <MenuItem Header="Open Export Folder" Click="OnOpenExportFolderClick" />
             <Separator />
             <MenuItem Header="Exit" Click="OnExitClick" />
           </MenuItem>
@@ -72,9 +73,11 @@
           </MenuItem>
 
           <MenuItem Header="_Settings">
+            <MenuItem Header="Export Settings..." Click="OnExportSettingsClick" />
             <MenuItem Header="Auto-Save Snapshot on Mount" ToggleType="CheckBox" IsChecked="{Binding AutoSaveSnapshotOnMount}" />
             <Separator />
             <MenuItem Header="Profile Settings (UE Version, AES, .usmap)..." Click="OnEditProfileClick" IsEnabled="{Binding HasSelectedProfile}" />
+            <MenuItem Header="Open Export Folder" Click="OnOpenExportFolderClick" />
             <MenuItem Header="Open Snapshots Folder" Click="OnOpenSnapshotsFolderClick" />
           </MenuItem>
         </Menu>
@@ -125,19 +128,6 @@
                         SelectedItem="{Binding SelectedMountMode}"
                         ToolTip.Tip="Mount Mode: All, or choose a Patch Delta mode (prompts for older .pfsnap)" />
               <Button Classes="accent" Content="▶ Mount" Click="OnMountWorkspaceClick" Padding="10,4" />
-            </StackPanel>
-          </Border>
-
-          <!-- Batch Export Group -->
-          <Border Background="#0E1420" BorderBrush="#1E293B" BorderThickness="1" CornerRadius="6" Padding="4,2">
-            <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-              <ComboBox Width="86"
-                        BorderThickness="0"
-                        Background="Transparent"
-                        ItemsSource="{Binding ExportModes}"
-                        SelectedItem="{Binding SelectedExportMode}"
-                        ToolTip.Tip="Batch Export Format" />
-              <Button Classes="subtle" Content="Export" Command="{Binding BatchExportFilteredCommand}" Padding="9,4" ToolTip.Tip="Batch export currently filtered files" />
             </StackPanel>
           </Border>
         </StackPanel>
@@ -247,6 +237,18 @@
                     Padding="4,0"
                     ItemsSource="{Binding RootFolders}"
                     SelectedItem="{Binding SelectedFolder}">
+            <TreeView.ContextMenu>
+              <ContextMenu>
+                <MenuItem Header="Export Folder" Click="OnExportFolderSmartClick" />
+                <MenuItem Header="Export Folder As">
+                  <MenuItem Header="JSON (.json)" Click="OnExportFolderJsonClick" />
+                  <MenuItem Header="Raw Data (Original)" Click="OnExportFolderRawClick" />
+                  <MenuItem Header="Textures (Default Format)" Click="OnExportFolderTextureClick" />
+                </MenuItem>
+                <Separator />
+                <MenuItem Header="Copy Folder Path" Click="OnCopyFolderPathClick" />
+              </ContextMenu>
+            </TreeView.ContextMenu>
             <TreeView.Styles>
               <Style Selector="TreeViewItem" x:DataType="models:FolderNode">
                 <Setter Property="IsExpanded" Value="{Binding IsExpanded, Mode=TwoWay}" />
@@ -314,9 +316,21 @@
                     SelectionMode="Extended"
                     AutoGenerateColumns="False">
             <DataGrid.ContextMenu>
-              <ContextMenu>
+              <ContextMenu x:Name="AssetContextMenu" Opening="OnAssetContextMenuOpening">
+                <MenuItem x:Name="CtxExportSmart" Header="Export" Click="OnExportSelectedSmartClick" />
+                <MenuItem x:Name="CtxExportSaveAsDirect" Header="Save As..." Click="OnExportSelectedSaveAsClick" IsVisible="False" />
+                <MenuItem x:Name="CtxExportAsMenu" Header="Export As">
+                  <MenuItem x:Name="CtxExportJson" Header="JSON (.json)" Click="OnExportSelectedJsonClick" />
+                  <MenuItem x:Name="CtxExportRaw" Header="Raw Data (Original)" Click="OnExportSelectedRawClick" />
+                  <MenuItem x:Name="CtxExportTexture" Header="Texture" Click="OnExportSelectedTextureClick" />
+                  <MenuItem x:Name="CtxExportMesh" Header="3D Mesh" Click="OnExportSelectedMeshClick" />
+                  <MenuItem x:Name="CtxExportAnimation" Header="Animation (.psa)" Click="OnExportSelectedAnimationClick" />
+                  <Separator x:Name="CtxExportSaveAsSep" />
+                  <MenuItem x:Name="CtxExportSaveAs" Header="Save As..." Click="OnExportSelectedSaveAsClick" />
+                </MenuItem>
+                <Separator />
                 <MenuItem Header="Go to Folder in Explorer" Click="OnGoToFolderClick" />
-                <MenuItem Header="Add to 3D Scene (Meshes / Animations)" Click="OnAddAssetTo3DSceneClick" />
+                <MenuItem x:Name="CtxAddTo3DScene" Header="Add to 3D Scene (Meshes / Animations)" Click="OnAddAssetTo3DSceneClick" />
                 <Separator />
                 <MenuItem Header="Copy Path" Click="OnCopyPathClick" />
                 <MenuItem Header="Copy /Game Path" Click="OnCopyUePathClick" />
@@ -1770,11 +1784,12 @@
 
     <!-- ROW 4: RAZOR-THIN IDE STATUS BAR -->
     <Border Grid.Row="4" Background="#080B10" BorderBrush="#1C2433" BorderThickness="0,1,0,0" Padding="12,4">
-      <Grid ColumnDefinitions="*,Auto,Auto,Auto">
+      <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto">
         <TextBlock Grid.Column="0" Text="{Binding StatusText}" FontSize="11" Foreground="#94A3B8" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,0,16,0" />
         <Button Grid.Column="1" Classes="ghost" Content="Cancel" Command="{Binding CancelSaveSnapshotCommand}" IsVisible="{Binding IsSavingSnapshot}" FontSize="10.5" Padding="7,1.5" Margin="0,0,10,0" Foreground="#F87171" />
-        <ProgressBar Grid.Column="2" Width="110" Height="4" IsIndeterminate="True" IsVisible="{Binding IsBusy}" VerticalAlignment="Center" Margin="0,0,16,0" />
-        <TextBlock Grid.Column="3" Text="{Binding StatusFooterVersion}" FontSize="10.5" Foreground="#475569" VerticalAlignment="Center" />
+        <Button Grid.Column="2" Classes="ghost" Content="Cancel" Command="{Binding CancelBatchExportCommand}" IsVisible="{Binding IsBatchExporting}" FontSize="10.5" Padding="7,1.5" Margin="0,0,10,0" Foreground="#F87171" />
+        <ProgressBar Grid.Column="3" Width="110" Height="4" IsIndeterminate="True" IsVisible="{Binding IsBusy}" VerticalAlignment="Center" Margin="0,0,16,0" />
+        <TextBlock Grid.Column="4" Text="{Binding StatusFooterVersion}" FontSize="10.5" Foreground="#475569" VerticalAlignment="Center" />
       </Grid>
     </Border>
   </Grid>

@@ -2353,10 +2353,34 @@ public sealed class UnrealWorkspaceService : IDisposable
         }
     }
 
+    public static byte[] EncodeRgbaImage(int width, int height, byte[] rgba, string format)
+    {
+        var fmt = format.ToUpperInvariant();
+        if (fmt == "DDS")
+            return BuildRgbaDds(width, height, rgba);
+
+        using var image = Image.LoadPixelData<Rgba32>(rgba, width, height);
+        using var ms = new MemoryStream();
+        switch (fmt)
+        {
+            case "TGA":
+                image.SaveAsTga(ms);
+                break;
+            case "WEBP":
+                image.SaveAsWebp(ms);
+                break;
+            default:
+                image.SaveAsPng(ms);
+                break;
+        }
+        return ms.ToArray();
+    }
+
     public Task<(int Succeeded, int Failed)> BatchExportAsync(
         IEnumerable<VirtualFileItem> items,
         string outputRoot,
         string mode,
+        ExportSettings? settings = null,
         IProgress<(int Done, int Total, string Current)>? progress = null,
         CancellationToken ct = default)
     {
@@ -2367,6 +2391,7 @@ public sealed class UnrealWorkspaceService : IDisposable
             if (provider == null)
                 throw new InvalidOperationException("No game workspace is currently loaded.");
 
+            var effective = settings ?? new ExportSettings();
             Directory.CreateDirectory(outputRoot);
             var list = items.ToList();
             int done = 0, succeeded = 0, failed = 0;
@@ -2376,58 +2401,32 @@ public sealed class UnrealWorkspaceService : IDisposable
                 ct.ThrowIfCancellationRequested();
                 try
                 {
-                    var relPath = item.Path.TrimStart('/').Replace('/', Path.DirectorySeparatorChar);
-                    var targetBase = Path.Combine(outputRoot, relPath);
+                    var targetBase = effective.PreserveDirectoryStructure
+                        ? Path.Combine(outputRoot, item.Path.TrimStart('/').Replace('/', Path.DirectorySeparatorChar))
+                        : Path.Combine(outputRoot, item.Name);
+
                     var targetDir = Path.GetDirectoryName(targetBase);
                     if (!string.IsNullOrEmpty(targetDir))
                         Directory.CreateDirectory(targetDir);
 
-                    if (mode == "JSON" && item.Extension.Equals(".locres", StringComparison.OrdinalIgnoreCase))
+                    var ext = item.Extension.ToLowerInvariant();
+                    bool ok = mode switch
                     {
-                        if (provider.TrySaveAsset(item.Path, out var locBytes) && locBytes != null)
-                        {
-                            using var archive = new FByteArchive(item.Path, locBytes);
-                            var locres = new FTextLocalizationResource(archive);
-                            var json = JsonConvert.SerializeObject(locres, Formatting.Indented);
-                            File.WriteAllText(Path.ChangeExtension(targetBase, ".json"), json, Encoding.UTF8);
-                            succeeded++;
-                        }
-                        else failed++;
-                    }
-                    else if (mode == "JSON" && item.Extension.Equals(".uasset", StringComparison.OrdinalIgnoreCase) ||
-                        mode == "JSON" && item.Extension.Equals(".umap", StringComparison.OrdinalIgnoreCase))
-                    {
-                        var pkg = provider.LoadPackage(item.Path);
-                        var json = JsonConvert.SerializeObject(pkg.GetExports(), Formatting.Indented);
-                        File.WriteAllText(Path.ChangeExtension(targetBase, ".json"), json, Encoding.UTF8);
-                        succeeded++;
-                    }
-                    else if (mode == "PNG" && item.Extension.Equals(".uasset", StringComparison.OrdinalIgnoreCase))
-                    {
-                        var pkg = provider.LoadPackage(item.Path);
-                        var tex = pkg.GetExports().OfType<UTexture2D>().FirstOrDefault();
-                        if (tex != null)
-                        {
-                            var decoded = tex.Decode(ETexturePlatform.DesktopMobile);
-                            if (decoded != null)
-                            {
-                                var png = decoded.Encode(ETextureFormat.Png, false, out _);
-                                File.WriteAllBytes(Path.ChangeExtension(targetBase, ".png"), png);
-                                succeeded++;
-                            }
-                            else failed++;
-                        }
-                        else failed++;
-                    }
-                    else
-                    {
-                        if (provider.TrySaveAsset(item.Path, out var data) && data != null)
-                        {
-                            File.WriteAllBytes(targetBase, data);
-                            succeeded++;
-                        }
-                        else failed++;
-                    }
+                        "Smart" => ExportItemSmart(provider, item, ext, targetBase, effective, ct),
+                        "JSON" => ExportItemJson(provider, item, ext, targetBase),
+                        "Raw" => ExportItemRaw(provider, item, targetBase),
+                        "Texture" or "PNG" => ExportItemTexture(provider, item, ext, targetBase, effective),
+                        "Mesh" => ExportItemMesh(provider, item, ext, targetBase, effective, ct),
+                        "Animation" => ExportItemAnimation(provider, item, ext, targetBase, ct),
+                        _ => ExportItemRaw(provider, item, targetBase)
+                    };
+
+                    if (ok) succeeded++;
+                    else failed++;
+                }
+                catch (OperationCanceledException)
+                {
+                    throw;
                 }
                 catch
                 {
@@ -2441,6 +2440,146 @@ public sealed class UnrealWorkspaceService : IDisposable
 
             return (succeeded, failed);
         }, ct);
+    }
+
+    private static bool ExportItemRaw(DefaultFileProvider provider, VirtualFileItem item, string targetBase)
+    {
+        if (provider.TrySaveAsset(item.Path, out var data) && data != null)
+        {
+            File.WriteAllBytes(targetBase, data);
+            return true;
+        }
+        return false;
+    }
+
+    private static bool ExportItemJson(DefaultFileProvider provider, VirtualFileItem item, string ext, string targetBase)
+    {
+        if (ext == ".locres")
+        {
+            if (provider.TrySaveAsset(item.Path, out var locBytes) && locBytes != null)
+            {
+                using var archive = new FByteArchive(item.Path, locBytes);
+                var locres = new FTextLocalizationResource(archive);
+                var json = JsonConvert.SerializeObject(locres, Formatting.Indented);
+                File.WriteAllText(Path.ChangeExtension(targetBase, ".json"), json, Encoding.UTF8);
+                return true;
+            }
+            return false;
+        }
+
+        if (ext is ".uasset" or ".umap")
+        {
+            var pkg = provider.LoadPackage(item.Path);
+            var json = JsonConvert.SerializeObject(pkg.GetExports(), Formatting.Indented);
+            File.WriteAllText(Path.ChangeExtension(targetBase, ".json"), json, Encoding.UTF8);
+            return true;
+        }
+
+        return ExportItemRaw(provider, item, targetBase);
+    }
+
+    private static bool ExportItemTexture(DefaultFileProvider provider, VirtualFileItem item, string ext, string targetBase, ExportSettings settings)
+    {
+        var texExt = settings.GetTextureExtension();
+
+        if (ext == ".uasset")
+        {
+            var pkg = provider.LoadPackage(item.Path);
+            var tex = pkg.GetExports().OfType<UTexture2D>().FirstOrDefault();
+            if (tex == null) return false;
+            return WriteTextureExport(tex, Path.ChangeExtension(targetBase, texExt), settings.TextureFormat);
+        }
+
+        if (IsStandaloneImageExtension(ext))
+        {
+            if (!provider.TrySaveAsset(item.Path, out var rawBytes) || rawBytes == null || rawBytes.Length == 0)
+                return false;
+
+            if (ext.Equals(texExt, StringComparison.OrdinalIgnoreCase))
+            {
+                File.WriteAllBytes(targetBase, rawBytes);
+                return true;
+            }
+
+            var decoded = TryDecodeStandaloneImage(Path.GetFileNameWithoutExtension(item.Name), ext, rawBytes, out _);
+            if (decoded == null || decoded.RgbaPixels.Length < decoded.Width * decoded.Height * 4)
+                return false;
+
+            var encoded = EncodeRgbaImage(decoded.Width, decoded.Height, decoded.RgbaPixels, settings.TextureFormat);
+            File.WriteAllBytes(Path.ChangeExtension(targetBase, texExt), encoded);
+            return true;
+        }
+
+        return false;
+    }
+
+    private static bool WriteTextureExport(UTexture2D tex, string targetPath, string format)
+    {
+        var decoded = tex.Decode(ETexturePlatform.DesktopMobile);
+        if (decoded == null) return false;
+
+        if (format.Equals("PNG", StringComparison.OrdinalIgnoreCase))
+        {
+            var png = decoded.Encode(ETextureFormat.Png, false, out _);
+            File.WriteAllBytes(targetPath, png);
+            return true;
+        }
+
+        var rgba = decoded.Data;
+        if (rgba == null || rgba.Length < decoded.Width * decoded.Height * 4)
+            return false;
+
+        var bytes = EncodeRgbaImage(decoded.Width, decoded.Height, rgba, format);
+        File.WriteAllBytes(targetPath, bytes);
+        return true;
+    }
+
+    private bool ExportItemMesh(DefaultFileProvider provider, VirtualFileItem item, string ext, string targetBase, ExportSettings settings, CancellationToken ct)
+    {
+        if (ext != ".uasset") return false;
+        var meshFormat = settings.MeshFormat.Contains("psk", StringComparison.OrdinalIgnoreCase)
+            ? EMeshFormat.ActorX
+            : EMeshFormat.Gltf2;
+        var outPath = Path.ChangeExtension(targetBase, settings.GetMeshExtension());
+        var written = ExportMeshAsync(item.Path, outPath, meshFormat, ct).GetAwaiter().GetResult();
+        return written.Count > 0;
+    }
+
+    private bool ExportItemAnimation(DefaultFileProvider provider, VirtualFileItem item, string ext, string targetBase, CancellationToken ct)
+    {
+        if (ext != ".uasset") return false;
+        var outPath = Path.ChangeExtension(targetBase, ".psa");
+        var written = ExportAnimationAsync(item.Path, outPath, ct).GetAwaiter().GetResult();
+        return written.Count > 0;
+    }
+
+    private bool ExportItemSmart(DefaultFileProvider provider, VirtualFileItem item, string ext, string targetBase, ExportSettings settings, CancellationToken ct)
+    {
+        if (ext == ".uasset")
+        {
+            var pkg = provider.LoadPackage(item.Path);
+            var exports = pkg.GetExports().ToList();
+
+            var tex = exports.OfType<UTexture2D>().FirstOrDefault();
+            if (tex != null)
+                return WriteTextureExport(tex, Path.ChangeExtension(targetBase, settings.GetTextureExtension()), settings.TextureFormat);
+
+            if (exports.OfType<UStaticMesh>().Any() || exports.OfType<USkeletalMesh>().Any())
+                return ExportItemMesh(provider, item, ext, targetBase, settings, ct);
+
+            if (exports.OfType<UAnimationAsset>().Any())
+                return ExportItemAnimation(provider, item, ext, targetBase, ct);
+
+            var json = JsonConvert.SerializeObject(exports, Formatting.Indented);
+            File.WriteAllText(Path.ChangeExtension(targetBase, ".json"), json, Encoding.UTF8);
+            return true;
+        }
+
+        if (ext is ".umap" or ".locres")
+            return ExportItemJson(provider, item, ext, targetBase);
+
+        // Loose files (.ini, .json, .cfg, .png, .txt, binary, etc.) export directly in their original format
+        return ExportItemRaw(provider, item, targetBase);
     }
 
     public bool TryReadRawBytes(string path, out byte[] bytes)

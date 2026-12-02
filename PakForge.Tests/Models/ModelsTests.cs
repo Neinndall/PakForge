@@ -138,4 +138,47 @@ public sealed class ModelsTests
         Assert.Null(bad);
         Assert.False(string.IsNullOrEmpty(badWarning));
     }
+
+    [Fact]
+    public void ExportSettings_AndSettingsStore_RoundTripAndImageEncoders()
+    {
+        var tempPath = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"pakforge_settings_{System.Guid.NewGuid():N}.json");
+        try
+        {
+            var store = new SettingsStore(tempPath);
+            var settings = new ExportSettings
+            {
+                TextureFormat = "WebP",
+                MeshFormat = "ActorX (.psk)",
+                AnimationFormat = "ActorX (.psa)",
+                PreserveDirectoryStructure = false,
+                OpenFolderAfterExport = true
+            };
+
+            store.Save(settings);
+            var loaded = store.Load();
+
+            Assert.Equal("WebP", loaded.TextureFormat);
+            Assert.Equal(".webp", loaded.GetTextureExtension());
+            Assert.Equal("ActorX (.psk)", loaded.MeshFormat);
+            Assert.Equal(".psk", loaded.GetMeshExtension());
+            Assert.False(loaded.PreserveDirectoryStructure);
+            Assert.Equal("Flat", loaded.DirectoryLayoutLabel);
+            Assert.True(loaded.OpenFolderAfterExport);
+
+            // Verify PNG, DDS, TGA, WebP encoders produce valid non-empty output
+            var rgba = new byte[2 * 2 * 4];
+            rgba[0] = 255; rgba[3] = 255;
+            foreach (var fmt in ExportSettings.TextureFormats)
+            {
+                var bytes = UnrealWorkspaceService.EncodeRgbaImage(2, 2, rgba, fmt);
+                Assert.True(bytes.Length > 16, $"Expected valid {fmt} output");
+            }
+        }
+        finally
+        {
+            if (System.IO.File.Exists(tempPath))
+                System.IO.File.Delete(tempPath);
+        }
+    }
 }

@@ -3,10 +3,15 @@
 PakForge | v1.1.1.0
 
 PATCH UPDATE
-This update expands PakForge's asset inspector with native standalone image preview support across mounted archives.
+This update expands PakForge with native standalone image preview, configurable Export Settings, and right-click Smart Export menus for both folders and individual or multi-selected files.
 
 New Features
   - Standalone Image Preview / Preview loose image files (.png, .jpg, .jpeg, .webp, .bmp, .gif, .tga, .tif, .tiff, .ico) directly inside the Texture2D viewer with alpha checkerboard, zoom, RGBA/R/G/B/A channel isolation, metadata readout, PNG/DDS export, and OLD vs NEW visual diffing.
+  - Export Settings / Added Settings -> Export Settings to configure default output formats for Textures (PNG, DDS, TGA, WebP), 3D Meshes (glTF .glb, ActorX .psk), Animations (.psa), directory layout (Preserve Folders or Flat), and auto-open export folder after completion.
+  - Context-Menu Smart Export / Added right-click Export and Export As menus to Explorer folders (including All Files) and Asset List items (single or multi-select), automatically tailoring visible export formats to each file type (Smart, JSON, Raw, Texture, 3D Mesh, Animation, Save As) with live Cancel support in the status bar.
+
+Improvements
+  - Top Bar Layout / Removed the redundant top-right Batch Export dropdown and button so the header stays focused on Profile and Mount controls while keeping Export Filtered List and Open Export Folder accessible from the File menu.
 
 Bug Fixes
   - Workbench Splitters & Hidden Panels / Hide and disable inactive GridSplitters and lock hidden column widths to zero when the Explorer Sidebar or Asset List panel is collapsed, preventing dragging the edge from opening an empty black gap on the left side.
