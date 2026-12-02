@@ -3370,9 +3370,9 @@ public sealed class UnrealWorkspaceService : IDisposable
         if (regex != null ? regex.IsMatch(utf8) : utf8.Contains(query, StringComparison.OrdinalIgnoreCase))
             return true;
 
-        // For binary UE containers (.locres, .uasset, .umap), also check UTF-16LE FStrings
+        // For binary UE containers (.locres, .uasset, .umap, .uexp), also check UTF-16LE FStrings
         var ext = extension.ToLowerInvariant();
-        if (ext is ".locres" or ".uasset" or ".umap")
+        if (ext is ".locres" or ".uasset" or ".umap" or ".uexp")
         {
             var utf16 = Encoding.Unicode.GetString(rawBytes);
             if (regex != null ? regex.IsMatch(utf16) : utf16.Contains(query, StringComparison.OrdinalIgnoreCase))

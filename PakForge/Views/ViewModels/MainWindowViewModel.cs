@@ -614,15 +614,32 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     partial void OnUseRegexSearchChanged(bool value)
     {
         if (_suppressFilterRefresh) return;
-        if (!SearchInContent)
-            ApplyFilters();
+        if (SearchInContent)
+        {
+            if (!string.IsNullOrWhiteSpace(SearchQuery))
+                _ = ExecuteContentSearchAsync();
+            return;
+        }
+        ApplyFilters();
     }
 
     partial void OnSearchGloballyChanged(bool value)
     {
         if (_suppressFilterRefresh) return;
-        if (!SearchInContent)
-            ApplyFilters();
+        if (SearchInContent)
+        {
+            if (!string.IsNullOrWhiteSpace(SearchQuery))
+                _ = ExecuteContentSearchAsync();
+            return;
+        }
+        ApplyFilters();
+    }
+
+    partial void OnIncludeUassetContentChanged(bool value)
+    {
+        if (_suppressFilterRefresh) return;
+        if (SearchInContent && !string.IsNullOrWhiteSpace(SearchQuery))
+            _ = ExecuteContentSearchAsync();
     }
 
     partial void OnSearchInContentChanged(bool value)
@@ -885,7 +902,10 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
                 continue;
 
             bool isReadable = UnrealWorkspaceService.IsTextContentExtension(f.Extension)
-                || (IncludeUassetContent && (f.Extension.Equals(".uasset", StringComparison.OrdinalIgnoreCase) || f.Extension.Equals(".umap", StringComparison.OrdinalIgnoreCase)));
+                || (IncludeUassetContent && (
+                    f.Extension.Equals(".uasset", StringComparison.OrdinalIgnoreCase) ||
+                    f.Extension.Equals(".umap", StringComparison.OrdinalIgnoreCase) ||
+                    f.Extension.Equals(".uexp", StringComparison.OrdinalIgnoreCase)));
             if (!isReadable)
                 continue;
 
