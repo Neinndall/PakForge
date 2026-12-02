@@ -8,11 +8,13 @@ public sealed class ExportSettings
     public static IReadOnlyList<string> TextureFormats { get; } = ["PNG", "DDS", "TGA", "WebP"];
     public static IReadOnlyList<string> MeshFormats { get; } = ["glTF (.glb)", "ActorX (.psk)"];
     public static IReadOnlyList<string> AnimationFormats { get; } = ["ActorX (.psa)"];
+    public static IReadOnlyList<string> AudioFormats { get; } = ["WAV", "Raw (Original)"];
     public static IReadOnlyList<string> DirectoryLayouts { get; } = ["Preserve Folders", "Flat"];
 
     public string TextureFormat { get; set; } = "PNG";
     public string MeshFormat { get; set; } = "glTF (.glb)";
     public string AnimationFormat { get; set; } = "ActorX (.psa)";
+    public string AudioFormat { get; set; } = "WAV";
     public bool PreserveDirectoryStructure { get; set; } = true;
     public bool OpenFolderAfterExport { get; set; }
 
@@ -27,6 +29,7 @@ public sealed class ExportSettings
         TextureFormat = TextureFormat,
         MeshFormat = MeshFormat,
         AnimationFormat = AnimationFormat,
+        AudioFormat = AudioFormat,
         PreserveDirectoryStructure = PreserveDirectoryStructure,
         OpenFolderAfterExport = OpenFolderAfterExport
     };

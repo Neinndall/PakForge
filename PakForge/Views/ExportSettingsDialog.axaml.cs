@@ -29,6 +29,10 @@ public partial class ExportSettingsDialog : Window
         AnimationFormatBox.SelectedItem = _workingCopy.AnimationFormat;
         if (AnimationFormatBox.SelectedIndex < 0) AnimationFormatBox.SelectedIndex = 0;
 
+        AudioFormatBox.ItemsSource = ExportSettings.AudioFormats;
+        AudioFormatBox.SelectedItem = _workingCopy.AudioFormat;
+        if (AudioFormatBox.SelectedIndex < 0) AudioFormatBox.SelectedIndex = 0;
+
         DirectoryLayoutBox.ItemsSource = ExportSettings.DirectoryLayouts;
         DirectoryLayoutBox.SelectedItem = _workingCopy.DirectoryLayoutLabel;
         if (DirectoryLayoutBox.SelectedIndex < 0) DirectoryLayoutBox.SelectedIndex = 0;
@@ -41,6 +45,7 @@ public partial class ExportSettingsDialog : Window
         _workingCopy.TextureFormat = TextureFormatBox.SelectedItem as string ?? "PNG";
         _workingCopy.MeshFormat = MeshFormatBox.SelectedItem as string ?? "glTF (.glb)";
         _workingCopy.AnimationFormat = AnimationFormatBox.SelectedItem as string ?? "ActorX (.psa)";
+        _workingCopy.AudioFormat = AudioFormatBox.SelectedItem as string ?? "WAV";
         _workingCopy.DirectoryLayoutLabel = DirectoryLayoutBox.SelectedItem as string ?? "Preserve Folders";
         _workingCopy.OpenFolderAfterExport = OpenAfterExportCheck.IsChecked == true;
         Close(_workingCopy);

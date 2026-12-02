@@ -15,10 +15,14 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <AvaloniaResource Include="Resources\**" Exclude="Resources\Natives\**" />
+    <AvaloniaResource Include="Resources\**" Exclude="Resources\Natives\**;Resources\Tools\**" />
     <Content Include="Resources\Natives\*.dll" Condition="Exists('Resources\Natives')">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
       <Link>%(Filename)%(Extension)</Link>
+    </Content>
+    <Content Include="Resources\Tools\vgmstream\*.exe;Resources\Tools\vgmstream\*.dll;Resources\Tools\vgmstream\COPYING" Condition="Exists('Resources\Tools\vgmstream')">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <Link>Tools\vgmstream\%(Filename)%(Extension)</Link>
     </Content>
   </ItemGroup>
 
@@ -31,6 +35,8 @@
     <PackageReference Include="Avalonia.AvaloniaEdit" Version="11.2.0" />
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.0" />
     <PackageReference Include="DiffPlex" Version="1.7.2" />
+    <PackageReference Include="NAudio" Version="2.2.1" />
+    <PackageReference Include="NVorbis" Version="0.10.5" />
     <PackageReference Include="CUE4Parse" Version="1.2.2.202611" />
     <PackageReference Include="CUE4Parse-Conversion" Version="1.2.2.202611" />
   </ItemGroup>

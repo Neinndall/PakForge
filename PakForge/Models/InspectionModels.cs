@@ -193,6 +193,7 @@ public sealed class AssetInspectionResult
     public List<SceneMeshEntry>? WorldSceneMeshes { get; set; }
     public List<SceneLightData>? WorldSceneLights { get; set; }
     public AnimationClipData? Animation { get; set; }
+    public AudioPreviewData? Audio { get; set; }
     public StructuredTableData? Table { get; set; }
     public string? WarningMessage { get; set; }
 }

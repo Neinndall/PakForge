@@ -4,7 +4,7 @@
         Title="Export Settings"
         Icon="avares://PakForge/Resources/Icon/PakForge.ico"
         Width="440"
-        Height="370"
+        Height="415"
         CanResize="False"
         WindowStartupLocation="CenterOwner"
         Background="#090C11">
@@ -32,6 +32,11 @@
         <Grid ColumnDefinitions="140,*">
           <TextBlock Grid.Column="0" Text="Animations" FontSize="12.5" Foreground="#CBD5E1" VerticalAlignment="Center" />
           <ComboBox Grid.Column="1" x:Name="AnimationFormatBox" HorizontalAlignment="Stretch" />
+        </Grid>
+
+        <Grid ColumnDefinitions="140,*">
+          <TextBlock Grid.Column="0" Text="Audio" FontSize="12.5" Foreground="#CBD5E1" VerticalAlignment="Center" />
+          <ComboBox Grid.Column="1" x:Name="AudioFormatBox" HorizontalAlignment="Stretch" />
         </Grid>
 
         <Grid ColumnDefinitions="140,*">

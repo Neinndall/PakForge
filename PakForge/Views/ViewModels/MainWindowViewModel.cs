@@ -26,6 +26,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     private readonly UnrealWorkspaceService _baselineWorkspace = new();
     private readonly SimpleDiffService _diffService = new();
     private readonly SnapshotService _snapshotService = new();
+    private readonly AudioService _audioPlayer = new();
+    private readonly DispatcherTimer _audioTimer;
 
     private List<VirtualFileItem> _allFiles = [];
     private List<VirtualFileItem> _removedFiles = [];
@@ -68,7 +70,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
     public ObservableCollection<string> ExtensionFilters { get; } =
     [
-        "All Types", ".uasset", ".umap", ".uexp", ".ubulk", ".locres", ".ini", ".json", ".txt", ".csv", ".png", ".wem"
+        "All Types", ".uasset", ".umap", ".uexp", ".ubulk", ".locres", ".ini", ".json", ".txt", ".csv", ".png", ".bnk", ".pck", ".wem", ".wav", ".ogg"
     ];
     [ObservableProperty] private string _selectedExtensionFilter = "All Types";
 
@@ -280,6 +282,35 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     [ObservableProperty] private string _tableInfo = "No DataTable or StringTable in selected asset.";
     [ObservableProperty] private string _tableSearchQuery = string.Empty;
 
+    // Audio Studio State
+    private AudioPreviewData? _currentAudioData;
+    [ObservableProperty] private bool _hasAudio;
+    [ObservableProperty] private bool _isAudioBank;
+    [ObservableProperty] private string _audioTitle = string.Empty;
+    [ObservableProperty] private string _audioContainerKind = string.Empty;
+    [ObservableProperty] private string _audioFormatBadge = string.Empty;
+    [ObservableProperty] private string _audioSampleRateBadge = string.Empty;
+    [ObservableProperty] private string _audioChannelsBadge = string.Empty;
+    [ObservableProperty] private string _audioDurationBadge = "00:00";
+    [ObservableProperty] private string? _audioDecodeError;
+    public bool HasAudioDecodeError => !string.IsNullOrEmpty(AudioDecodeError);
+    partial void OnAudioDecodeErrorChanged(string? value) => OnPropertyChanged(nameof(HasAudioDecodeError));
+
+    public ObservableCollection<AudioTrackEntry> AudioTracks { get; } = [];
+    public ObservableCollection<AudioTrackEntry> FilteredAudioTracks { get; } = [];
+    [ObservableProperty] private string _audioTrackSearchQuery = string.Empty;
+    [ObservableProperty] private AudioTrackEntry? _selectedAudioTrack;
+    [ObservableProperty] private float[]? _audioWaveformPeaks;
+    [ObservableProperty] private double _audioProgress;
+    [ObservableProperty] private string _audioTimecodeText = "00:00 / 00:00";
+    [ObservableProperty] private bool _isAudioPlaying;
+    [ObservableProperty] private bool _isAudioLooping;
+    [ObservableProperty] private double _audioVolume = 85;
+
+    partial void OnAudioVolumeChanged(double value) => _audioPlayer.Volume = (float)(Math.Clamp(value, 0, 100) / 100.0);
+    partial void OnIsAudioLoopingChanged(bool value) => _audioPlayer.IsLooping = value;
+    partial void OnAudioTrackSearchQueryChanged(string value) => RefreshFilteredAudioTracks();
+
     // Dual-View OLD vs NEW Diff State
     [ObservableProperty] private string _diffBaselineLabel = "No baseline loaded";
     [ObservableProperty] private string _diffTargetLabel = "Current";
@@ -407,6 +438,16 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     {
         _animTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(16) };
         _animTimer.Tick += OnAnimationTimerTick;
+
+        _audioTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(40) };
+        _audioTimer.Tick += OnAudioTimerTick;
+        _audioPlayer.PlaybackEnded += () => Dispatcher.UIThread.Post(() =>
+        {
+            IsAudioPlaying = false;
+            AudioProgress = 0;
+            _audioTimer.Stop();
+            UpdateAudioTimecode();
+        });
 
         var saved = _profileStore.LoadProfiles();
         ExportSettings = _settingsStore.Load();
@@ -1406,6 +1447,9 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
                 ClearSceneInternal();
             }
 
+            // Audio (USoundWave, UAkMediaAssetData, .wem, .bnk, .pck, .wav, .ogg, .mp3)
+            LoadAudioPreview(result.Audio);
+
             // DataTable / StringTable / LocRes
             _currentTableData = result.Table;
             if (result.Table != null)
@@ -1438,6 +1482,10 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             if (HasActiveComparison && item.DeltaStatus == FileDeltaStatus.Modified && (HasSideBySideTextDiff || HasImageDiff))
             {
                 SelectedInspectorTab = 5; // OLD vs NEW
+            }
+            else if (HasAudio)
+            {
+                SelectedInspectorTab = 6; // Audio Studio
             }
             else if (HasTexture)
             {
@@ -2691,7 +2739,255 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         _snapshotCts?.Cancel();
         _exportCts?.Cancel();
         _contentSearchCts?.Cancel();
+        _audioTimer.Stop();
+        _audioPlayer.Dispose();
         _workspace.Dispose();
         _baselineWorkspace.Dispose();
+    }
+
+    // ─── Audio Studio Playback & Bank Track Management ───
+
+    private void LoadAudioPreview(AudioPreviewData? audio)
+    {
+        _audioTimer.Stop();
+        _audioPlayer.Stop();
+        IsAudioPlaying = false;
+        AudioProgress = 0;
+        _currentAudioData = audio;
+        AudioTracks.Clear();
+        FilteredAudioTracks.Clear();
+        AudioTrackSearchQuery = string.Empty;
+
+        if (audio == null || audio.Tracks.Count == 0)
+        {
+            HasAudio = false;
+            IsAudioBank = false;
+            SelectedAudioTrack = null;
+            AudioWaveformPeaks = null;
+            AudioDecodeError = null;
+            return;
+        }
+
+        HasAudio = true;
+        IsAudioBank = audio.IsBank;
+        AudioTitle = audio.Title;
+        AudioContainerKind = audio.ContainerKind;
+
+        foreach (var t in audio.Tracks)
+            AudioTracks.Add(t);
+
+        RefreshFilteredAudioTracks();
+        ApplyActiveAudioTrack(audio.Tracks[0], autoPlay: false);
+    }
+
+    private void RefreshFilteredAudioTracks()
+    {
+        FilteredAudioTracks.Clear();
+        var q = AudioTrackSearchQuery?.Trim() ?? string.Empty;
+        foreach (var t in AudioTracks)
+        {
+            if (string.IsNullOrEmpty(q) || t.Name.Contains(q, StringComparison.OrdinalIgnoreCase) || t.Id.Contains(q, StringComparison.OrdinalIgnoreCase))
+                FilteredAudioTracks.Add(t);
+        }
+    }
+
+    public async Task SelectAudioTrackAsync(AudioTrackEntry track, bool autoPlay = true)
+    {
+        if (!track.IsDecoded && string.IsNullOrEmpty(track.DecodeError))
+        {
+            StatusText = $"Decoding audio track {track.Name}...";
+            await Task.Run(() => AudioService.EnsureDecoded(track));
+        }
+
+        ApplyActiveAudioTrack(track, autoPlay);
+    }
+
+    private void ApplyActiveAudioTrack(AudioTrackEntry track, bool autoPlay)
+    {
+        _audioTimer.Stop();
+        _audioPlayer.Stop();
+        IsAudioPlaying = false;
+        AudioProgress = 0;
+
+        foreach (var t in AudioTracks)
+            t.IsActive = ReferenceEquals(t, track);
+
+        SelectedAudioTrack = track;
+        AudioTitle = IsAudioBank ? $"{_currentAudioData?.Title}  —  {track.Name}" : track.Name;
+        AudioFormatBadge = track.FormatBadge;
+        AudioDecodeError = track.DecodeError;
+
+        if (track.IsDecoded && track.WavBytes != null)
+        {
+            AudioSampleRateBadge = $"{track.SampleRate:N0} Hz";
+            AudioChannelsBadge = track.Channels == 1 ? "Mono" : track.Channels == 2 ? "Stereo" : $"{track.Channels} ch";
+            AudioDurationBadge = track.DurationLabel;
+            AudioWaveformPeaks = track.WaveformPeaks;
+
+            _audioPlayer.LoadWav(track.WavBytes);
+            _audioPlayer.Volume = (float)(Math.Clamp(AudioVolume, 0, 100) / 100.0);
+            _audioPlayer.IsLooping = IsAudioLooping;
+            UpdateAudioTimecode();
+
+            if (autoPlay)
+            {
+                _audioPlayer.Play();
+                IsAudioPlaying = true;
+                _audioTimer.Start();
+            }
+        }
+        else
+        {
+            AudioSampleRateBadge = "-- Hz";
+            AudioChannelsBadge = "--";
+            AudioDurationBadge = "--:--";
+            AudioWaveformPeaks = null;
+            AudioTimecodeText = "00:00 / 00:00";
+        }
+    }
+
+    [RelayCommand]
+    private void ToggleAudioPlayPause()
+    {
+        if (!HasAudio || !_audioPlayer.IsLoaded) return;
+        if (_audioPlayer.IsPlaying)
+        {
+            _audioPlayer.Pause();
+            IsAudioPlaying = false;
+            _audioTimer.Stop();
+        }
+        else
+        {
+            _audioPlayer.Play();
+            IsAudioPlaying = true;
+            _audioTimer.Start();
+        }
+    }
+
+    [RelayCommand]
+    private void StopAudio()
+    {
+        _audioTimer.Stop();
+        _audioPlayer.Stop();
+        IsAudioPlaying = false;
+        AudioProgress = 0;
+        UpdateAudioTimecode();
+    }
+
+    [RelayCommand]
+    private void ToggleAudioLoop() => IsAudioLooping = !IsAudioLooping;
+
+    public void SeekAudio(double normalized01)
+    {
+        if (!_audioPlayer.IsLoaded) return;
+        _audioPlayer.Seek(normalized01);
+        AudioProgress = Math.Clamp(normalized01, 0.0, 1.0);
+        UpdateAudioTimecode();
+    }
+
+    private void OnAudioTimerTick(object? sender, EventArgs e)
+    {
+        if (!_audioPlayer.IsLoaded) return;
+        var total = _audioPlayer.TotalTime.TotalSeconds;
+        var cur = _audioPlayer.CurrentTime.TotalSeconds;
+        AudioProgress = total > 0 ? Math.Clamp(cur / total, 0.0, 1.0) : 0.0;
+        UpdateAudioTimecode();
+    }
+
+    private void UpdateAudioTimecode()
+    {
+        var cur = _audioPlayer.CurrentTime;
+        var tot = _audioPlayer.TotalTime;
+        var fmt = tot.TotalHours >= 1 ? @"hh\:mm\:ss" : @"mm\:ss";
+        AudioTimecodeText = $"{cur.ToString(fmt)} / {tot.ToString(fmt)}";
+    }
+
+    public async Task ExportCurrentAudioTrackAsync(string targetPath, bool asWav)
+    {
+        var track = SelectedAudioTrack;
+        if (track == null) return;
+
+        try
+        {
+            if (asWav)
+            {
+                if (!track.IsDecoded)
+                    await Task.Run(() => AudioService.EnsureDecoded(track));
+                if (track.WavBytes == null)
+                {
+                    StatusText = $"Could not decode {track.Name} to WAV.";
+                    return;
+                }
+                await File.WriteAllBytesAsync(targetPath, track.WavBytes);
+            }
+            else
+            {
+                await File.WriteAllBytesAsync(targetPath, track.RawBytes);
+            }
+
+            StatusText = $"Exported audio → {targetPath}";
+            AddLog(StatusText);
+        }
+        catch (Exception ex)
+        {
+            StatusText = $"Audio export failed: {ex.Message}";
+            AddLog($"[ERROR] {StatusText}");
+        }
+    }
+
+    [RelayCommand]
+    public async Task ExportAllBankTracksAsync()
+    {
+        if (_currentAudioData == null || _currentAudioData.Tracks.Count == 0) return;
+
+        var outDir = Path.Combine(GetExportDirectory(), Path.GetFileNameWithoutExtension(_currentAudioData.Title));
+        Directory.CreateDirectory(outDir);
+        bool asWav = ExportSettings.AudioFormat.Equals("WAV", StringComparison.OrdinalIgnoreCase);
+
+        IsBusy = true;
+        int ok = 0, fail = 0;
+        var tracks = _currentAudioData.Tracks.ToList();
+        AddLog($"Exporting {tracks.Count:N0} track(s) from {_currentAudioData.Title} ({ExportSettings.AudioFormat}) to {outDir}...");
+
+        try
+        {
+            await Task.Run(() =>
+            {
+                for (int i = 0; i < tracks.Count; i++)
+                {
+                    var t = tracks[i];
+                    try
+                    {
+                        if (asWav && AudioService.EnsureDecoded(t) && t.WavBytes != null)
+                        {
+                            File.WriteAllBytes(Path.Combine(outDir, $"{t.Id}.wav"), t.WavBytes);
+                            ok++;
+                        }
+                        else
+                        {
+                            var ext = "." + t.SourceFormat.TrimStart('.').ToLowerInvariant();
+                            File.WriteAllBytes(Path.Combine(outDir, $"{t.Id}{ext}"), t.RawBytes);
+                            ok++;
+                        }
+                    }
+                    catch
+                    {
+                        fail++;
+                    }
+                }
+            });
+
+            StatusText = $"Exported {ok:N0} bank track(s) ({fail} failed) → {outDir}";
+            AddLog(StatusText);
+
+            if (ExportSettings.OpenFolderAfterExport && ok > 0)
+            {
+                try { Process.Start(new ProcessStartInfo { FileName = outDir, UseShellExecute = true }); } catch { }
+            }
+        }
+        finally
+        {
+            IsBusy = false;
+        }
     }
 }

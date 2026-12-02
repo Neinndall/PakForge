@@ -201,4 +201,51 @@ public sealed class ModelsTests
         Assert.True(UnrealWorkspaceService.MatchesContentBytes(utf16Bytes, ".locres", "springtrap", null));
         Assert.True(UnrealWorkspaceService.MatchesContentBytes(utf16Bytes, ".uasset", "Chapter_Title", null));
     }
+
+    [Fact]
+    public void AudioService_DecodesWavComputesWaveformAndExtractsWwiseBnk()
+    {
+        // Build a synthetic 0.1s 16-bit mono 44.1kHz sine WAV in memory
+        using var wavMs = new System.IO.MemoryStream();
+        using (var writer = new NAudio.Wave.WaveFileWriter(wavMs, new NAudio.Wave.WaveFormat(44100, 16, 1)))
+        {
+            var samples = new short[4410];
+            for (int i = 0; i < samples.Length; i++)
+                samples[i] = (short)(System.Math.Sin(2 * System.Math.PI * 440 * i / 44100.0) * 16000);
+            writer.WriteSamples(samples, 0, samples.Length);
+        }
+        var wavBytes = wavMs.ToArray();
+
+        var decoded = AudioService.DecodeToWav(wavBytes, "wav", out int sr, out int ch, out double dur, out var peaks, out var err);
+        Assert.Null(err);
+        Assert.NotNull(decoded);
+        Assert.Equal(44100, sr);
+        Assert.Equal(1, ch);
+        Assert.InRange(dur, 0.08, 0.12);
+        Assert.NotEmpty(peaks);
+
+        // Build a synthetic Wwise .bnk containing DIDX + DATA with 2 embedded tracks
+        var t1 = new byte[] { 0x52, 0x49, 0x46, 0x46, 0x01, 0x02, 0x03, 0x04 };
+        var t2 = new byte[] { 0x52, 0x49, 0x46, 0x46, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A };
+        using var bnkMs = new System.IO.MemoryStream();
+        using (var bw = new System.IO.BinaryWriter(bnkMs))
+        {
+            bw.Write(System.Text.Encoding.ASCII.GetBytes("DIDX"));
+            bw.Write((uint)24);
+            bw.Write((uint)1001); bw.Write((uint)0); bw.Write((uint)t1.Length);
+            bw.Write((uint)2002); bw.Write((uint)t1.Length); bw.Write((uint)t2.Length);
+
+            bw.Write(System.Text.Encoding.ASCII.GetBytes("DATA"));
+            bw.Write((uint)(t1.Length + t2.Length));
+            bw.Write(t1);
+            bw.Write(t2);
+        }
+
+        var extracted = AudioService.ExtractWwiseBankTracks(bnkMs.ToArray(), ".bnk");
+        Assert.Equal(2, extracted.Count);
+        Assert.Equal("1001", extracted[0].Id);
+        Assert.Equal(t1, extracted[0].RawBytes);
+        Assert.Equal("2002", extracted[1].Id);
+        Assert.Equal(t2, extracted[1].RawBytes);
+    }
 }

@@ -110,6 +110,9 @@ public partial class MainWindow : Window
             }
         };
         UpdateWorkbenchLayout();
+
+        if (AudioWaveformView != null)
+            AudioWaveformView.SeekRequested += ratio => Vm?.SeekAudio(ratio);
     }
 
     private void UpdateWorkbenchLayout()
@@ -590,6 +593,9 @@ public partial class MainWindow : Window
         bool anyUmap = items.Any(f => f.Extension.Equals(".umap", StringComparison.OrdinalIgnoreCase));
         bool anyLocres = items.Any(f => f.Extension.Equals(".locres", StringComparison.OrdinalIgnoreCase));
         bool anyStandaloneImg = items.Any(f => UnrealWorkspaceService.IsStandaloneImageExtension(f.Extension));
+        bool anyAudioFile = items.Any(f =>
+            UnrealWorkspaceService.IsStandaloneAudioExtension(f.Extension) ||
+            UnrealWorkspaceService.IsAudioBankExtension(f.Extension));
 
         // If the single right-clicked .uasset is currently inspected, tailor actions to its exact export kind
         bool isInspectedSingle = isSingle && Vm.SelectedFile != null &&
@@ -599,7 +605,8 @@ public partial class MainWindow : Window
         bool showTexture = anyStandaloneImg || (anyUasset && (!isInspectedSingle || Vm.HasTexture));
         bool showMesh = anyUasset && (!isInspectedSingle || Vm.HasMesh);
         bool showAnim = anyUasset && (!isInspectedSingle || Vm.HasActiveAnimation);
-        bool showRaw = !isSingle || anyUasset || anyUmap || anyLocres || anyStandaloneImg;
+        bool showAudio = anyAudioFile || (anyUasset && (!isInspectedSingle || Vm.HasAudio));
+        bool showRaw = !isSingle || anyUasset || anyUmap || anyLocres || anyStandaloneImg || anyAudioFile;
 
         // Dynamic primary Export label
         if (!isSingle)
@@ -614,7 +621,17 @@ public partial class MainWindow : Window
                     ? $"Export 3D Mesh ({settings.GetMeshExtension()})"
                     : Vm.HasActiveAnimation
                         ? "Export Animation (.psa)"
-                        : "Export (.json)";
+                        : Vm.HasAudio
+                            ? $"Export Audio ({settings.AudioFormat})"
+                            : "Export (.json)";
+        }
+        else if (UnrealWorkspaceService.IsAudioBankExtension(singleExt))
+        {
+            CtxExportSmart.Header = $"Export Bank Tracks ({settings.AudioFormat})";
+        }
+        else if (UnrealWorkspaceService.IsStandaloneAudioExtension(singleExt))
+        {
+            CtxExportSmart.Header = $"Export Audio ({settings.AudioFormat})";
         }
         else if (singleExt is ".locres" or ".umap")
         {
@@ -643,7 +660,10 @@ public partial class MainWindow : Window
 
         CtxExportAnimation.IsVisible = showAnim;
 
-        bool anySubFormat = showJson || showRaw || showTexture || showMesh || showAnim;
+        CtxExportAudio.IsVisible = showAudio;
+        CtxExportAudio.Header = $"Audio ({settings.AudioFormat})";
+
+        bool anySubFormat = showJson || showRaw || showTexture || showMesh || showAnim || showAudio;
         if (!anySubFormat && isSingle)
         {
             // Simple loose file (e.g. .ini, .txt, .cfg): show Export (.ini) + Save As... cleanly without a submenu
@@ -681,6 +701,48 @@ public partial class MainWindow : Window
     private async void OnExportSelectedTextureClick(object? sender, RoutedEventArgs e) => await ExportSelectedWithModeAsync("Texture");
     private async void OnExportSelectedMeshClick(object? sender, RoutedEventArgs e) => await ExportSelectedWithModeAsync("Mesh");
     private async void OnExportSelectedAnimationClick(object? sender, RoutedEventArgs e) => await ExportSelectedWithModeAsync("Animation");
+    private async void OnExportSelectedAudioClick(object? sender, RoutedEventArgs e) => await ExportSelectedWithModeAsync("Audio");
+
+    private async void OnAudioBankTrackSelected(object? sender, SelectionChangedEventArgs e)
+    {
+        if (Vm == null) return;
+        if (AudioBankTrackList?.SelectedItem is AudioTrackEntry track)
+            await Vm.SelectAudioTrackAsync(track, autoPlay: true);
+    }
+
+    private async void OnExportAudioWavClick(object? sender, RoutedEventArgs e)
+    {
+        if (Vm?.SelectedAudioTrack == null) return;
+        var suggested = System.IO.Path.ChangeExtension(Vm.SelectedAudioTrack.Name, ".wav");
+        var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        {
+            Title = "Export Audio as WAV",
+            SuggestedFileName = suggested,
+            DefaultExtension = "wav",
+            FileTypeChoices = [new FilePickerFileType("WAV Audio (*.wav)") { Patterns = ["*.wav"] }]
+        });
+
+        var path = file?.TryGetLocalPath();
+        if (!string.IsNullOrEmpty(path))
+            await Vm.ExportCurrentAudioTrackAsync(path, asWav: true);
+    }
+
+    private async void OnExportAudioRawClick(object? sender, RoutedEventArgs e)
+    {
+        if (Vm?.SelectedAudioTrack == null) return;
+        var rawExt = Vm.SelectedAudioTrack.SourceFormat.TrimStart('.').ToLowerInvariant();
+        var suggested = System.IO.Path.ChangeExtension(Vm.SelectedAudioTrack.Name, "." + rawExt);
+        var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        {
+            Title = $"Export Raw Audio (.{rawExt})",
+            SuggestedFileName = suggested,
+            DefaultExtension = rawExt
+        });
+
+        var path = file?.TryGetLocalPath();
+        if (!string.IsNullOrEmpty(path))
+            await Vm.ExportCurrentAudioTrackAsync(path, asWav: false);
+    }
 
     private async void OnExportSelectedSaveAsClick(object? sender, RoutedEventArgs e)
     {

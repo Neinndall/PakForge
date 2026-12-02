@@ -3,16 +3,18 @@
 PakForge | v1.1.1.0
 
 PATCH UPDATE
-This update expands PakForge with native standalone image preview, configurable Export Settings, and right-click Smart Export menus for both folders and individual or multi-selected files.
+This update introduces a full Audio Studio for Unreal Engine 4/5 and Wwise audio banks, alongside in-file Content Search, native standalone image preview, configurable Export Settings, and adaptive right-click Smart Export menus.
 
 New Features
+  - Audio Studio & Wwise Support / Added a contextual Audio tab with an interactive waveform player (Play/Pause, Stop, Loop, click/drag seek, volume), bundled vgmstream decoding, and embedded tracklists for UE4/UE5 USoundWave, Wwise SoundBanks (.bnk, .pck), Wwise Media (.wem, UAkMediaAssetData), and loose audio files (.wav, .ogg, .mp3, .binka, .rada), plus single-track and full-bank WAV/Raw export.
   - In-File Content Search / Added a Content toggle next to Global and Regex in the Asset List search bar to scan inside text, config, localization (.ini, .json, .txt, .cfg, .xml, .csv, .locres) or targeted .uasset/.umap files in parallel (supporting Regex, Enter/Search trigger, and live Cancel), listing every matching file directly in the Asset List.
   - Standalone Image Preview / Preview loose image files (.png, .jpg, .jpeg, .webp, .bmp, .gif, .tga, .tif, .tiff, .ico) directly inside the Texture2D viewer with alpha checkerboard, zoom, RGBA/R/G/B/A channel isolation, metadata readout, PNG/DDS export, and OLD vs NEW visual diffing.
-  - Export Settings / Added Settings -> Export Settings to configure default output formats for Textures (PNG, DDS, TGA, WebP), 3D Meshes (glTF .glb, ActorX .psk), Animations (.psa), directory layout (Preserve Folders or Flat), and auto-open export folder after completion.
+  - Export Settings / Added Settings -> Export Settings to configure default output formats for Textures (PNG, DDS, TGA, WebP), 3D Meshes (glTF .glb, ActorX .psk), Animations (.psa), Audio (WAV, Raw), directory layout (Preserve Folders or Flat), and auto-open export folder after completion.
   - Context-Menu Smart Export / Added right-click Export and Export As menus to Explorer folders (including All Files) and Asset List items (single or multi-select), automatically tailoring visible export formats to each file type (Smart, JSON, Raw, Texture, 3D Mesh, Animation, Save As) with live Cancel support in the status bar.
 
 Improvements
   - Top Bar & Menus / Removed the redundant top-right Batch Export bar and streamlined File, View, and Settings menus to eliminate duplicate export, folder, and filter-mode entries.
+  - Asset Search Bar / Removed the redundant file-extension dropdown so the search bar spans full width cleanly while keeping instant extension typing (.bnk, .wem, .uasset, .png) and Content search.
 
 Bug Fixes
   - Workbench Splitters & Hidden Panels / Hide and disable inactive GridSplitters and lock hidden column widths to zero when the Explorer Sidebar or Asset List panel is collapsed, preventing dragging the edge from opening an empty black gap on the left side.

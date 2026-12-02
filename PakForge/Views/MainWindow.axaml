@@ -274,9 +274,8 @@
         <Grid RowDefinitions="Auto,Auto,*">
           <!-- Search Bar -->
           <Border Grid.Row="0" Padding="10,9,10,6">
-            <Grid ColumnDefinitions="*,Auto,Auto">
+            <Grid ColumnDefinitions="*,Auto">
               <TextBox Grid.Column="0"
-                       Margin="0,0,6,0"
                        Text="{Binding SearchQuery}"
                        Watermark="{Binding SearchWatermark}"
                        KeyDown="OnSearchBoxKeyDown" />
@@ -286,13 +285,9 @@
                       Command="{Binding ExecuteContentSearchCommand}"
                       IsVisible="{Binding SearchInContent}"
                       Padding="9,4"
-                      Margin="0,0,6,0"
+                      Margin="6,0,0,0"
                       FontSize="11.5"
                       ToolTip.Tip="Scan file contents for matching text (or press Enter)" />
-              <ComboBox Grid.Column="2"
-                        Width="96"
-                        ItemsSource="{Binding ExtensionFilters}"
-                        SelectedItem="{Binding SelectedExtensionFilter}" />
             </Grid>
           </Border>
 
@@ -338,6 +333,7 @@
                   <MenuItem x:Name="CtxExportTexture" Header="Texture" Click="OnExportSelectedTextureClick" />
                   <MenuItem x:Name="CtxExportMesh" Header="3D Mesh" Click="OnExportSelectedMeshClick" />
                   <MenuItem x:Name="CtxExportAnimation" Header="Animation (.psa)" Click="OnExportSelectedAnimationClick" />
+                  <MenuItem x:Name="CtxExportAudio" Header="Audio (WAV)" Click="OnExportSelectedAudioClick" />
                   <Separator x:Name="CtxExportSaveAsSep" />
                   <MenuItem x:Name="CtxExportSaveAs" Header="Save As..." Click="OnExportSelectedSaveAsClick" />
                 </MenuItem>
@@ -1723,6 +1719,157 @@
                                HorizontalAlignment="Center" VerticalAlignment="Center" />
                   </Grid>
                 </Grid>
+              </Grid>
+            </TabItem>
+
+            <!-- TAB 6: AUDIO STUDIO (USoundWave, Wwise .bnk/.pck/.wem, .wav/.ogg/.mp3) -->
+            <TabItem Header="Audio" IsVisible="{Binding HasAudio}">
+              <Grid RowDefinitions="Auto,*,Auto" Background="#090C11">
+                <!-- Metadata & Export Strip -->
+                <Border Grid.Row="0" Background="#0D121A" BorderBrush="#1C2433" BorderThickness="0,0,0,1" Padding="14,9">
+                  <Grid ColumnDefinitions="*,Auto">
+                    <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                      <Border Background="#3D1229" CornerRadius="4" Padding="7,2">
+                        <TextBlock Text="{Binding AudioFormatBadge}" FontSize="10" FontWeight="Bold" Foreground="#F472B6" />
+                      </Border>
+                      <TextBlock Text="{Binding AudioContainerKind}" FontSize="12" FontWeight="SemiBold" Foreground="#E2E8F0" VerticalAlignment="Center" />
+                      <Border Background="#131B29" CornerRadius="4" Padding="7,2">
+                        <TextBlock Text="{Binding AudioSampleRateBadge}" FontSize="10.5" Foreground="#94A3B8" />
+                      </Border>
+                      <Border Background="#131B29" CornerRadius="4" Padding="7,2">
+                        <TextBlock Text="{Binding AudioChannelsBadge}" FontSize="10.5" Foreground="#94A3B8" />
+                      </Border>
+                      <Border Background="#131B29" CornerRadius="4" Padding="7,2">
+                        <TextBlock Text="{Binding AudioDurationBadge}" FontSize="10.5" Foreground="#38BDF8" FontFamily="Cascadia Mono, Consolas, monospace" />
+                      </Border>
+                    </StackPanel>
+
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                      <Button Classes="subtle" Content="Export WAV" Click="OnExportAudioWavClick" Padding="9,4" FontSize="11" />
+                      <Button Classes="subtle" Content="Export Raw" Click="OnExportAudioRawClick" Padding="9,4" FontSize="11" />
+                      <Button Classes="accent"
+                              Content="Export All Tracks"
+                              Command="{Binding ExportAllBankTracksCommand}"
+                              IsVisible="{Binding IsAudioBank}"
+                              Padding="10,4"
+                              FontSize="11" />
+                    </StackPanel>
+                  </Grid>
+                </Border>
+
+                <!-- Center: Waveform Stage + Optional Wwise Bank Tracklist -->
+                <Grid Grid.Row="1" RowDefinitions="*,Auto">
+                  <Border Grid.Row="0" Margin="18,16,18,12" Background="#0C111A" BorderBrush="#1C2433" BorderThickness="1" CornerRadius="8" Padding="16,14">
+                    <Grid RowDefinitions="Auto,*,Auto">
+                      <TextBlock Grid.Row="0"
+                                 Text="{Binding AudioTitle}"
+                                 FontSize="13"
+                                 FontWeight="SemiBold"
+                                 Foreground="#F8FAFC"
+                                 TextTrimming="CharacterEllipsis"
+                                 Margin="0,0,0,10" />
+
+                      <Grid Grid.Row="1" MinHeight="120">
+                        <ctrl:WaveformControl x:Name="AudioWaveformView"
+                                              Peaks="{Binding AudioWaveformPeaks}"
+                                              Progress="{Binding AudioProgress}"
+                                              Cursor="Hand" />
+                        <TextBlock Text="{Binding AudioDecodeError}"
+                                   IsVisible="{Binding HasAudioDecodeError}"
+                                   Foreground="#FCA5A5"
+                                   FontSize="12"
+                                   TextWrapping="Wrap"
+                                   MaxWidth="480"
+                                   TextAlignment="Center"
+                                   HorizontalAlignment="Center"
+                                   VerticalAlignment="Center" />
+                      </Grid>
+
+                      <TextBlock Grid.Row="2"
+                                 Text="Click or drag anywhere on the waveform to seek"
+                                 FontSize="10.5"
+                                 Foreground="#475569"
+                                 HorizontalAlignment="Right"
+                                 Margin="0,6,0,0" />
+                    </Grid>
+                  </Border>
+
+                  <!-- Bank Tracklist (shown for .bnk / .pck with multiple embedded .wem tracks) -->
+                  <Border Grid.Row="1"
+                          IsVisible="{Binding IsAudioBank}"
+                          Height="230"
+                          Background="#0B1018"
+                          BorderBrush="#1C2433"
+                          BorderThickness="0,1,0,0">
+                    <Grid RowDefinitions="Auto,*">
+                      <Border Grid.Row="0" Background="#0E1420" BorderBrush="#1C2433" BorderThickness="0,0,0,1" Padding="12,6">
+                        <Grid ColumnDefinitions="Auto,*,Auto">
+                          <TextBlock Grid.Column="0" Text="BANK TRACKS" FontSize="10" FontWeight="Bold" LetterSpacing="0.8" Foreground="#64748B" VerticalAlignment="Center" Margin="0,0,12,0" />
+                          <TextBox Grid.Column="1" Text="{Binding AudioTrackSearchQuery}" Watermark="Filter tracks by ID..." FontSize="11.5" Padding="8,4" VerticalContentAlignment="Center" />
+                          <TextBlock Grid.Column="2" Text="{Binding AudioTracks.Count, StringFormat='{}{0:N0} tracks'}" FontSize="11" Foreground="#64748B" VerticalAlignment="Center" Margin="10,0,0,0" />
+                        </Grid>
+                      </Border>
+
+                      <ListBox Grid.Row="1"
+                               x:Name="AudioBankTrackList"
+                               ItemsSource="{Binding FilteredAudioTracks}"
+                               Background="Transparent"
+                               BorderThickness="0"
+                               Padding="6,4"
+                               SelectionChanged="OnAudioBankTrackSelected">
+                        <ListBox.ItemTemplate>
+                          <DataTemplate DataType="models:AudioTrackEntry">
+                            <Grid ColumnDefinitions="Auto,*,Auto,Auto" Margin="4,2">
+                              <Border Grid.Column="0" Background="#3D1229" CornerRadius="3" Padding="5,1" Margin="0,0,8,0" VerticalAlignment="Center">
+                                <TextBlock Text="{Binding FormatBadge}" FontSize="9.5" FontWeight="Bold" Foreground="#F472B6" />
+                              </Border>
+                              <TextBlock Grid.Column="1" Text="{Binding Name}" FontFamily="Cascadia Mono, Consolas, monospace" FontSize="11.5" Foreground="#E2E8F0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                              <TextBlock Grid.Column="2" Text="{Binding SizeFormatted}" FontSize="11" Foreground="#64748B" VerticalAlignment="Center" Margin="12,0" />
+                              <TextBlock Grid.Column="3" Text="▶" FontSize="11" Foreground="#38BDF8" IsVisible="{Binding IsActive}" VerticalAlignment="Center" />
+                            </Grid>
+                          </DataTemplate>
+                        </ListBox.ItemTemplate>
+                      </ListBox>
+                    </Grid>
+                  </Border>
+                </Grid>
+
+                <!-- Bottom Transport Dock -->
+                <Border Grid.Row="2" Background="#0D121A" BorderBrush="#1C2433" BorderThickness="0,1,0,0" Padding="14,9">
+                  <Grid ColumnDefinitions="Auto,*,Auto">
+                    <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                      <Button Classes="accent"
+                              Command="{Binding ToggleAudioPlayPauseCommand}"
+                              Padding="14,5"
+                              FontSize="12"
+                              ToolTip.Tip="Play / Pause">
+                        <Panel>
+                          <TextBlock Text="▶ Play" IsVisible="{Binding !IsAudioPlaying}" />
+                          <TextBlock Text="❚❚ Pause" IsVisible="{Binding IsAudioPlaying}" />
+                        </Panel>
+                      </Button>
+                      <Button Classes="subtle" Content="■ Stop" Command="{Binding StopAudioCommand}" Padding="10,5" FontSize="11.5" />
+                      <ToggleButton IsChecked="{Binding IsAudioLooping}"
+                                    Content="↻ Loop"
+                                    Padding="10,5"
+                                    FontSize="11.5"
+                                    ToolTip.Tip="Toggle Loop Playback" />
+                    </StackPanel>
+
+                    <TextBlock Grid.Column="1"
+                               Text="{Binding AudioTimecodeText}"
+                               FontFamily="Cascadia Mono, Consolas, monospace"
+                               FontSize="12"
+                               Foreground="#CBD5E1"
+                               HorizontalAlignment="Center"
+                               VerticalAlignment="Center" />
+
+                    <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                      <TextBlock Text="Vol" FontSize="11" Foreground="#64748B" VerticalAlignment="Center" />
+                      <Slider Width="110" Minimum="0" Maximum="100" Value="{Binding AudioVolume}" VerticalAlignment="Center" />
+                    </StackPanel>
+                  </Grid>
+                </Border>
               </Grid>
             </TabItem>
 

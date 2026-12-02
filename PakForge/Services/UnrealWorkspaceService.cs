@@ -25,8 +25,10 @@ using CUE4Parse.UE4.Assets.Exports.Engine;
 using CUE4Parse.UE4.Assets.Exports.Internationalization;
 using CUE4Parse.UE4.Assets.Exports.Material;
 using CUE4Parse.UE4.Assets.Exports.SkeletalMesh;
+using CUE4Parse.UE4.Assets.Exports.Sound;
 using CUE4Parse.UE4.Assets.Exports.StaticMesh;
 using CUE4Parse.UE4.Assets.Exports.Texture;
+using CUE4Parse.UE4.Assets.Exports.Wwise;
 using CUE4Parse.UE4.Localization;
 using CUE4Parse.UE4.Objects.Core.Math;
 using CUE4Parse.UE4.Objects.Core.Misc;
@@ -42,6 +44,7 @@ using CUE4Parse_Conversion.Formats.Animations;
 using CUE4Parse_Conversion.Formats.Meshes;
 using CUE4Parse_Conversion.Meshes;
 using CUE4Parse_Conversion.Options;
+using CUE4Parse_Conversion.Sounds;
 using CUE4Parse_Conversion.Textures;
 using Newtonsoft.Json;
 using PakForge.Models;
@@ -394,6 +397,16 @@ public sealed class UnrealWorkspaceService : IDisposable
             return InspectStandaloneImage(item, rawBytes, hexPreview);
         }
 
+        if (IsAudioBankExtension(ext))
+        {
+            return InspectAudioBank(item, rawBytes, hexPreview);
+        }
+
+        if (IsStandaloneAudioExtension(ext))
+        {
+            return InspectStandaloneAudio(item, rawBytes, hexPreview);
+        }
+
         if (ext is ".json" or ".ini" or ".txt" or ".cfg" or ".xml" or ".uproject" or ".uplugin" or ".csv" or ".log")
         {
             var text = Encoding.UTF8.GetString(rawBytes);
@@ -483,6 +496,212 @@ public sealed class UnrealWorkspaceService : IDisposable
     {
         return extension.ToLowerInvariant() is
             ".png" or ".jpg" or ".jpeg" or ".webp" or ".bmp" or ".gif" or ".tga" or ".tif" or ".tiff" or ".ico";
+    }
+
+    public static bool IsStandaloneAudioExtension(string extension)
+    {
+        return extension.ToLowerInvariant() is
+            ".wem" or ".wav" or ".ogg" or ".mp3" or ".binka" or ".rada";
+    }
+
+    public static bool IsAudioBankExtension(string extension)
+    {
+        return extension.ToLowerInvariant() is ".bnk" or ".pck";
+    }
+
+    private static AssetInspectionResult InspectStandaloneAudio(VirtualFileItem item, byte[] rawBytes, string hexPreview)
+    {
+        var ext = item.Extension.ToLowerInvariant();
+        var fmt = ext.TrimStart('.').ToUpperInvariant();
+        var track = new AudioTrackEntry
+        {
+            Id = Path.GetFileNameWithoutExtension(item.Name),
+            Name = item.Name,
+            SourceFormat = fmt,
+            RawBytes = rawBytes,
+            IsActive = true
+        };
+
+        AudioService.EnsureDecoded(track);
+        var audio = new AudioPreviewData
+        {
+            Title = item.Name,
+            ContainerKind = ext == ".wem" ? "Wwise Media (.wem)" : $"Audio File ({ext})",
+            Tracks = [track]
+        };
+
+        var metadata = new Dictionary<string, object?>
+        {
+            ["Path"] = item.Path,
+            ["Format"] = fmt,
+            ["Container"] = item.ArchiveName,
+            ["FileSize"] = VirtualFileItem.FormatBytes(rawBytes.Length),
+            ["SampleRate"] = track.SampleRate > 0 ? $"{track.SampleRate} Hz" : null,
+            ["Channels"] = track.Channels > 0 ? track.Channels : null,
+            ["Duration"] = track.DurationSeconds > 0 ? track.DurationLabel : null,
+            ["DecodeError"] = track.DecodeError
+        };
+
+        var badges = new List<string> { fmt };
+        if (track.DurationSeconds > 0) badges.Add(track.DurationLabel);
+
+        return new AssetInspectionResult
+        {
+            AssetPath = item.Path,
+            JsonText = JsonConvert.SerializeObject(metadata, Formatting.Indented),
+            HexPreview = hexPreview,
+            RawByteLength = rawBytes.Length,
+            ExportTypes = badges,
+            Audio = audio,
+            WarningMessage = track.DecodeError
+        };
+    }
+
+    private static AssetInspectionResult InspectAudioBank(VirtualFileItem item, byte[] rawBytes, string hexPreview)
+    {
+        var ext = item.Extension.ToLowerInvariant();
+        var tracks = new List<AudioTrackEntry>();
+        string? warning = null;
+        string jsonText;
+
+        try
+        {
+            tracks = AudioService.ExtractWwiseBankTracks(rawBytes, ext);
+
+            if (tracks.Count > 0)
+            {
+                tracks[0].IsActive = true;
+                AudioService.EnsureDecoded(tracks[0]);
+            }
+
+            jsonText = JsonConvert.SerializeObject(new
+            {
+                Path = item.Path,
+                BankType = ext.ToUpperInvariant(),
+                Container = item.ArchiveName,
+                FileSize = VirtualFileItem.FormatBytes(rawBytes.Length),
+                EmbeddedTracks = tracks.Count,
+                TrackIds = tracks.Select(t => t.Id).ToList()
+            }, Formatting.Indented);
+        }
+        catch (Exception ex)
+        {
+            warning = $"Wwise bank parse error: {ex.Message}";
+            jsonText = $"// Failed to parse Wwise bank '{item.Path}'\n// Error: {ex.Message}";
+        }
+
+        AudioPreviewData? audio = tracks.Count > 0
+            ? new AudioPreviewData
+            {
+                Title = item.Name,
+                ContainerKind = ext == ".pck" ? "Wwise Package (.pck)" : "Wwise SoundBank (.bnk)",
+                Tracks = tracks
+            }
+            : null;
+
+        if (tracks.Count == 0 && warning == null)
+            warning = "This Wwise bank contains metadata/events only (no embedded .wem audio streams).";
+
+        return new AssetInspectionResult
+        {
+            AssetPath = item.Path,
+            JsonText = jsonText,
+            HexPreview = hexPreview,
+            RawByteLength = rawBytes.Length,
+            ExportTypes = [ext.TrimStart('.').ToUpperInvariant(), $"{tracks.Count} track{(tracks.Count == 1 ? "" : "s")}"],
+            Audio = audio,
+            WarningMessage = warning
+        };
+    }
+
+    private static AudioPreviewData? TryDecodePackageAudio(IReadOnlyList<UObject> exports, string assetName, out string? warning)
+    {
+        warning = null;
+
+        // 1. Standard UE4/UE5 USoundWave
+        var soundWave = exports.OfType<USoundWave>().FirstOrDefault();
+        if (soundWave != null)
+        {
+            try
+            {
+                soundWave.Decode(true, out var audioFormat, out var data);
+                if (data != null && data.Length > 0)
+                {
+                    var fmt = string.IsNullOrWhiteSpace(audioFormat) ? "OGG" : audioFormat.ToUpperInvariant();
+                    var track = new AudioTrackEntry
+                    {
+                        Id = soundWave.Name,
+                        Name = $"{soundWave.Name}.{fmt.ToLowerInvariant()}",
+                        SourceFormat = fmt,
+                        RawBytes = data,
+                        IsActive = true
+                    };
+                    AudioService.EnsureDecoded(track);
+                    warning = track.DecodeError;
+                    return new AudioPreviewData
+                    {
+                        Title = soundWave.Name,
+                        ContainerKind = $"USoundWave ({fmt})",
+                        Tracks = [track]
+                    };
+                }
+                warning = "SoundWave decoded to empty audio stream (missing .ubulk or unsupported platform audio).";
+            }
+            catch (Exception ex)
+            {
+                warning = $"SoundWave decode error: {ex.Message}";
+            }
+        }
+
+        // 2. UE4/UE5 Wwise UAkMediaAssetData
+        var akMedia = exports.OfType<UAkMediaAssetData>().FirstOrDefault();
+        if (akMedia != null)
+        {
+            try
+            {
+                var wemBytes = ExtractAkMediaBytes(akMedia);
+                if (wemBytes.Length > 0)
+                {
+                    var track = new AudioTrackEntry
+                    {
+                        Id = akMedia.Name,
+                        Name = $"{akMedia.Name}.wem",
+                        SourceFormat = "WEM",
+                        RawBytes = wemBytes,
+                        IsActive = true
+                    };
+                    AudioService.EnsureDecoded(track);
+                    warning = track.DecodeError;
+                    return new AudioPreviewData
+                    {
+                        Title = assetName,
+                        ContainerKind = "Wwise UAkMediaAssetData (.wem)",
+                        Tracks = [track]
+                    };
+                }
+            }
+            catch (Exception ex)
+            {
+                warning = $"AkMediaAssetData decode error: {ex.Message}";
+            }
+        }
+
+        return null;
+    }
+
+    private static byte[] ExtractAkMediaBytes(UAkMediaAssetData akMedia)
+    {
+        if (akMedia.DataChunks == null || akMedia.DataChunks.Length == 0)
+            return [];
+
+        using var ms = new MemoryStream();
+        foreach (var chunk in akMedia.DataChunks)
+        {
+            var bytes = chunk?.Data?.Data;
+            if (bytes != null && bytes.Length > 0)
+                ms.Write(bytes, 0, bytes.Length);
+        }
+        return ms.ToArray();
     }
 
     private static AssetInspectionResult InspectStandaloneImage(VirtualFileItem item, byte[] rawBytes, string hexPreview)
@@ -635,6 +854,7 @@ public sealed class UnrealWorkspaceService : IDisposable
         List<SceneMeshEntry>? worldSceneMeshes = null;
         List<SceneLightData>? worldSceneLights = null;
         AnimationClipData? animationClip = null;
+        AudioPreviewData? audioPreview = null;
         StructuredTableData? tableData = null;
         string? warning = null;
 
@@ -697,6 +917,11 @@ public sealed class UnrealWorkspaceService : IDisposable
                     warning = string.IsNullOrEmpty(warning) ? animWarning : $"{warning} | {animWarning}";
             }
 
+            // Check for SoundWave or Wwise AkMediaAssetData
+            audioPreview = TryDecodePackageAudio(exports, Path.GetFileNameWithoutExtension(item.Name), out var audioWarning);
+            if (!string.IsNullOrEmpty(audioWarning))
+                warning = string.IsNullOrEmpty(warning) ? audioWarning : $"{warning} | {audioWarning}";
+
             // Check for DataTable or StringTable
             var dataTable = exports.OfType<UDataTable>().FirstOrDefault();
             if (dataTable != null)
@@ -730,6 +955,7 @@ public sealed class UnrealWorkspaceService : IDisposable
             WorldSceneMeshes = worldSceneMeshes,
             WorldSceneLights = worldSceneLights,
             Animation = animationClip,
+            Audio = audioPreview,
             Table = tableData,
             WarningMessage = warning
         };
@@ -2420,6 +2646,7 @@ public sealed class UnrealWorkspaceService : IDisposable
                         "Texture" or "PNG" => ExportItemTexture(provider, item, ext, targetBase, effective),
                         "Mesh" => ExportItemMesh(provider, item, ext, targetBase, effective, ct),
                         "Animation" => ExportItemAnimation(provider, item, ext, targetBase, ct),
+                        "Audio" => ExportItemAudio(provider, item, ext, targetBase, effective),
                         _ => ExportItemRaw(provider, item, targetBase)
                     };
 
@@ -2555,6 +2782,63 @@ public sealed class UnrealWorkspaceService : IDisposable
         return written.Count > 0;
     }
 
+    private static bool ExportItemAudio(DefaultFileProvider provider, VirtualFileItem item, string ext, string targetBase, ExportSettings settings)
+    {
+        bool asWav = settings.AudioFormat.Equals("WAV", StringComparison.OrdinalIgnoreCase);
+
+        if (ext == ".uasset")
+        {
+            var pkg = provider.LoadPackage(item.Path);
+            var audio = TryDecodePackageAudio(pkg.GetExports().ToList(), Path.GetFileNameWithoutExtension(item.Name), out _);
+            var track = audio?.Tracks.FirstOrDefault();
+            if (track == null) return false;
+            return WriteAudioTrack(track, targetBase, asWav);
+        }
+
+        if (IsAudioBankExtension(ext))
+        {
+            if (!provider.TrySaveAsset(item.Path, out var bankBytes) || bankBytes == null || bankBytes.Length == 0)
+                return false;
+
+            var bankTracks = AudioService.ExtractWwiseBankTracks(bankBytes, ext);
+            if (bankTracks.Count == 0)
+                return false;
+
+            var bankFolder = Path.Combine(Path.GetDirectoryName(targetBase) ?? string.Empty, Path.GetFileNameWithoutExtension(targetBase));
+            Directory.CreateDirectory(bankFolder);
+            int exported = 0;
+            foreach (var track in bankTracks)
+            {
+                if (WriteAudioTrack(track, Path.Combine(bankFolder, track.Id), asWav))
+                    exported++;
+            }
+            return exported > 0;
+        }
+
+        if (IsStandaloneAudioExtension(ext))
+        {
+            if (!provider.TrySaveAsset(item.Path, out var rawBytes) || rawBytes == null || rawBytes.Length == 0)
+                return false;
+            var track = new AudioTrackEntry { Id = Path.GetFileNameWithoutExtension(item.Name), Name = item.Name, SourceFormat = ext.TrimStart('.').ToUpperInvariant(), RawBytes = rawBytes };
+            return WriteAudioTrack(track, targetBase, asWav);
+        }
+
+        return false;
+    }
+
+    private static bool WriteAudioTrack(AudioTrackEntry track, string targetBase, bool asWav)
+    {
+        if (asWav && AudioService.EnsureDecoded(track) && track.WavBytes != null)
+        {
+            File.WriteAllBytes(Path.ChangeExtension(targetBase, ".wav"), track.WavBytes);
+            return true;
+        }
+
+        var rawExt = "." + track.SourceFormat.TrimStart('.').ToLowerInvariant();
+        File.WriteAllBytes(Path.ChangeExtension(targetBase, rawExt), track.RawBytes);
+        return true;
+    }
+
     private bool ExportItemSmart(DefaultFileProvider provider, VirtualFileItem item, string ext, string targetBase, ExportSettings settings, CancellationToken ct)
     {
         if (ext == ".uasset")
@@ -2572,10 +2856,16 @@ public sealed class UnrealWorkspaceService : IDisposable
             if (exports.OfType<UAnimationAsset>().Any())
                 return ExportItemAnimation(provider, item, ext, targetBase, ct);
 
+            if (exports.OfType<USoundWave>().Any() || exports.OfType<UAkMediaAssetData>().Any())
+                return ExportItemAudio(provider, item, ext, targetBase, settings);
+
             var json = JsonConvert.SerializeObject(exports, Formatting.Indented);
             File.WriteAllText(Path.ChangeExtension(targetBase, ".json"), json, Encoding.UTF8);
             return true;
         }
+
+        if (IsStandaloneAudioExtension(ext) || IsAudioBankExtension(ext))
+            return ExportItemAudio(provider, item, ext, targetBase, settings);
 
         if (ext is ".umap" or ".locres")
             return ExportItemJson(provider, item, ext, targetBase);
