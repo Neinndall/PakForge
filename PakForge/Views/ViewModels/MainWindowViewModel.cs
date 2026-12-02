@@ -43,6 +43,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     private CancellationTokenSource? _inspectCts;
     private CancellationTokenSource? _snapshotCts;
     private CancellationTokenSource? _exportCts;
+    private CancellationTokenSource? _contentSearchCts;
     public ExportSettings ExportSettings { get; private set; } = new();
     private TexturePreviewData? _currentTextureData;
     private StructuredTableData? _currentTableData;
@@ -67,13 +68,19 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
     public ObservableCollection<string> ExtensionFilters { get; } =
     [
-        "All Types", ".uasset", ".umap", ".uexp", ".ubulk", ".locres", ".ini", ".json", ".png", ".wem"
+        "All Types", ".uasset", ".umap", ".uexp", ".ubulk", ".locres", ".ini", ".json", ".txt", ".csv", ".png", ".wem"
     ];
     [ObservableProperty] private string _selectedExtensionFilter = "All Types";
 
     [ObservableProperty] private string _searchQuery = string.Empty;
     [ObservableProperty] private bool _useRegexSearch;
     [ObservableProperty] private bool _searchGlobally = true;
+    [ObservableProperty] private bool _searchInContent;
+    [ObservableProperty] private bool _isSearchingContent;
+
+    public string SearchWatermark => SearchInContent
+        ? "Search inside files (press Enter)..."
+        : "Search assets, paths, or regex...";
 
     // Snapshots & Comparison State
     [ObservableProperty] private bool _hasActiveComparison;
@@ -549,20 +556,46 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
     partial void OnSearchQueryChanged(string value)
     {
-        if (!_suppressFilterRefresh)
-            ApplyFilters();
+        if (_suppressFilterRefresh) return;
+        if (SearchInContent)
+        {
+            if (string.IsNullOrWhiteSpace(value))
+            {
+                _contentSearchCts?.Cancel();
+                ApplyFilters();
+            }
+            return;
+        }
+        ApplyFilters();
     }
 
     partial void OnUseRegexSearchChanged(bool value)
     {
-        if (!_suppressFilterRefresh)
+        if (_suppressFilterRefresh) return;
+        if (!SearchInContent)
             ApplyFilters();
     }
 
     partial void OnSearchGloballyChanged(bool value)
     {
-        if (!_suppressFilterRefresh)
+        if (_suppressFilterRefresh) return;
+        if (!SearchInContent)
             ApplyFilters();
+    }
+
+    partial void OnSearchInContentChanged(bool value)
+    {
+        OnPropertyChanged(nameof(SearchWatermark));
+        if (_suppressFilterRefresh) return;
+        if (!value)
+        {
+            _contentSearchCts?.Cancel();
+            ApplyFilters();
+        }
+        else if (!string.IsNullOrWhiteSpace(SearchQuery))
+        {
+            _ = ExecuteContentSearchAsync();
+        }
     }
 
     partial void OnSelectedDeltaModeChanged(string value)
@@ -678,13 +711,150 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private void ClearFilters()
     {
+        _contentSearchCts?.Cancel();
         SearchQuery = string.Empty;
         UseRegexSearch = false;
+        SearchInContent = false;
         SelectedArchiveFilter = "All Archives";
         SelectedExtensionFilter = "All Types";
         SelectedDeltaMode = "All";
         if (RootFolders.Count > 0)
             SelectedFolder = RootFolders[0];
+    }
+
+    [RelayCommand]
+    private void CancelContentSearch()
+    {
+        _contentSearchCts?.Cancel();
+        StatusText = "Cancelling content search...";
+    }
+
+    [RelayCommand]
+    public async Task ExecuteContentSearchAsync()
+    {
+        var query = SearchQuery?.Trim() ?? string.Empty;
+        if (string.IsNullOrEmpty(query))
+        {
+            ApplyFilters();
+            return;
+        }
+
+        if (_allFiles.Count == 0)
+        {
+            StatusText = "Mount a workspace before searching file contents.";
+            return;
+        }
+
+        if (UseRegexSearch)
+        {
+            try { _ = new Regex(query, RegexOptions.IgnoreCase); }
+            catch (Exception ex)
+            {
+                StatusText = $"Invalid Regex: {ex.Message}";
+                return;
+            }
+        }
+
+        _contentSearchCts?.Cancel();
+        _contentSearchCts = new CancellationTokenSource();
+        var ct = _contentSearchCts.Token;
+
+        var candidates = CollectContentSearchCandidates();
+        if (candidates.Count == 0)
+        {
+            FilteredFiles.Clear();
+            StatusText = "No readable files in current scope to scan.";
+            return;
+        }
+
+        IsBusy = true;
+        IsSearchingContent = true;
+        var scopeLabel = SelectedExtensionFilter == "All Types" ? "text & .locres files" : $"{SelectedExtensionFilter} files";
+        StatusText = $"Scanning {candidates.Count:N0} {scopeLabel} for \"{query}\"...";
+        AddLog($"Content search: scanning {candidates.Count:N0} {scopeLabel} for \"{query}\"...");
+
+        try
+        {
+            var progress = new Progress<(int Scanned, int Total, int Matches)>(p =>
+            {
+                StatusText = $"Scanning {p.Scanned:N0}/{p.Total:N0} files... ({p.Matches:N0} match{(p.Matches == 1 ? "" : "es")})";
+            });
+
+            var matches = await _workspace.SearchInFilesAsync(candidates, query, UseRegexSearch, progress, ct);
+            ct.ThrowIfCancellationRequested();
+
+            FilteredFiles.Clear();
+            foreach (var m in matches)
+                FilteredFiles.Add(m);
+
+            StatusText = $"Content search: {matches.Count:N0} file{(matches.Count == 1 ? "" : "s")} contain \"{query}\" (scanned {candidates.Count:N0} files).";
+            AddLog(StatusText);
+        }
+        catch (OperationCanceledException)
+        {
+            StatusText = "Content search cancelled.";
+            AddLog("[WARN] Content search cancelled by user.");
+        }
+        catch (Exception ex)
+        {
+            StatusText = $"Content search error: {ex.Message}";
+            AddLog($"[ERROR] Content search: {ex.Message}");
+        }
+        finally
+        {
+            IsSearchingContent = false;
+            IsBusy = false;
+        }
+    }
+
+    private List<VirtualFileItem> CollectContentSearchCandidates()
+    {
+        if (HasActiveComparison && SelectedDeltaMode == "Removed")
+            return [];
+
+        var folderPrefix = !SearchGlobally && SelectedFolder != null && !string.IsNullOrEmpty(SelectedFolder.FullPath)
+            ? SelectedFolder.FullPath
+            : null;
+        var filterArchive = SelectedArchiveFilter != "All Archives" ? SelectedArchiveFilter : null;
+        var filterExt = SelectedExtensionFilter != "All Types" ? SelectedExtensionFilter : null;
+
+        var result = new List<VirtualFileItem>();
+        foreach (var f in _allFiles)
+        {
+            if (HasActiveComparison && SelectedDeltaMode != "All")
+            {
+                bool passDelta = SelectedDeltaMode switch
+                {
+                    "New" => f.DeltaStatus == FileDeltaStatus.New,
+                    "Modified" => f.DeltaStatus == FileDeltaStatus.Modified,
+                    "New + Mod" => f.DeltaStatus is FileDeltaStatus.New or FileDeltaStatus.Modified,
+                    _ => true
+                };
+                if (!passDelta) continue;
+            }
+
+            if (folderPrefix != null &&
+                !f.DirectoryPath.Equals(folderPrefix, StringComparison.OrdinalIgnoreCase) &&
+                !f.DirectoryPath.StartsWith(folderPrefix + "/", StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            if (filterArchive != null && !f.ArchiveName.Equals(filterArchive, StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            if (filterExt != null)
+            {
+                if (!f.Extension.Equals(filterExt, StringComparison.OrdinalIgnoreCase))
+                    continue;
+            }
+            else if (!UnrealWorkspaceService.IsTextContentExtension(f.Extension))
+            {
+                continue;
+            }
+
+            result.Add(f);
+        }
+
+        return result;
     }
 
     [RelayCommand]
@@ -2520,6 +2690,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         _inspectCts?.Cancel();
         _snapshotCts?.Cancel();
         _exportCts?.Cancel();
+        _contentSearchCts?.Cancel();
         _workspace.Dispose();
         _baselineWorkspace.Dispose();
     }

@@ -1,8 +1,10 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Numerics;
@@ -2594,6 +2596,105 @@ public sealed class UnrealWorkspaceService : IDisposable
             return true;
         }
         return false;
+    }
+
+    public static bool IsTextContentExtension(string extension)
+    {
+        return extension.ToLowerInvariant() is
+            ".ini" or ".json" or ".txt" or ".cfg" or ".xml" or ".csv" or ".log" or
+            ".uproject" or ".uplugin" or ".locres" or ".md" or ".yaml" or ".yml";
+    }
+
+    public static bool MatchesContentBytes(byte[] rawBytes, string extension, string query, Regex? regex)
+    {
+        if (rawBytes.Length == 0 || string.IsNullOrEmpty(query))
+            return false;
+
+        // Check UTF-16LE BOM first
+        if (rawBytes.Length >= 2 && rawBytes[0] == 0xFF && rawBytes[1] == 0xFE)
+        {
+            var utf16Bom = Encoding.Unicode.GetString(rawBytes, 2, rawBytes.Length - 2);
+            return regex != null ? regex.IsMatch(utf16Bom) : utf16Bom.Contains(query, StringComparison.OrdinalIgnoreCase);
+        }
+
+        // UTF-8 / ASCII scan (covers .ini, .json, .txt, .cfg, .xml, .csv, UTF-8 .locres & .uasset FNames)
+        var utf8 = Encoding.UTF8.GetString(rawBytes);
+        if (regex != null ? regex.IsMatch(utf8) : utf8.Contains(query, StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        // For binary UE containers (.locres, .uasset, .umap), also check UTF-16LE FStrings
+        var ext = extension.ToLowerInvariant();
+        if (ext is ".locres" or ".uasset" or ".umap")
+        {
+            var utf16 = Encoding.Unicode.GetString(rawBytes);
+            if (regex != null ? regex.IsMatch(utf16) : utf16.Contains(query, StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+
+        return false;
+    }
+
+    public Task<List<VirtualFileItem>> SearchInFilesAsync(
+        IReadOnlyList<VirtualFileItem> candidates,
+        string query,
+        bool useRegex,
+        IProgress<(int Scanned, int Total, int Matches)>? progress = null,
+        CancellationToken ct = default)
+    {
+        return Task.Run(() =>
+        {
+            DefaultFileProvider? provider;
+            lock (_gate) provider = _provider;
+            if (provider == null || candidates.Count == 0 || string.IsNullOrWhiteSpace(query))
+                return new List<VirtualFileItem>();
+
+            Regex? regex = null;
+            if (useRegex)
+                regex = new Regex(query, RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+            var matches = new ConcurrentBag<VirtualFileItem>();
+            int total = candidates.Count;
+            int scanned = 0;
+            int matchCount = 0;
+            int step = Math.Max(1, Math.Min(25, total / 40));
+
+            Parallel.ForEach(
+                candidates,
+                new ParallelOptions
+                {
+                    MaxDegreeOfParallelism = Math.Max(2, Environment.ProcessorCount - 1),
+                    CancellationToken = ct
+                },
+                item =>
+                {
+                    ct.ThrowIfCancellationRequested();
+                    try
+                    {
+                        if (provider.TrySaveAsset(item.Path, out var rawBytes) && rawBytes != null && rawBytes.Length > 0)
+                        {
+                            if (MatchesContentBytes(rawBytes, item.Extension, query, regex))
+                            {
+                                matches.Add(item);
+                                Interlocked.Increment(ref matchCount);
+                            }
+                        }
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        throw;
+                    }
+                    catch
+                    {
+                        // Skip unreadable/encrypted entries
+                    }
+
+                    int done = Interlocked.Increment(ref scanned);
+                    if (done % step == 0 || done == total)
+                        progress?.Report((done, total, Volatile.Read(ref matchCount)));
+                });
+
+            return matches.OrderBy(f => f.Path, StringComparer.OrdinalIgnoreCase).ToList();
+        }, ct);
     }
 
     private static string BuildHexDump(byte[] data, int maxBytes)

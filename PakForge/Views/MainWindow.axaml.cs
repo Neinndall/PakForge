@@ -730,6 +730,15 @@ public partial class MainWindow : Window
             Vm.StatusText = $"Copied folder path: {path}";
     }
 
+    private async void OnSearchBoxKeyDown(object? sender, Avalonia.Input.KeyEventArgs e)
+    {
+        if (e.Key == Avalonia.Input.Key.Enter && Vm is { SearchInContent: true })
+        {
+            e.Handled = true;
+            await Vm.ExecuteContentSearchAsync();
+        }
+    }
+
     private void OnExitClick(object? sender, RoutedEventArgs e) => Close();
 
     private async void OnMountWorkspaceClick(object? sender, RoutedEventArgs e)

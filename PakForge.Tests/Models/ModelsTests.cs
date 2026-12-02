@@ -181,4 +181,24 @@ public sealed class ModelsTests
                 System.IO.File.Delete(tempPath);
         }
     }
+
+    [Fact]
+    public void MatchesContentBytes_HandlesUtf8Utf16AndRegex()
+    {
+        Assert.True(UnrealWorkspaceService.IsTextContentExtension(".ini"));
+        Assert.True(UnrealWorkspaceService.IsTextContentExtension(".locres"));
+        Assert.False(UnrealWorkspaceService.IsTextContentExtension(".uasset"));
+
+        var iniBytes = System.Text.Encoding.UTF8.GetBytes("[/Script/Game]\nSurvivorSpeed=4.0\n");
+        Assert.True(UnrealWorkspaceService.MatchesContentBytes(iniBytes, ".ini", "survivorspeed", null));
+        Assert.False(UnrealWorkspaceService.MatchesContentBytes(iniBytes, ".ini", "KillerSpeed", null));
+
+        var regex = new System.Text.RegularExpressions.Regex(@"SurvivorSpeed=\d+\.\d+", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        Assert.True(UnrealWorkspaceService.MatchesContentBytes(iniBytes, ".ini", "SurvivorSpeed", regex));
+
+        // UTF-16LE string inside a binary .locres / .uasset
+        var utf16Bytes = System.Text.Encoding.Unicode.GetBytes("Springtrap_Chapter_Title");
+        Assert.True(UnrealWorkspaceService.MatchesContentBytes(utf16Bytes, ".locres", "springtrap", null));
+        Assert.True(UnrealWorkspaceService.MatchesContentBytes(utf16Bytes, ".uasset", "Chapter_Title", null));
+    }
 }

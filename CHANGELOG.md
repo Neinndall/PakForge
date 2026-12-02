@@ -6,6 +6,7 @@ PATCH UPDATE
 This update expands PakForge with native standalone image preview, configurable Export Settings, and right-click Smart Export menus for both folders and individual or multi-selected files.
 
 New Features
+  - In-File Content Search / Added a Content toggle next to Global and Regex in the Asset List search bar to scan inside text, config, localization (.ini, .json, .txt, .cfg, .xml, .csv, .locres) or targeted .uasset/.umap files in parallel (supporting Regex, Enter/Search trigger, and live Cancel), listing every matching file directly in the Asset List.
   - Standalone Image Preview / Preview loose image files (.png, .jpg, .jpeg, .webp, .bmp, .gif, .tga, .tif, .tiff, .ico) directly inside the Texture2D viewer with alpha checkerboard, zoom, RGBA/R/G/B/A channel isolation, metadata readout, PNG/DDS export, and OLD vs NEW visual diffing.
   - Export Settings / Added Settings -> Export Settings to configure default output formats for Textures (PNG, DDS, TGA, WebP), 3D Meshes (glTF .glb, ActorX .psk), Animations (.psa), directory layout (Preserve Folders or Flat), and auto-open export folder after completion.
   - Context-Menu Smart Export / Added right-click Export and Export As menus to Explorer folders (including All Files) and Asset List items (single or multi-select), automatically tailoring visible export formats to each file type (Smart, JSON, Raw, Texture, 3D Mesh, Animation, Save As) with live Cancel support in the status bar.
