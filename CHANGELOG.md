@@ -12,7 +12,7 @@ New Features
   - Context-Menu Smart Export / Added right-click Export and Export As menus to Explorer folders (including All Files) and Asset List items (single or multi-select), automatically tailoring visible export formats to each file type (Smart, JSON, Raw, Texture, 3D Mesh, Animation, Save As) with live Cancel support in the status bar.
 
 Improvements
-  - Top Bar Layout / Removed the redundant top-right Batch Export dropdown and button so the header stays focused on Profile and Mount controls while keeping Export Filtered List and Open Export Folder accessible from the File menu.
+  - Top Bar & Menus / Removed the redundant top-right Batch Export bar and streamlined File, View, and Settings menus to eliminate duplicate export, folder, and filter-mode entries.
 
 Bug Fixes
   - Workbench Splitters & Hidden Panels / Hide and disable inactive GridSplitters and lock hidden column widths to zero when the Explorer Sidebar or Asset List panel is collapsed, preventing dragging the edge from opening an empty black gap on the left side.

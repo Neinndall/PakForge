@@ -27,9 +27,7 @@
             <Separator />
             <MenuItem Header="Mount Workspace" Click="OnMountWorkspaceClick" IsEnabled="{Binding HasSelectedProfile}" />
             <Separator />
-            <MenuItem Header="Export Current JSON..." Click="OnExportJsonClick" />
-            <MenuItem Header="Export Current Raw Bytes..." Click="OnExportRawClick" />
-            <MenuItem Header="Export Filtered List (Smart)" Command="{Binding BatchExportFilteredCommand}" />
+            <MenuItem Header="Export Filtered List" Command="{Binding BatchExportFilteredCommand}" />
             <MenuItem Header="Open Export Folder" Click="OnOpenExportFolderClick" />
             <Separator />
             <MenuItem Header="Exit" Click="OnExitClick" />
@@ -63,22 +61,14 @@
             <MenuItem Header="Asset List Panel" ToggleType="CheckBox" IsChecked="{Binding ShowAssetListPanel, Mode=TwoWay}" IsEnabled="{Binding HasSelectedAsset}" />
             <MenuItem Header="Expand Inspector (Focus Mode)" ToggleType="CheckBox" IsChecked="{Binding IsInspectorExpanded, Mode=TwoWay}" IsEnabled="{Binding HasSelectedAsset}" />
             <Separator />
-            <MenuItem Header="Filter Mode: All Files" Command="{Binding SetDeltaModeCommand}" CommandParameter="All" />
-            <MenuItem Header="Filter Mode: New + Modified" Command="{Binding SetDeltaModeCommand}" CommandParameter="New + Mod" IsEnabled="{Binding HasActiveComparison}" />
-            <MenuItem Header="Filter Mode: New Only" Command="{Binding SetDeltaModeCommand}" CommandParameter="New" IsEnabled="{Binding HasActiveComparison}" />
-            <MenuItem Header="Filter Mode: Modified Only" Command="{Binding SetDeltaModeCommand}" CommandParameter="Modified" IsEnabled="{Binding HasActiveComparison}" />
-            <MenuItem Header="Filter Mode: Removed Only" Command="{Binding SetDeltaModeCommand}" CommandParameter="Removed" IsEnabled="{Binding HasActiveComparison}" />
-            <Separator />
             <MenuItem Header="Toggle Activity Log" Command="{Binding ToggleLogDrawerCommand}" />
           </MenuItem>
 
           <MenuItem Header="_Settings">
             <MenuItem Header="Export Settings..." Click="OnExportSettingsClick" />
-            <MenuItem Header="Auto-Save Snapshot on Mount" ToggleType="CheckBox" IsChecked="{Binding AutoSaveSnapshotOnMount}" />
-            <Separator />
             <MenuItem Header="Profile Settings (UE Version, AES, .usmap)..." Click="OnEditProfileClick" IsEnabled="{Binding HasSelectedProfile}" />
-            <MenuItem Header="Open Export Folder" Click="OnOpenExportFolderClick" />
-            <MenuItem Header="Open Snapshots Folder" Click="OnOpenSnapshotsFolderClick" />
+            <Separator />
+            <MenuItem Header="Auto-Save Snapshot on Mount" ToggleType="CheckBox" IsChecked="{Binding AutoSaveSnapshotOnMount}" />
           </MenuItem>
         </Menu>
 
