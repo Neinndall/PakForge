@@ -103,7 +103,8 @@ public partial class MainWindow : Window
         {
             if (args.PropertyName is nameof(MainWindowViewModel.HasSelectedAsset)
                 or nameof(MainWindowViewModel.ShowExplorerPanel)
-                or nameof(MainWindowViewModel.ShowAssetListPanel))
+                or nameof(MainWindowViewModel.ShowAssetListPanel)
+                or nameof(MainWindowViewModel.IsInspectorExpanded))
             {
                 Dispatcher.UIThread.Post(UpdateWorkbenchLayout);
             }
@@ -118,30 +119,58 @@ public partial class MainWindow : Window
         bool showInspector = Vm.HasSelectedAsset;
         bool showExplorer = Vm.ShowExplorerPanel;
         bool showAssetList = !showInspector || Vm.ShowAssetListPanel;
+        bool showExplorerDivider = showExplorer && (showAssetList || showInspector);
+        bool showAssetSplitter = showInspector && showAssetList;
 
+        // Lock MaxWidth = 0 on hidden columns so GridSplitters can never drag a hidden pane open into a black gap
+        WorkbenchGrid.ColumnDefinitions[1].MaxWidth = showExplorer ? double.PositiveInfinity : 0;
         WorkbenchGrid.ColumnDefinitions[1].Width = showExplorer
             ? new GridLength(245, GridUnitType.Pixel)
             : new GridLength(0, GridUnitType.Pixel);
 
-        WorkbenchGrid.ColumnDefinitions[2].Width = showExplorer && (showAssetList || showInspector)
+        WorkbenchGrid.ColumnDefinitions[2].MaxWidth = showExplorerDivider ? 1 : 0;
+        WorkbenchGrid.ColumnDefinitions[2].Width = showExplorerDivider
             ? new GridLength(1, GridUnitType.Pixel)
             : new GridLength(0, GridUnitType.Pixel);
 
+        if (ExplorerSplitter != null)
+        {
+            ExplorerSplitter.IsVisible = showExplorerDivider;
+            // Only allow dragging between Explorer (Col 1) and Asset List (Col 3) when Asset List is actually visible
+            ExplorerSplitter.IsHitTestVisible = showExplorer && showAssetList;
+        }
+
         if (showInspector)
         {
+            WorkbenchGrid.ColumnDefinitions[3].MaxWidth = showAssetList ? double.PositiveInfinity : 0;
             WorkbenchGrid.ColumnDefinitions[3].Width = showAssetList
                 ? new GridLength(390, GridUnitType.Pixel)
                 : new GridLength(0, GridUnitType.Pixel);
-            WorkbenchGrid.ColumnDefinitions[4].Width = showAssetList
+
+            WorkbenchGrid.ColumnDefinitions[4].MaxWidth = showAssetSplitter ? 1 : 0;
+            WorkbenchGrid.ColumnDefinitions[4].Width = showAssetSplitter
                 ? new GridLength(1, GridUnitType.Pixel)
                 : new GridLength(0, GridUnitType.Pixel);
+
+            WorkbenchGrid.ColumnDefinitions[5].MaxWidth = double.PositiveInfinity;
             WorkbenchGrid.ColumnDefinitions[5].Width = new GridLength(1, GridUnitType.Star);
         }
         else
         {
+            WorkbenchGrid.ColumnDefinitions[3].MaxWidth = double.PositiveInfinity;
             WorkbenchGrid.ColumnDefinitions[3].Width = new GridLength(1, GridUnitType.Star);
+
+            WorkbenchGrid.ColumnDefinitions[4].MaxWidth = 0;
             WorkbenchGrid.ColumnDefinitions[4].Width = new GridLength(0, GridUnitType.Pixel);
+
+            WorkbenchGrid.ColumnDefinitions[5].MaxWidth = 0;
             WorkbenchGrid.ColumnDefinitions[5].Width = new GridLength(0, GridUnitType.Pixel);
+        }
+
+        if (AssetListSplitter != null)
+        {
+            AssetListSplitter.IsVisible = showAssetSplitter;
+            AssetListSplitter.IsHitTestVisible = showAssetSplitter;
         }
     }
 

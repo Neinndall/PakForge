@@ -1,12 +1,15 @@
 >>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>
 
-PakForge | v1.1.1
+PakForge | v1.1.1.0
 
 PATCH UPDATE
 This update expands PakForge's asset inspector with native standalone image preview support across mounted archives.
 
 New Features
   - Standalone Image Preview / Preview loose image files (.png, .jpg, .jpeg, .webp, .bmp, .gif, .tga, .tif, .tiff, .ico) directly inside the Texture2D viewer with alpha checkerboard, zoom, RGBA/R/G/B/A channel isolation, metadata readout, PNG/DDS export, and OLD vs NEW visual diffing.
+
+Bug Fixes
+  - Workbench Splitters & Hidden Panels / Hide and disable inactive GridSplitters and lock hidden column widths to zero when the Explorer Sidebar or Asset List panel is collapsed, preventing dragging the edge from opening an empty black gap on the left side.
 
 >>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>
 

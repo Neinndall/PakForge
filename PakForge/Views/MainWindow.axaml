@@ -275,7 +275,7 @@
         </Grid>
       </Border>
 
-      <GridSplitter Grid.Column="2" ResizeDirection="Columns" />
+      <GridSplitter x:Name="ExplorerSplitter" Grid.Column="2" ResizeDirection="Columns" />
 
       <!-- PANE 2: ASSET LIST & INSTANT SEARCH -->
       <Border Grid.Column="3" Background="#111722" IsVisible="{Binding IsAssetListVisible}">
@@ -364,7 +364,7 @@
         </Grid>
       </Border>
 
-      <GridSplitter Grid.Column="4" ResizeDirection="Columns" IsVisible="{Binding HasSelectedAsset}" />
+      <GridSplitter x:Name="AssetListSplitter" Grid.Column="4" ResizeDirection="Columns" IsVisible="False" />
 
       <!-- PANE 3: SMART INSPECTOR WORKBENCH (hidden until an asset is clicked) -->
       <Border Grid.Column="5" Background="#0C1018" IsVisible="{Binding HasSelectedAsset}">
