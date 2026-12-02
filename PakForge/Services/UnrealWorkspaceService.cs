@@ -43,6 +43,9 @@ using CUE4Parse_Conversion.Options;
 using CUE4Parse_Conversion.Textures;
 using Newtonsoft.Json;
 using PakForge.Models;
+using SixLabors.ImageSharp;
+using SixLabors.ImageSharp.PixelFormats;
+using SkiaSharp;
 
 namespace PakForge.Services;
 
@@ -384,6 +387,11 @@ public sealed class UnrealWorkspaceService : IDisposable
             return InspectLocres(item, rawBytes, hexPreview);
         }
 
+        if (IsStandaloneImageExtension(ext))
+        {
+            return InspectStandaloneImage(item, rawBytes, hexPreview);
+        }
+
         if (ext is ".json" or ".ini" or ".txt" or ".cfg" or ".xml" or ".uproject" or ".uplugin" or ".csv" or ".log")
         {
             var text = Encoding.UTF8.GetString(rawBytes);
@@ -466,6 +474,153 @@ public sealed class UnrealWorkspaceService : IDisposable
                 ExportTypes = ["LOCRES"],
                 WarningMessage = $"LocRes parse error: {ex.Message}"
             };
+        }
+    }
+
+    public static bool IsStandaloneImageExtension(string extension)
+    {
+        return extension.ToLowerInvariant() is
+            ".png" or ".jpg" or ".jpeg" or ".webp" or ".bmp" or ".gif" or ".tga" or ".tif" or ".tiff" or ".ico";
+    }
+
+    private static AssetInspectionResult InspectStandaloneImage(VirtualFileItem item, byte[] rawBytes, string hexPreview)
+    {
+        var ext = item.Extension.ToLowerInvariant();
+        var texture = TryDecodeStandaloneImage(Path.GetFileNameWithoutExtension(item.Name), ext, rawBytes, out var warning);
+
+        var metadata = new Dictionary<string, object?>
+        {
+            ["Path"] = item.Path,
+            ["Format"] = ext.TrimStart('.').ToUpperInvariant(),
+            ["Container"] = item.ArchiveName,
+            ["FileSizeBytes"] = rawBytes.Length,
+            ["FileSize"] = VirtualFileItem.FormatBytes(rawBytes.Length),
+            ["Width"] = texture?.Width,
+            ["Height"] = texture?.Height,
+            ["PixelFormat"] = texture?.PixelFormat
+        };
+
+        var exportTypes = texture != null
+            ? new List<string> { ext.TrimStart('.').ToUpperInvariant(), $"{texture.Width}×{texture.Height}" }
+            : new List<string> { item.KindBadge };
+
+        return new AssetInspectionResult
+        {
+            AssetPath = item.Path,
+            JsonText = JsonConvert.SerializeObject(metadata, Formatting.Indented),
+            HexPreview = hexPreview,
+            RawByteLength = rawBytes.Length,
+            ExportTypes = exportTypes,
+            Texture = texture,
+            WarningMessage = warning
+        };
+    }
+
+    public static TexturePreviewData? TryDecodeStandaloneImage(string name, string extension, byte[] rawBytes, out string? warning)
+    {
+        warning = null;
+        if (rawBytes.Length == 0)
+        {
+            warning = "Image file is empty or could not be extracted.";
+            return null;
+        }
+
+        var ext = extension.ToLowerInvariant();
+        var fmtLabel = $"{ext.TrimStart('.').ToUpperInvariant()} (RGBA8)";
+
+        // Primary path: SixLabors.ImageSharp (PNG, JPEG, WebP, BMP, GIF, TGA, TIFF)
+        if (ext != ".ico")
+        {
+            try
+            {
+                using var image = Image.Load<Rgba32>(rawBytes);
+                int w = image.Width;
+                int h = image.Height;
+                var rgba = new byte[w * h * 4];
+                image.CopyPixelDataTo(rgba);
+
+                byte[] pngBytes;
+                if (ext == ".png")
+                {
+                    pngBytes = rawBytes;
+                }
+                else
+                {
+                    using var pngMs = new MemoryStream();
+                    image.SaveAsPng(pngMs);
+                    pngBytes = pngMs.ToArray();
+                }
+
+                return new TexturePreviewData
+                {
+                    Name = name,
+                    Width = w,
+                    Height = h,
+                    PixelFormat = fmtLabel,
+                    MipCount = 1,
+                    IsSRgb = true,
+                    RgbaPixels = rgba,
+                    PngBytes = pngBytes,
+                    DdsBytes = BuildRgbaDds(w, h, rgba)
+                };
+            }
+            catch
+            {
+                // Fall through to SkiaSharp fallback
+            }
+        }
+
+        // Fallback path: SkiaSharp (handles .ico and edge-case encodings)
+        try
+        {
+            using var decoded = SKBitmap.Decode(rawBytes);
+            if (decoded == null || decoded.Width <= 0 || decoded.Height <= 0)
+            {
+                warning = $"Unsupported or corrupted {ext} image.";
+                return null;
+            }
+
+            using var rgbaBitmap = new SKBitmap(new SKImageInfo(decoded.Width, decoded.Height, SKColorType.Rgba8888, SKAlphaType.Unpremul));
+            if (!decoded.CopyTo(rgbaBitmap, SKColorType.Rgba8888))
+            {
+                using var canvas = new SKCanvas(rgbaBitmap);
+                canvas.DrawBitmap(decoded, 0, 0);
+            }
+
+            int w = rgbaBitmap.Width;
+            int h = rgbaBitmap.Height;
+            var rgba = new byte[w * h * 4];
+            Marshal.Copy(rgbaBitmap.GetPixels(), rgba, 0, rgba.Length);
+
+            byte[] pngBytes;
+            if (ext == ".png")
+            {
+                pngBytes = rawBytes;
+            }
+            else
+            {
+                using var skImg = SKImage.FromBitmap(rgbaBitmap);
+                using var encoded = skImg.Encode(SKEncodedImageFormat.Png, 100);
+                pngBytes = encoded.ToArray();
+            }
+
+            return new TexturePreviewData
+            {
+                Name = name,
+                Width = w,
+                Height = h,
+                PixelFormat = fmtLabel,
+                MipCount = 1,
+                IsSRgb = true,
+                RgbaPixels = rgba,
+                PngBytes = pngBytes,
+                DdsBytes = BuildRgbaDds(w, h, rgba)
+            };
+        }
+        catch (Exception ex)
+        {
+            warning = $"Image decode failed: {ex.Message}";
+            return null;
         }
     }
 

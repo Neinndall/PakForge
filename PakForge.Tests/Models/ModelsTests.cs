@@ -99,4 +99,43 @@ public sealed class ModelsTests
     {
         Assert.Equal(expectedKind, IconCatalog.ClassifyFolderKind(name, isRoot));
     }
+
+    [Fact]
+    public void TryDecodeStandaloneImage_DecodesPngAndBmpWithRgbaAndDds()
+    {
+        using var img = new SixLabors.ImageSharp.Image<SixLabors.ImageSharp.PixelFormats.Rgba32>(4, 3);
+        img[0, 0] = new SixLabors.ImageSharp.PixelFormats.Rgba32(255, 64, 32, 200);
+        img[3, 2] = new SixLabors.ImageSharp.PixelFormats.Rgba32(10, 20, 30, 255);
+
+        using var pngMs = new System.IO.MemoryStream();
+        SixLabors.ImageSharp.ImageExtensions.SaveAsPng(img, pngMs);
+        var pngRaw = pngMs.ToArray();
+
+        var decodedPng = UnrealWorkspaceService.TryDecodeStandaloneImage("Splash", ".png", pngRaw, out var pngWarning);
+        Assert.Null(pngWarning);
+        Assert.NotNull(decodedPng);
+        Assert.Equal(4, decodedPng!.Width);
+        Assert.Equal(3, decodedPng.Height);
+        Assert.Equal("PNG (RGBA8)", decodedPng.PixelFormat);
+        Assert.Equal(4 * 3 * 4, decodedPng.RgbaPixels.Length);
+        Assert.Equal(255, decodedPng.RgbaPixels[0]);
+        Assert.Equal(64, decodedPng.RgbaPixels[1]);
+        Assert.Equal(32, decodedPng.RgbaPixels[2]);
+        Assert.Equal(200, decodedPng.RgbaPixels[3]);
+        Assert.Same(pngRaw, decodedPng.PngBytes);
+        Assert.NotNull(decodedPng.DdsBytes);
+
+        using var bmpMs = new System.IO.MemoryStream();
+        SixLabors.ImageSharp.ImageExtensions.SaveAsBmp(img, bmpMs);
+        var decodedBmp = UnrealWorkspaceService.TryDecodeStandaloneImage("Banner", ".bmp", bmpMs.ToArray(), out var bmpWarning);
+        Assert.Null(bmpWarning);
+        Assert.NotNull(decodedBmp);
+        Assert.Equal(4, decodedBmp!.Width);
+        Assert.Equal(3, decodedBmp.Height);
+        Assert.True(decodedBmp.PngBytes.Length > 8);
+
+        var bad = UnrealWorkspaceService.TryDecodeStandaloneImage("Broken", ".png", [1, 2, 3, 4], out var badWarning);
+        Assert.Null(bad);
+        Assert.False(string.IsNullOrEmpty(badWarning));
+    }
 }
