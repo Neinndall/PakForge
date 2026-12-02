@@ -78,6 +78,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     [ObservableProperty] private bool _useRegexSearch;
     [ObservableProperty] private bool _searchGlobally = true;
     [ObservableProperty] private bool _searchInContent;
+    [ObservableProperty] private bool _includeUassetContent;
     [ObservableProperty] private bool _isSearchingContent;
 
     public string SearchWatermark => SearchInContent
@@ -756,6 +757,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         SearchQuery = string.Empty;
         UseRegexSearch = false;
         SearchInContent = false;
+        IncludeUassetContent = false;
         SelectedArchiveFilter = "All Archives";
         SelectedExtensionFilter = "All Types";
         SelectedDeltaMode = "All";
@@ -810,7 +812,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
         IsBusy = true;
         IsSearchingContent = true;
-        var scopeLabel = SelectedExtensionFilter == "All Types" ? "text & .locres files" : $"{SelectedExtensionFilter} files";
+        var scopeLabel = IncludeUassetContent ? "text, .locres & .uasset files" : "text & .locres files";
         StatusText = $"Scanning {candidates.Count:N0} {scopeLabel} for \"{query}\"...";
         AddLog($"Content search: scanning {candidates.Count:N0} {scopeLabel} for \"{query}\"...");
 
@@ -882,15 +884,10 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             if (filterArchive != null && !f.ArchiveName.Equals(filterArchive, StringComparison.OrdinalIgnoreCase))
                 continue;
 
-            if (filterExt != null)
-            {
-                if (!f.Extension.Equals(filterExt, StringComparison.OrdinalIgnoreCase))
-                    continue;
-            }
-            else if (!UnrealWorkspaceService.IsTextContentExtension(f.Extension))
-            {
+            bool isReadable = UnrealWorkspaceService.IsTextContentExtension(f.Extension)
+                || (IncludeUassetContent && (f.Extension.Equals(".uasset", StringComparison.OrdinalIgnoreCase) || f.Extension.Equals(".umap", StringComparison.OrdinalIgnoreCase)));
+            if (!isReadable)
                 continue;
-            }
 
             result.Add(f);
         }

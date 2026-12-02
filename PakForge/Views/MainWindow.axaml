@@ -309,6 +309,12 @@
                         FontSize="11.5"
                         Foreground="#94A3B8"
                         ToolTip.Tip="Search for text inside files (press Enter)" />
+              <CheckBox Content="+ .uasset"
+                        IsChecked="{Binding IncludeUassetContent}"
+                        IsVisible="{Binding SearchInContent}"
+                        FontSize="11.5"
+                        Foreground="#38BDF8"
+                        ToolTip.Tip="Also scan inside .uasset and .umap packages (slower when Global is checked)" />
             </StackPanel>
           </Border>
 
@@ -864,9 +870,9 @@
                             BorderThickness="1,0,0,0"
                             IsVisible="{Binding ShowScenePartsPanel}">
                       <Grid RowDefinitions="Auto,Auto,*,Auto,Auto">
-                        <!-- Row 0: Hierarchy / Materials Tabbed Header -->
+                        <!-- Row 0: Hierarchy / Materials Tabbed Header (tabs + close only) -->
                         <Border Grid.Row="0" Background="#0B0F16" BorderBrush="#1C2433" BorderThickness="0,0,0,1" Padding="6,0,6,0">
-                          <Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto">
+                          <Grid ColumnDefinitions="Auto,Auto,*,Auto">
                             <Border Grid.Column="0" BorderBrush="{Binding HierarchyTabBorder}" BorderThickness="0,0,0,2" Margin="2,0,4,0">
                               <Button Classes="ghost"
                                       Command="{Binding SelectHierarchyTabCommand}"
@@ -875,7 +881,7 @@
                                 <TextBlock Text="{Binding ScenePartsHeader}"
                                            FontSize="10"
                                            FontWeight="Bold"
-                                           LetterSpacing="0.6"
+                                           LetterSpacing="0.5"
                                            Foreground="{Binding HierarchyTabForeground}" />
                               </Button>
                             </Border>
@@ -887,89 +893,104 @@
                                 <TextBlock Text="{Binding SceneMaterialsHeader}"
                                            FontSize="10"
                                            FontWeight="Bold"
-                                           LetterSpacing="0.6"
+                                           LetterSpacing="0.5"
                                            Foreground="{Binding MaterialsTabForeground}" />
                               </Button>
                             </Border>
                             <Button Grid.Column="3"
                                     Classes="ghost"
-                                    Content="Clear"
-                                    IsVisible="{Binding IsHierarchyTabActive}"
-                                    Command="{Binding ClearScenePartsCommand}"
-                                    FontSize="10"
-                                    Padding="5,2"
-                                    Margin="0,0,2,0"
-                                    VerticalAlignment="Center" />
-                            <StackPanel Grid.Column="3"
-                                        Orientation="Horizontal"
-                                        Spacing="2"
-                                        IsVisible="{Binding IsMaterialsTabActive}"
-                                        VerticalAlignment="Center"
-                                        Margin="0,0,2,0">
-                              <Button Classes="ghost"
-                                      Content="All"
-                                      ToolTip.Tip="Show all material slots"
-                                      Command="{Binding ShowAllSelectedMaterialsCommand}"
-                                      FontSize="10"
-                                      Padding="5,2" />
-                              <Button Classes="ghost"
-                                      Content="None"
-                                      ToolTip.Tip="Hide all material slots"
-                                      Command="{Binding HideAllSelectedMaterialsCommand}"
-                                      FontSize="10"
-                                      Padding="5,2" />
-                            </StackPanel>
-                            <Button Grid.Column="4"
-                                    Classes="ghost"
                                     Content="✕"
                                     Command="{Binding ToggleScenePartsPanelCommand}"
+                                    ToolTip.Tip="Hide Scene Panel"
                                     FontSize="11"
-                                    Padding="5,2"
+                                    Width="24" Height="24"
+                                    Padding="0"
+                                    HorizontalContentAlignment="Center"
+                                    VerticalContentAlignment="Center"
                                     VerticalAlignment="Center" />
                           </Grid>
                         </Border>
 
-                        <!-- Row 1: Search Box (Hierarchy or Materials) -->
+                        <!-- Row 1: Search Box + Contextual Toolbar Actions -->
                         <Border Grid.Row="1" Background="#0B0F16" BorderBrush="#1C2433" BorderThickness="0,0,0,1" Padding="8,6">
                           <Grid>
-                            <TextBox Text="{Binding HierarchySearchQuery}"
-                                     IsVisible="{Binding IsHierarchyTabActive}"
-                                     Watermark="Filter actors..."
-                                     FontSize="11.5"
-                                     MinHeight="28"
-                                     VerticalContentAlignment="Center"
-                                     Padding="6,4">
-                              <TextBox.InnerLeftContent>
-                                <Viewbox Width="12" Height="12" Margin="9,0,2,0" VerticalAlignment="Center">
-                                  <Canvas Width="24" Height="24">
-                                    <Path Data="M11 19A8 8 0 1 0 11 3A8 8 0 1 0 11 19ZM21 21L16.65 16.65"
-                                          Stroke="#64748B"
-                                          StrokeThickness="2.1"
-                                          StrokeLineCap="Round"
-                                          StrokeJoin="Round" />
-                                  </Canvas>
-                                </Viewbox>
-                              </TextBox.InnerLeftContent>
-                            </TextBox>
-                            <TextBox Text="{Binding MaterialSearchQuery}"
-                                     IsVisible="{Binding IsMaterialsTabActive}"
-                                     Watermark="Filter materials..."
-                                     FontSize="11.5"
-                                     MinHeight="28"
-                                     VerticalContentAlignment="Center"
-                                     Padding="6,4">
-                              <TextBox.InnerLeftContent>
-                                <Viewbox Width="12" Height="12" Margin="9,0,2,0" VerticalAlignment="Center">
-                                  <Canvas Width="24" Height="24">
-                                    <Path Data="M11 19A8 8 0 1 0 11 3A8 8 0 1 0 11 19ZM21 21L16.65 16.65"
-                                          Stroke="#64748B"
-                                          StrokeThickness="2.1"
-                                          StrokeLineCap="Round"
-                                          StrokeJoin="Round" />
-                                  </Canvas>
-                                </Viewbox>
-                              </TextBox.InnerLeftContent>
-                            </TextBox>
+                            <!-- Hierarchy Filter + Clear -->
+                            <Grid ColumnDefinitions="*,Auto" IsVisible="{Binding IsHierarchyTabActive}">
+                              <TextBox Grid.Column="0"
+                                       Text="{Binding HierarchySearchQuery}"
+                                       Watermark="Filter actors..."
+                                       FontSize="11.5"
+                                       MinHeight="28"
+                                       VerticalContentAlignment="Center"
+                                       Padding="6,4">
+                                <TextBox.InnerLeftContent>
+                                  <Viewbox Width="12" Height="12" Margin="9,0,2,0" VerticalAlignment="Center">
+                                    <Canvas Width="24" Height="24">
+                                      <Path Data="M11 19A8 8 0 1 0 11 3A8 8 0 1 0 11 19ZM21 21L16.65 16.65"
+                                            Stroke="#64748B"
+                                            StrokeThickness="2.1"
+                                            StrokeLineCap="Round"
+                                            StrokeJoin="Round" />
+                                    </Canvas>
+                                  </Viewbox>
+                                </TextBox.InnerLeftContent>
+                              </TextBox>
+                              <Button Grid.Column="1"
+                                      Classes="subtle"
+                                      Content="Clear"
+                                      ToolTip.Tip="Clear all scene parts"
+                                      Command="{Binding ClearScenePartsCommand}"
+                                      FontSize="10.5"
+                                      Padding="8,4"
+                                      Margin="6,0,0,0"
+                                      VerticalAlignment="Center" />
+                            </Grid>
+
+                            <!-- Materials Filter + Segmented All / None -->
+                            <Grid ColumnDefinitions="*,Auto" IsVisible="{Binding IsMaterialsTabActive}">
+                              <TextBox Grid.Column="0"
+                                       Text="{Binding MaterialSearchQuery}"
+                                       Watermark="Filter materials..."
+                                       FontSize="11.5"
+                                       MinHeight="28"
+                                       VerticalContentAlignment="Center"
+                                       Padding="6,4">
+                                <TextBox.InnerLeftContent>
+                                  <Viewbox Width="12" Height="12" Margin="9,0,2,0" VerticalAlignment="Center">
+                                    <Canvas Width="24" Height="24">
+                                      <Path Data="M11 19A8 8 0 1 0 11 3A8 8 0 1 0 11 19ZM21 21L16.65 16.65"
+                                            Stroke="#64748B"
+                                            StrokeThickness="2.1"
+                                            StrokeLineCap="Round"
+                                            StrokeJoin="Round" />
+                                    </Canvas>
+                                  </Viewbox>
+                                </TextBox.InnerLeftContent>
+                              </TextBox>
+                              <Border Grid.Column="1"
+                                      Background="#111826"
+                                      BorderBrush="#1E293B"
+                                      BorderThickness="1"
+                                      CornerRadius="5"
+                                      Padding="2"
+                                      Margin="6,0,0,0"
+                                      VerticalAlignment="Center">
+                                <StackPanel Orientation="Horizontal" Spacing="2">
+                                  <Button Classes="ghost"
+                                          Content="All"
+                                          ToolTip.Tip="Show all material slots"
+                                          Command="{Binding ShowAllSelectedMaterialsCommand}"
+                                          FontSize="10"
+                                          Padding="6,3" />
+                                  <Button Classes="ghost"
+                                          Content="None"
+                                          ToolTip.Tip="Hide all material slots"
+                                          Command="{Binding HideAllSelectedMaterialsCommand}"
+                                          FontSize="10"
+                                          Padding="6,3" />
+                                </StackPanel>
+                              </Border>
+                            </Grid>
                           </Grid>
                         </Border>
 
