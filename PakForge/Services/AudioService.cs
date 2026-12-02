@@ -439,25 +439,51 @@ public sealed class AudioService : IDisposable
         {
             using var ms = new MemoryStream(wavBytes, writable: false);
             using var reader = new WaveFileReader(ms);
-            var sampleProvider = reader.ToSampleProvider();
 
-            long totalSamples = reader.Length / Math.Max(1, reader.WaveFormat.BitsPerSample / 8);
+            int bits = reader.WaveFormat.BitsPerSample;
+            int bytesPerSample = Math.Max(1, bits / 8);
+            bool isFloat = reader.WaveFormat.Encoding == WaveFormatEncoding.IeeeFloat;
+            long totalSamples = reader.Length / bytesPerSample;
             if (totalSamples <= 0) return [];
 
             var peaks = new float[bucketCount];
-            long samplesPerBucket = Math.Max(1, totalSamples / bucketCount);
-            var buffer = new float[Math.Min(16384, Math.Max(1024, (int)Math.Min(samplesPerBucket, 16384)))];
-
+            var byteBuf = new byte[16384 * bytesPerSample];
             long sampleIndex = 0;
-            int read;
-            float globalMax = 0.001f;
+            float globalMax = 0.0001f;
+            int bytesRead;
 
-            while ((read = sampleProvider.Read(buffer, 0, buffer.Length)) > 0)
+            while ((bytesRead = reader.Read(byteBuf, 0, byteBuf.Length)) > 0)
             {
-                for (int i = 0; i < read; i++)
+                int sampleCount = bytesRead / bytesPerSample;
+                for (int i = 0; i < sampleCount; i++)
                 {
+                    int off = i * bytesPerSample;
+                    float abs;
+                    if (isFloat && bytesPerSample == 4)
+                    {
+                        abs = MathF.Abs(BitConverter.ToSingle(byteBuf, off));
+                    }
+                    else if (bytesPerSample == 2)
+                    {
+                        short s = BitConverter.ToInt16(byteBuf, off);
+                        abs = MathF.Abs(s / 32768f);
+                    }
+                    else if (bytesPerSample == 3)
+                    {
+                        int s24 = (byteBuf[off] | (byteBuf[off + 1] << 8) | ((sbyte)byteBuf[off + 2] << 16));
+                        abs = MathF.Abs(s24 / 8388608f);
+                    }
+                    else if (bytesPerSample == 4)
+                    {
+                        int s32 = BitConverter.ToInt32(byteBuf, off);
+                        abs = MathF.Abs(s32 / 2147483648f);
+                    }
+                    else
+                    {
+                        abs = MathF.Abs((byteBuf[off] - 128) / 128f);
+                    }
+
                     int bucket = (int)Math.Min(bucketCount - 1, (sampleIndex * bucketCount) / totalSamples);
-                    float abs = MathF.Abs(buffer[i]);
                     if (abs > peaks[bucket]) peaks[bucket] = abs;
                     if (abs > globalMax) globalMax = abs;
                     sampleIndex++;
