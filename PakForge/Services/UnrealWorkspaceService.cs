@@ -47,6 +47,7 @@ using CUE4Parse_Conversion.Options;
 using CUE4Parse_Conversion.Sounds;
 using CUE4Parse_Conversion.Textures;
 using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 using PakForge.Models;
 using SixLabors.ImageSharp;
 using SixLabors.ImageSharp.PixelFormats;
@@ -69,6 +70,11 @@ public sealed class UnrealWorkspaceService : IDisposable
 {
     private DefaultFileProvider? _provider;
     private readonly object _gate = new();
+    private Dictionary<uint, string> _wwiseEventHashLookup = [];
+    private Dictionary<string, string> _wemPathsById = new(StringComparer.OrdinalIgnoreCase);
+    private Dictionary<string, string> _bnkPathsByName = new(StringComparer.OrdinalIgnoreCase);
+    private Dictionary<string, string> _bnkPathsBySuffix = new(StringComparer.OrdinalIgnoreCase);
+    private Dictionary<string, string> _akBankUassetByName = new(StringComparer.OrdinalIgnoreCase);
     private static bool _nativeResolverRegistered;
 
     static UnrealWorkspaceService()
@@ -238,9 +244,43 @@ public sealed class UnrealWorkspaceService : IDisposable
         files.Sort((a, b) => StringComparer.OrdinalIgnoreCase.Compare(a.Path, b.Path));
         var rootFolder = BuildFolderTree(files);
 
+        var eventHashes = WwiseEventResolver.BuildEventHashLookup(files.Select(f => f.Path));
+        var wemMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var bnkMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var bnkSuffixMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var akBankMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var f in files)
+        {
+            if (f.Extension.Equals(".wem", StringComparison.OrdinalIgnoreCase))
+            {
+                var id = Path.GetFileNameWithoutExtension(f.Name);
+                wemMap.TryAdd(id, f.Path);
+            }
+            else if (f.Extension.Equals(".bnk", StringComparison.OrdinalIgnoreCase))
+            {
+                bnkMap.TryAdd(f.Name, f.Path);
+                bnkMap.TryAdd(Path.GetFileNameWithoutExtension(f.Name), f.Path);
+                // Store normalized path suffix (e.g. "WwiseAudio/Cooked/en/KLR_42_Dialog.bnk")
+                var idx = f.Path.IndexOf("WwiseAudio/", StringComparison.OrdinalIgnoreCase);
+                if (idx >= 0)
+                    bnkSuffixMap.TryAdd(f.Path[idx..], f.Path);
+            }
+            else if (f.Extension.Equals(".uasset", StringComparison.OrdinalIgnoreCase) &&
+                     (f.DirectoryPath.Contains("SoundBanks", StringComparison.OrdinalIgnoreCase) ||
+                      f.DirectoryPath.Contains("WwiseAudio", StringComparison.OrdinalIgnoreCase)))
+            {
+                akBankMap.TryAdd(Path.GetFileNameWithoutExtension(f.Name), f.Path);
+            }
+        }
+
         lock (_gate)
         {
             _provider = provider;
+            _wwiseEventHashLookup = eventHashes;
+            _wemPathsById = wemMap;
+            _bnkPathsByName = bnkMap;
+            _bnkPathsBySuffix = bnkSuffixMap;
+            _akBankUassetByName = akBankMap;
         }
 
         logs.Add($"Indexed {files.Count:N0} virtual files across {archiveSet.Count} container(s).");
@@ -399,7 +439,7 @@ public sealed class UnrealWorkspaceService : IDisposable
 
         if (IsAudioBankExtension(ext))
         {
-            return InspectAudioBank(item, rawBytes, hexPreview);
+            return InspectAudioBank(provider, item, rawBytes, hexPreview);
         }
 
         if (IsStandaloneAudioExtension(ext))
@@ -557,7 +597,7 @@ public sealed class UnrealWorkspaceService : IDisposable
         };
     }
 
-    private static AssetInspectionResult InspectAudioBank(VirtualFileItem item, byte[] rawBytes, string hexPreview)
+    private AssetInspectionResult InspectAudioBank(DefaultFileProvider provider, VirtualFileItem item, byte[] rawBytes, string hexPreview)
     {
         var ext = item.Extension.ToLowerInvariant();
         var tracks = new List<AudioTrackEntry>();
@@ -567,6 +607,36 @@ public sealed class UnrealWorkspaceService : IDisposable
         try
         {
             tracks = AudioService.ExtractWwiseBankTracks(rawBytes, ext);
+
+            // Build combined FNV-1 event name lookup (workspace + matching AkAudioBank .uasset IncludedEventNames)
+            var bankBaseName = Path.GetFileNameWithoutExtension(item.Name);
+            var eventHashLookup = BuildCombinedBankEventLookup(provider, bankBaseName, extraEventNames: null);
+
+            var mediaToEvent = ext == ".bnk"
+                ? WwiseEventResolver.MapBankMediaToEvents(rawBytes, eventHashLookup)
+                : new Dictionary<uint, string>();
+
+            // If this is a localized media-only .bnk (e.g. Cooked/en/KLR_42_Dialog.bnk) with no HIRC,
+            // also check the non-localized sibling .bnk one directory up (e.g. Cooked/KLR_42_Dialog.bnk)
+            if (ext == ".bnk" && mediaToEvent.Count == 0 && tracks.Count > 0)
+            {
+                var parentBnk = FindNonLocalizedSiblingBank(item.Path);
+                if (parentBnk != null && provider.TrySaveAsset(parentBnk, out var parentBytes) && parentBytes is { Length: > 16 })
+                    mediaToEvent = WwiseEventResolver.MapBankMediaToEvents(parentBytes, eventHashLookup);
+            }
+
+            foreach (var t in tracks)
+            {
+                if (uint.TryParse(t.Id, out var mediaId) && mediaToEvent.TryGetValue(mediaId, out var evName))
+                {
+                    t.EventName = evName;
+                    t.Category = WwiseEventResolver.ClassifyCategory(evName, item.Path);
+                }
+                else
+                {
+                    t.Category = WwiseEventResolver.ClassifyCategory(bankBaseName, item.Path);
+                }
+            }
 
             if (tracks.Count > 0)
             {
@@ -581,7 +651,8 @@ public sealed class UnrealWorkspaceService : IDisposable
                 Container = item.ArchiveName,
                 FileSize = VirtualFileItem.FormatBytes(rawBytes.Length),
                 EmbeddedTracks = tracks.Count,
-                TrackIds = tracks.Select(t => t.Id).ToList()
+                ResolvedEvents = tracks.Count(t => t.HasEventName && !t.EventName!.StartsWith("Event_", StringComparison.Ordinal)),
+                Tracks = tracks.Select(t => new { t.Id, t.EventName, t.Category, Size = t.SizeFormatted }).ToList()
             }, Formatting.Indented);
         }
         catch (Exception ex)
@@ -614,9 +685,10 @@ public sealed class UnrealWorkspaceService : IDisposable
         };
     }
 
-    private static AudioPreviewData? TryDecodePackageAudio(IReadOnlyList<UObject> exports, string assetName, out string? warning)
+    private AudioPreviewData? TryDecodePackageAudio(DefaultFileProvider provider, IReadOnlyList<UObject> exports, string assetPath, string? serializedJson, out string? warning)
     {
         warning = null;
+        var assetName = Path.GetFileNameWithoutExtension(assetPath);
 
         // 1. Standard UE4/UE5 USoundWave
         var soundWave = exports.OfType<USoundWave>().FirstOrDefault();
@@ -634,6 +706,7 @@ public sealed class UnrealWorkspaceService : IDisposable
                         Name = $"{soundWave.Name}.{fmt.ToLowerInvariant()}",
                         SourceFormat = fmt,
                         RawBytes = data,
+                        Category = WwiseEventResolver.ClassifyCategory(soundWave.Name, assetPath),
                         IsActive = true
                     };
                     AudioService.EnsureDecoded(track);
@@ -668,6 +741,7 @@ public sealed class UnrealWorkspaceService : IDisposable
                         Name = $"{akMedia.Name}.wem",
                         SourceFormat = "WEM",
                         RawBytes = wemBytes,
+                        Category = WwiseEventResolver.ClassifyCategory(assetName, assetPath),
                         IsActive = true
                     };
                     AudioService.EnsureDecoded(track);
@@ -686,7 +760,387 @@ public sealed class UnrealWorkspaceService : IDisposable
             }
         }
 
+        // 3. UE4/UE5 Wwise AkAudioBank (.uasset) -> read IncludedEventNames + PackagedFile .bnk
+        bool isAkBank = exports.Any(e => e.ExportType.Contains("AkAudioBank", StringComparison.OrdinalIgnoreCase));
+        if (isAkBank && !string.IsNullOrEmpty(serializedJson))
+        {
+            var resolvedBank = TryResolveAkAudioBankAsset(provider, assetName, assetPath, serializedJson);
+            if (resolvedBank != null)
+                return resolvedBank;
+        }
+
+        // 4. UE4/UE5 Wwise AkAudioEvent (.uasset) -> resolve linked .wem / .bnk media streams
+        bool isAkEvent = exports.Any(e => e.ExportType.Contains("AkAudioEvent", StringComparison.OrdinalIgnoreCase));
+        if (isAkEvent && !string.IsNullOrEmpty(serializedJson))
+        {
+            var resolved = TryResolveAkAudioEventStreams(provider, assetName, assetPath, serializedJson);
+            if (resolved != null)
+                return resolved;
+        }
+
         return null;
+    }
+
+    private Dictionary<uint, string> BuildCombinedBankEventLookup(DefaultFileProvider provider, string bankBaseName, IEnumerable<string>? extraEventNames)
+    {
+        Dictionary<uint, string> baseLookup;
+        string? companionUasset = null;
+        lock (_gate)
+        {
+            baseLookup = _wwiseEventHashLookup;
+            _akBankUassetByName.TryGetValue(bankBaseName, out companionUasset);
+        }
+
+        var combined = new Dictionary<uint, string>(baseLookup);
+
+        if (extraEventNames != null)
+        {
+            foreach (var name in extraEventNames)
+            {
+                if (!string.IsNullOrWhiteSpace(name))
+                    combined[WwiseEventResolver.ComputeFnv1Hash(name)] = name;
+            }
+        }
+        else if (!string.IsNullOrEmpty(companionUasset))
+        {
+            try
+            {
+                var pkg = provider.LoadPackage(companionUasset);
+                var json = JsonConvert.SerializeObject(pkg.GetExports());
+                var root = JToken.Parse(json);
+                var names = new List<string>();
+                CollectIncludedEventNames(root, names);
+                foreach (var name in names)
+                    combined[WwiseEventResolver.ComputeFnv1Hash(name)] = name;
+            }
+            catch
+            {
+                // Non-fatal: fall back to workspace hash map
+            }
+        }
+
+        return combined;
+    }
+
+    private string? FindNonLocalizedSiblingBank(string localizedBnkPath)
+    {
+        var norm = localizedBnkPath.Replace('\\', '/');
+        var fileName = Path.GetFileName(norm);
+        var dir = Path.GetDirectoryName(norm)?.Replace('\\', '/') ?? string.Empty;
+        var parentDir = Path.GetDirectoryName(dir)?.Replace('\\', '/') ?? string.Empty;
+        if (string.IsNullOrEmpty(parentDir)) return null;
+
+        var candidate = $"{parentDir}/{fileName}";
+        lock (_gate)
+        {
+            if (_bnkPathsBySuffix.TryGetValue(candidate, out var full)) return full;
+            var idx = candidate.IndexOf("WwiseAudio/", StringComparison.OrdinalIgnoreCase);
+            if (idx >= 0 && _bnkPathsBySuffix.TryGetValue(candidate[idx..], out full)) return full;
+        }
+        return null;
+    }
+
+    private AudioPreviewData? TryResolveAkAudioBankAsset(DefaultFileProvider provider, string bankName, string assetPath, string serializedJson)
+    {
+        try
+        {
+            var root = JToken.Parse(serializedJson);
+            var includedEvents = new List<string>();
+            var bankPaths = new List<string>();
+            CollectIncludedEventNames(root, includedEvents);
+            CollectBankPackagedPaths(root, bankPaths);
+
+            if (bankPaths.Count == 0)
+                bankPaths.Add($"{bankName}.bnk");
+
+            var eventHashLookup = BuildCombinedBankEventLookup(provider, bankName, includedEvents);
+
+            // Prefer SFX / English / largest bank among language variants
+            Dictionary<string, string> bnkSuffixMap;
+            Dictionary<string, string> bnkNameMap;
+            lock (_gate)
+            {
+                bnkSuffixMap = _bnkPathsBySuffix;
+                bnkNameMap = _bnkPathsByName;
+            }
+
+            var resolvedBnkPaths = new List<string>();
+            foreach (var rawPath in bankPaths)
+            {
+                var norm = rawPath.Replace('\\', '/');
+                if (bnkSuffixMap.TryGetValue(norm, out var full) ||
+                    bnkNameMap.TryGetValue(Path.GetFileName(norm), out full))
+                {
+                    if (!resolvedBnkPaths.Contains(full, StringComparer.OrdinalIgnoreCase))
+                        resolvedBnkPaths.Add(full);
+                }
+            }
+
+            if (resolvedBnkPaths.Count == 0)
+                return null;
+
+            // Prioritize "en/" or non-localized SFX bank first
+            resolvedBnkPaths.Sort((a, b) =>
+            {
+                int Score(string p) =>
+                    p.Contains("/en/", StringComparison.OrdinalIgnoreCase) ? 0 :
+                    !p.Contains("/Cooked/", StringComparison.OrdinalIgnoreCase) || p.Count(c => c == '/') <= 3 ? 1 : 2;
+                return Score(a).CompareTo(Score(b));
+            });
+
+            var tracks = new List<AudioTrackEntry>();
+            var mediaToEvent = new Dictionary<uint, string>();
+
+            // Collect HIRC event map from all linked .bnk variants (usually in the base or first bank)
+            foreach (var bnkPath in resolvedBnkPaths)
+            {
+                if (!provider.TrySaveAsset(bnkPath, out var bytes) || bytes is not { Length: > 16 })
+                    continue;
+
+                var hircMap = WwiseEventResolver.MapBankMediaToEvents(bytes, eventHashLookup);
+                foreach (var kvp in hircMap)
+                    mediaToEvent.TryAdd(kvp.Key, kvp.Value);
+
+                if (tracks.Count == 0)
+                {
+                    var extracted = AudioService.ExtractWwiseBankTracks(bytes, ".bnk");
+                    if (extracted.Count > 0)
+                        tracks = extracted;
+                }
+            }
+
+            if (tracks.Count == 0)
+                return null;
+
+            foreach (var t in tracks)
+            {
+                if (uint.TryParse(t.Id, out var mediaId) && mediaToEvent.TryGetValue(mediaId, out var evName))
+                {
+                    t.EventName = evName;
+                    t.Category = WwiseEventResolver.ClassifyCategory(evName, assetPath);
+                }
+                else
+                {
+                    t.Category = WwiseEventResolver.ClassifyCategory(bankName, assetPath);
+                }
+            }
+
+            tracks[0].IsActive = true;
+            AudioService.EnsureDecoded(tracks[0]);
+
+            return new AudioPreviewData
+            {
+                Title = bankName,
+                ContainerKind = $"Wwise AkAudioBank ({tracks.Count} tracks)",
+                Tracks = tracks
+            };
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static void CollectIncludedEventNames(JToken token, List<string> names)
+    {
+        switch (token)
+        {
+            case JObject obj:
+                foreach (var prop in obj.Properties())
+                {
+                    if (prop.Name.Equals("IncludedEventNames", StringComparison.OrdinalIgnoreCase) && prop.Value is JArray arr)
+                    {
+                        foreach (var item in arr)
+                        {
+                            var s = item.Value<string>();
+                            if (!string.IsNullOrWhiteSpace(s))
+                                names.Add(s);
+                        }
+                    }
+                    else
+                    {
+                        CollectIncludedEventNames(prop.Value, names);
+                    }
+                }
+                break;
+            case JArray arr:
+                foreach (var child in arr)
+                    CollectIncludedEventNames(child, names);
+                break;
+        }
+    }
+
+    private static void CollectBankPackagedPaths(JToken token, List<string> paths)
+    {
+        switch (token)
+        {
+            case JObject obj:
+                foreach (var prop in obj.Properties())
+                {
+                    if (prop.Name.Equals("PathName", StringComparison.OrdinalIgnoreCase) && prop.Value.Type == JTokenType.String)
+                    {
+                        var s = prop.Value.Value<string>();
+                        if (!string.IsNullOrWhiteSpace(s) && s.EndsWith(".bnk", StringComparison.OrdinalIgnoreCase))
+                            paths.Add(s);
+                    }
+                    else
+                    {
+                        CollectBankPackagedPaths(prop.Value, paths);
+                    }
+                }
+                break;
+            case JArray arr:
+                foreach (var child in arr)
+                    CollectBankPackagedPaths(child, paths);
+                break;
+        }
+    }
+
+    private AudioPreviewData? TryResolveAkAudioEventStreams(DefaultFileProvider provider, string eventName, string assetPath, string serializedJson)
+    {
+        try
+        {
+            var root = JToken.Parse(serializedJson);
+            var mediaIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var bankHints = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            CollectWwiseRefsFromJson(root, mediaIds, bankHints);
+            if (mediaIds.Count == 0 && bankHints.Count == 0)
+                return null;
+
+            Dictionary<string, string> wemMap;
+            Dictionary<string, string> bnkMap;
+            lock (_gate)
+            {
+                wemMap = _wemPathsById;
+                bnkMap = _bnkPathsByName;
+            }
+
+            var tracks = new List<AudioTrackEntry>();
+            var addedIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var category = WwiseEventResolver.ClassifyCategory(eventName, assetPath);
+
+            // A) Resolve loose .wem files directly from mounted archives
+            foreach (var id in mediaIds)
+            {
+                if (wemMap.TryGetValue(id, out var wemPath) &&
+                    provider.TrySaveAsset(wemPath, out var wemBytes) &&
+                    wemBytes != null && wemBytes.Length > 0 &&
+                    addedIds.Add(id))
+                {
+                    tracks.Add(new AudioTrackEntry
+                    {
+                        Id = id,
+                        Name = $"{id}.wem",
+                        SourceFormat = "WEM",
+                        RawBytes = wemBytes,
+                        EventName = eventName,
+                        Category = category
+                    });
+                }
+            }
+
+            // B) Resolve any remaining tracks from referenced .bnk SoundBanks
+            foreach (var hint in bankHints)
+            {
+                var bankName = Path.GetFileName(hint.Replace('\\', '/'));
+                if (!bnkMap.TryGetValue(bankName, out var bnkPath) &&
+                    !bnkMap.TryGetValue(Path.GetFileNameWithoutExtension(bankName), out bnkPath))
+                    continue;
+
+                if (!provider.TrySaveAsset(bnkPath, out var bnkBytes) || bnkBytes == null || bnkBytes.Length == 0)
+                    continue;
+
+                var bankTracks = AudioService.ExtractWwiseBankTracks(bnkBytes, ".bnk");
+                var singleEventHash = new Dictionary<uint, string>
+                {
+                    [WwiseEventResolver.ComputeFnv1Hash(eventName)] = eventName
+                };
+                var hircMap = WwiseEventResolver.MapBankMediaToEvents(bnkBytes, singleEventHash);
+                var matchedByEvent = new HashSet<string>(
+                    hircMap.Where(kv => string.Equals(kv.Value, eventName, StringComparison.OrdinalIgnoreCase))
+                           .Select(kv => kv.Key.ToString()),
+                    StringComparer.OrdinalIgnoreCase);
+
+                foreach (var bt in bankTracks)
+                {
+                    bool include = mediaIds.Count > 0
+                        ? mediaIds.Contains(bt.Id)
+                        : (matchedByEvent.Count > 0 ? matchedByEvent.Contains(bt.Id) : true);
+
+                    if (include && addedIds.Add(bt.Id))
+                    {
+                        bt.EventName = eventName;
+                        bt.Category = category;
+                        tracks.Add(bt);
+                    }
+                }
+            }
+
+            if (tracks.Count == 0)
+                return null;
+
+            tracks[0].IsActive = true;
+            AudioService.EnsureDecoded(tracks[0]);
+
+            return new AudioPreviewData
+            {
+                Title = eventName,
+                ContainerKind = $"Wwise AkAudioEvent ({category})",
+                Tracks = tracks
+            };
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static void CollectWwiseRefsFromJson(JToken token, HashSet<string> mediaIds, HashSet<string> bankHints)
+    {
+        switch (token)
+        {
+            case JObject obj:
+                foreach (var prop in obj.Properties())
+                {
+                    var name = prop.Name;
+                    if ((name.Equals("MediaId", StringComparison.OrdinalIgnoreCase) ||
+                         name.Equals("ShortId", StringComparison.OrdinalIgnoreCase) ||
+                         name.Equals("Id", StringComparison.OrdinalIgnoreCase)) &&
+                        prop.Value.Type == JTokenType.Integer)
+                    {
+                        var val = prop.Value.Value<long>();
+                        if (val > 0) mediaIds.Add(val.ToString());
+                    }
+                    else if (prop.Value.Type == JTokenType.String)
+                    {
+                        var s = prop.Value.Value<string>() ?? string.Empty;
+                        if (s.EndsWith(".wem", StringComparison.OrdinalIgnoreCase))
+                        {
+                            var id = Path.GetFileNameWithoutExtension(s.Replace('\\', '/'));
+                            if (!string.IsNullOrEmpty(id)) mediaIds.Add(id);
+                        }
+                        else if (s.EndsWith(".bnk", StringComparison.OrdinalIgnoreCase))
+                        {
+                            bankHints.Add(s);
+                        }
+                        else if (name.Equals("SoundBankPathName", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(s))
+                        {
+                            bankHints.Add(s);
+                        }
+                    }
+                    else
+                    {
+                        CollectWwiseRefsFromJson(prop.Value, mediaIds, bankHints);
+                    }
+                }
+                break;
+
+            case JArray arr:
+                foreach (var child in arr)
+                    CollectWwiseRefsFromJson(child, mediaIds, bankHints);
+                break;
+        }
     }
 
     private static byte[] ExtractAkMediaBytes(UAkMediaAssetData akMedia)
@@ -917,8 +1371,8 @@ public sealed class UnrealWorkspaceService : IDisposable
                     warning = string.IsNullOrEmpty(warning) ? animWarning : $"{warning} | {animWarning}";
             }
 
-            // Check for SoundWave or Wwise AkMediaAssetData
-            audioPreview = TryDecodePackageAudio(exports, Path.GetFileNameWithoutExtension(item.Name), out var audioWarning);
+            // Check for SoundWave, Wwise AkMediaAssetData, or AkAudioEvent (resolving linked .wem/.bnk streams)
+            audioPreview = TryDecodePackageAudio(provider, exports, item.Path, jsonText, out var audioWarning);
             if (!string.IsNullOrEmpty(audioWarning))
                 warning = string.IsNullOrEmpty(warning) ? audioWarning : $"{warning} | {audioWarning}";
 
@@ -2782,14 +3236,18 @@ public sealed class UnrealWorkspaceService : IDisposable
         return written.Count > 0;
     }
 
-    private static bool ExportItemAudio(DefaultFileProvider provider, VirtualFileItem item, string ext, string targetBase, ExportSettings settings)
+    private bool ExportItemAudio(DefaultFileProvider provider, VirtualFileItem item, string ext, string targetBase, ExportSettings settings)
     {
         bool asWav = settings.AudioFormat.Equals("WAV", StringComparison.OrdinalIgnoreCase);
 
         if (ext == ".uasset")
         {
             var pkg = provider.LoadPackage(item.Path);
-            var audio = TryDecodePackageAudio(pkg.GetExports().ToList(), Path.GetFileNameWithoutExtension(item.Name), out _);
+            var exports = pkg.GetExports().ToList();
+            var json = exports.Any(e => e.ExportType.Contains("AkAudioEvent", StringComparison.OrdinalIgnoreCase))
+                ? JsonConvert.SerializeObject(exports)
+                : null;
+            var audio = TryDecodePackageAudio(provider, exports, item.Path, json, out _);
             var track = audio?.Tracks.FirstOrDefault();
             if (track == null) return false;
             return WriteAudioTrack(track, targetBase, asWav);

@@ -1805,7 +1805,7 @@
                       <Border Grid.Row="0" Background="#0E1420" BorderBrush="#1C2433" BorderThickness="0,0,0,1" Padding="12,6">
                         <Grid ColumnDefinitions="Auto,*,Auto">
                           <TextBlock Grid.Column="0" Text="BANK TRACKS" FontSize="10" FontWeight="Bold" LetterSpacing="0.8" Foreground="#64748B" VerticalAlignment="Center" Margin="0,0,12,0" />
-                          <TextBox Grid.Column="1" Text="{Binding AudioTrackSearchQuery}" Watermark="Filter tracks by ID..." FontSize="11.5" Padding="8,4" VerticalContentAlignment="Center" />
+                          <TextBox Grid.Column="1" Text="{Binding AudioTrackSearchQuery}" Watermark="Filter tracks by ID, event, or category (VO, AMB, MUS)..." FontSize="11.5" Padding="8,4" VerticalContentAlignment="Center" />
                           <TextBlock Grid.Column="2" Text="{Binding AudioTracks.Count, StringFormat='{}{0:N0} tracks'}" FontSize="11" Foreground="#64748B" VerticalAlignment="Center" Margin="10,0,0,0" />
                         </Grid>
                       </Border>
@@ -1819,13 +1819,22 @@
                                SelectionChanged="OnAudioBankTrackSelected">
                         <ListBox.ItemTemplate>
                           <DataTemplate DataType="models:AudioTrackEntry">
-                            <Grid ColumnDefinitions="Auto,*,Auto,Auto" Margin="4,2">
-                              <Border Grid.Column="0" Background="#3D1229" CornerRadius="3" Padding="5,1" Margin="0,0,8,0" VerticalAlignment="Center">
+                            <Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto" Margin="4,2">
+                              <Border Grid.Column="0" Background="#3D1229" CornerRadius="3" Padding="5,1" Margin="0,0,6,0" VerticalAlignment="Center">
                                 <TextBlock Text="{Binding FormatBadge}" FontSize="9.5" FontWeight="Bold" Foreground="#F472B6" />
                               </Border>
-                              <TextBlock Grid.Column="1" Text="{Binding Name}" FontFamily="Cascadia Mono, Consolas, monospace" FontSize="11.5" Foreground="#E2E8F0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                              <TextBlock Grid.Column="2" Text="{Binding SizeFormatted}" FontSize="11" Foreground="#64748B" VerticalAlignment="Center" Margin="12,0" />
-                              <TextBlock Grid.Column="3" Text="▶" FontSize="11" Foreground="#38BDF8" IsVisible="{Binding IsActive}" VerticalAlignment="Center" />
+                              <Border Grid.Column="1"
+                                      IsVisible="{Binding HasCategory}"
+                                      Background="{Binding CategoryBackground}"
+                                      CornerRadius="3"
+                                      Padding="5,1"
+                                      Margin="0,0,8,0"
+                                      VerticalAlignment="Center">
+                                <TextBlock Text="{Binding Category}" FontSize="9.5" FontWeight="Bold" Foreground="{Binding CategoryForeground}" />
+                              </Border>
+                              <TextBlock Grid.Column="2" Text="{Binding DisplayTitle}" FontFamily="Cascadia Mono, Consolas, monospace" FontSize="11.5" Foreground="#E2E8F0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                              <TextBlock Grid.Column="3" Text="{Binding SizeFormatted}" FontSize="11" Foreground="#64748B" VerticalAlignment="Center" Margin="12,0" />
+                              <TextBlock Grid.Column="4" Text="▶" FontSize="11" Foreground="#38BDF8" IsVisible="{Binding IsActive}" VerticalAlignment="Center" />
                             </Grid>
                           </DataTemplate>
                         </ListBox.ItemTemplate>

@@ -248,4 +248,77 @@ public sealed class ModelsTests
         Assert.Equal("2002", extracted[1].Id);
         Assert.Equal(t2, extracted[1].RawBytes);
     }
+
+    [Fact]
+    public void WwiseEventResolver_ResolvesFnv1HircAndCategories()
+    {
+        // Standard Wwise FNV-1 hash is case-insensitive
+        uint h1 = WwiseEventResolver.ComputeFnv1Hash("AudioEvent_VO_Killer_Laugh");
+        uint h2 = WwiseEventResolver.ComputeFnv1Hash("audioevent_vo_killer_laugh");
+        Assert.Equal(h1, h2);
+        Assert.NotEqual(0u, h1);
+
+        Assert.Equal("VO", WwiseEventResolver.ClassifyCategory("AudioEvent_VO_Killer_Laugh"));
+        Assert.Equal("AMB", WwiseEventResolver.ClassifyCategory("AMB_Forest_Wind_Loop"));
+        Assert.Equal("MUS", WwiseEventResolver.ClassifyCategory("AudioEvent_Chase_Music_Layer1"));
+        Assert.Equal("UI", WwiseEventResolver.ClassifyCategory("AudioEvent_UI_Button_Click"));
+        Assert.Equal("SFX", WwiseEventResolver.ClassifyCategory("AudioEvent_Generator_Explode"));
+
+        var lookup = WwiseEventResolver.BuildEventHashLookup(
+        [
+            "DeadByDaylight/Content/WwiseAudio/Events/AudioEvent_VO_Killer_Laugh.uasset"
+        ]);
+        Assert.True(lookup.TryGetValue(h1, out var resolvedName));
+        Assert.Equal("AudioEvent_VO_Killer_Laugh", resolvedName);
+
+        // Build a minimal HIRC chunk: Event(h1) -> Action(500) -> Sound(600, sourceId=21602706)
+        using var ms = new System.IO.MemoryStream();
+        using (var bw = new System.IO.BinaryWriter(ms))
+        {
+            bw.Write(System.Text.Encoding.ASCII.GetBytes("BKHD"));
+            bw.Write((uint)8);
+            bw.Write((uint)140); // version
+            bw.Write((uint)1);   // bankId
+
+            using var hircPayload = new System.IO.MemoryStream();
+            using (var hbw = new System.IO.BinaryWriter(hircPayload))
+            {
+                hbw.Write((uint)3); // 3 HIRC objects
+
+                // 1) Sound (type=2, id=600, pluginId=0, streamType=0, sourceId=21602706, size=100, bits=0)
+                hbw.Write((byte)2);
+                hbw.Write((uint)18); // 4(id)+4(plugin)+1(stream)+4(src)+4(size)+1(bits)
+                hbw.Write((uint)600);
+                hbw.Write((uint)0);
+                hbw.Write((byte)0);
+                hbw.Write((uint)21602706);
+                hbw.Write((uint)100);
+                hbw.Write((byte)0);
+
+                // 2) Action (type=3, id=500, scope=3, actionType=4(Play), targetId=600)
+                hbw.Write((byte)3);
+                hbw.Write((uint)10); // 4(id)+1(scope)+1(type)+4(target)
+                hbw.Write((uint)500);
+                hbw.Write((byte)3);
+                hbw.Write((byte)4);
+                hbw.Write((uint)600);
+
+                // 3) Event (type=4, id=h1, count=1 (varuint), actionId=500)
+                hbw.Write((byte)4);
+                hbw.Write((uint)9); // 4(id)+1(varuint count)+4(actionId)
+                hbw.Write(h1);
+                hbw.Write((byte)1);
+                hbw.Write((uint)500);
+            }
+
+            var hircBytes = hircPayload.ToArray();
+            bw.Write(System.Text.Encoding.ASCII.GetBytes("HIRC"));
+            bw.Write((uint)hircBytes.Length);
+            bw.Write(hircBytes);
+        }
+
+        var map = WwiseEventResolver.MapBankMediaToEvents(ms.ToArray(), lookup);
+        Assert.True(map.TryGetValue(21602706u, out var ev));
+        Assert.Equal("AudioEvent_VO_Killer_Laugh", ev);
+    }
 }

@@ -2786,7 +2786,11 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         var q = AudioTrackSearchQuery?.Trim() ?? string.Empty;
         foreach (var t in AudioTracks)
         {
-            if (string.IsNullOrEmpty(q) || t.Name.Contains(q, StringComparison.OrdinalIgnoreCase) || t.Id.Contains(q, StringComparison.OrdinalIgnoreCase))
+            if (string.IsNullOrEmpty(q)
+                || t.Name.Contains(q, StringComparison.OrdinalIgnoreCase)
+                || t.Id.Contains(q, StringComparison.OrdinalIgnoreCase)
+                || (t.EventName != null && t.EventName.Contains(q, StringComparison.OrdinalIgnoreCase))
+                || (t.Category != null && t.Category.Equals(q, StringComparison.OrdinalIgnoreCase)))
                 FilteredAudioTracks.Add(t);
         }
     }
@@ -2813,7 +2817,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             t.IsActive = ReferenceEquals(t, track);
 
         SelectedAudioTrack = track;
-        AudioTitle = IsAudioBank ? $"{_currentAudioData?.Title}  —  {track.Name}" : track.Name;
+        AudioTitle = IsAudioBank ? $"{_currentAudioData?.Title}  —  {track.DisplayTitle}" : track.DisplayTitle;
         AudioFormatBadge = track.FormatBadge;
         AudioDecodeError = track.DecodeError;
 
@@ -2958,15 +2962,18 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
                     var t = tracks[i];
                     try
                     {
+                        var safeName = t.HasEventName && !t.EventName!.StartsWith("Event_", StringComparison.Ordinal)
+                            ? $"{t.Id}_{t.EventName}"
+                            : t.Id;
                         if (asWav && AudioService.EnsureDecoded(t) && t.WavBytes != null)
                         {
-                            File.WriteAllBytes(Path.Combine(outDir, $"{t.Id}.wav"), t.WavBytes);
+                            File.WriteAllBytes(Path.Combine(outDir, $"{safeName}.wav"), t.WavBytes);
                             ok++;
                         }
                         else
                         {
                             var ext = "." + t.SourceFormat.TrimStart('.').ToLowerInvariant();
-                            File.WriteAllBytes(Path.Combine(outDir, $"{t.Id}{ext}"), t.RawBytes);
+                            File.WriteAllBytes(Path.Combine(outDir, $"{safeName}{ext}"), t.RawBytes);
                             ok++;
                         }
                     }
