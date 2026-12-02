@@ -100,7 +100,22 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     public IReadOnlyList<string> MountModes { get; } = ["All", "New + Mod", "New", "Modified", "Removed"];
 
     public bool HasSelectedProfile => SelectedProfile != null;
-    partial void OnSelectedProfileChanged(GameProfile? value) => OnPropertyChanged(nameof(HasSelectedProfile));
+    partial void OnSelectedProfileChanged(GameProfile? value)
+    {
+        OnPropertyChanged(nameof(HasSelectedProfile));
+        RefreshFavoritesFromProfile();
+    }
+
+    // Profile Favorites (pinned folders & files)
+    public ObservableCollection<FavoriteDisplayItem> Favorites { get; } = [];
+    [ObservableProperty] private bool _isFavoritesExpanded = true;
+    public bool HasFavorites => Favorites.Count > 0;
+    public string FavoritesHeaderCount => Favorites.Count.ToString();
+    public string FavoritesChevron => IsFavoritesExpanded ? "▾" : "▸";
+    partial void OnIsFavoritesExpandedChanged(bool value) => OnPropertyChanged(nameof(FavoritesChevron));
+
+    [RelayCommand]
+    private void ToggleFavoritesSection() => IsFavoritesExpanded = !IsFavoritesExpanded;
 
     // Settings
     [ObservableProperty] private bool _autoSaveSnapshotOnMount;
@@ -546,6 +561,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             WorkspaceStats = $"{summary.MountedArchiveCount} mounted ({summary.UnloadedArchiveCount} locked) | {summary.TotalFiles:N0} files";
             StatusText = $"Loaded '{SelectedProfile.Name}' — {summary.TotalFiles:N0} files ready.";
             ClearActiveSnapshot();
+            RefreshFavoritesFromProfile();
 
             if (AutoSaveSnapshotOnMount && _allFiles.Count > 0)
             {
@@ -736,6 +752,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         _suppressFilterRefresh = true;
         try
         {
+            SyncFavoriteFlagsOnTree(nextRoot);
             RootFolders.Clear();
             RootFolders.Add(nextRoot);
 
@@ -1597,8 +1614,9 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         ShowExplorerPanel = true;
         ShowAssetListPanel = true;
 
-        // Exit global search so sibling files in the target folder are listed
+        // Exit global/content search so sibling files in the target folder are listed
         SearchGlobally = false;
+        SearchInContent = false;
         SearchQuery = string.Empty;
         SelectedExtensionFilter = "All Types";
 
@@ -1610,6 +1628,291 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
         RevealInExplorerRequested?.Invoke(current, matchInFolder ?? targetItem);
         StatusText = $"Navigated to folder: {(string.IsNullOrEmpty(current.FullPath) ? "All Files" : current.FullPath)}";
+    }
+
+    // ── Profile Favorites (Folders & Files) ──
+
+    public static string NormalizeFavoritePath(string? path)
+        => string.IsNullOrWhiteSpace(path) ? string.Empty : path.Replace('\\', '/').Trim('/');
+
+    public void RefreshFavoritesFromProfile()
+    {
+        Favorites.Clear();
+        if (SelectedProfile != null)
+        {
+            foreach (var entry in SelectedProfile.Favorites)
+            {
+                var norm = NormalizeFavoritePath(entry.Path);
+                if (string.IsNullOrEmpty(norm)) continue;
+                Favorites.Add(new FavoriteDisplayItem
+                {
+                    Path = norm,
+                    IsFolder = entry.IsFolder,
+                    Alias = entry.Alias ?? string.Empty
+                });
+            }
+        }
+
+        OnPropertyChanged(nameof(HasFavorites));
+        OnPropertyChanged(nameof(FavoritesHeaderCount));
+        RefreshFavoritesAvailability();
+        SyncFavoriteFlags();
+    }
+
+    private void RefreshFavoritesAvailability()
+    {
+        if (Favorites.Count == 0) return;
+
+        if (_allFiles.Count == 0)
+        {
+            foreach (var fav in Favorites)
+                fav.IsAvailable = true;
+            return;
+        }
+
+        var fileSet = new HashSet<string>(_allFiles.Select(f => NormalizeFavoritePath(f.Path)), StringComparer.OrdinalIgnoreCase);
+        var root = _fullRootFolder ?? RootFolders.FirstOrDefault();
+
+        foreach (var fav in Favorites)
+        {
+            fav.IsAvailable = fav.IsFolder
+                ? root != null && FindFolderByPath(root, fav.Path) != null
+                : fileSet.Contains(fav.Path);
+        }
+    }
+
+    private void SyncFavoriteFlags()
+    {
+        var favFolders = new HashSet<string>(
+            Favorites.Where(f => f.IsFolder).Select(f => f.Path),
+            StringComparer.OrdinalIgnoreCase);
+        var favFiles = new HashSet<string>(
+            Favorites.Where(f => !f.IsFolder).Select(f => f.Path),
+            StringComparer.OrdinalIgnoreCase);
+
+        foreach (var file in _allFiles)
+            file.IsFavorite = favFiles.Contains(NormalizeFavoritePath(file.Path));
+
+        if (_fullRootFolder != null)
+            ApplyFavoriteFlagsRecursive(_fullRootFolder, favFolders);
+
+        foreach (var root in RootFolders)
+        {
+            if (!ReferenceEquals(root, _fullRootFolder))
+                ApplyFavoriteFlagsRecursive(root, favFolders);
+        }
+    }
+
+    private void SyncFavoriteFlagsOnTree(FolderNode root)
+    {
+        var favFolders = new HashSet<string>(
+            Favorites.Where(f => f.IsFolder).Select(f => f.Path),
+            StringComparer.OrdinalIgnoreCase);
+        ApplyFavoriteFlagsRecursive(root, favFolders);
+    }
+
+    private static void ApplyFavoriteFlagsRecursive(FolderNode node, HashSet<string> favFolders)
+    {
+        node.IsFavorite = !node.IsRoot && favFolders.Contains(NormalizeFavoritePath(node.FullPath));
+        foreach (var child in node.Children)
+            ApplyFavoriteFlagsRecursive(child, favFolders);
+    }
+
+    public bool IsFolderFavorited(FolderNode? folder)
+    {
+        if (folder == null || folder.IsRoot) return false;
+        var norm = NormalizeFavoritePath(folder.FullPath);
+        return Favorites.Any(f => f.IsFolder && f.Path.Equals(norm, StringComparison.OrdinalIgnoreCase));
+    }
+
+    public bool IsFileFavorited(VirtualFileItem? file)
+    {
+        if (file == null) return false;
+        var norm = NormalizeFavoritePath(file.Path);
+        return Favorites.Any(f => !f.IsFolder && f.Path.Equals(norm, StringComparison.OrdinalIgnoreCase));
+    }
+
+    public void ToggleFolderFavorite(FolderNode? folder)
+    {
+        if (SelectedProfile == null || folder == null || folder.IsRoot) return;
+        var norm = NormalizeFavoritePath(folder.FullPath);
+        if (string.IsNullOrEmpty(norm)) return;
+
+        int existingIdx = SelectedProfile.Favorites.FindIndex(f =>
+            f.IsFolder && NormalizeFavoritePath(f.Path).Equals(norm, StringComparison.OrdinalIgnoreCase));
+
+        if (existingIdx >= 0)
+        {
+            SelectedProfile.Favorites.RemoveAt(existingIdx);
+            StatusText = $"Removed folder from favorites: {folder.Name}";
+        }
+        else
+        {
+            SelectedProfile.Favorites.Add(new FavoriteEntry { Path = norm, IsFolder = true });
+            IsFavoritesExpanded = true;
+            StatusText = $"Added folder to favorites: {folder.Name}";
+        }
+
+        SaveProfiles();
+        RefreshFavoritesFromProfile();
+    }
+
+    public void ToggleFilesFavorite(IReadOnlyList<VirtualFileItem> items)
+    {
+        if (SelectedProfile == null || items.Count == 0) return;
+
+        bool allFavorited = items.All(IsFileFavorited);
+        if (allFavorited)
+        {
+            var targets = new HashSet<string>(items.Select(i => NormalizeFavoritePath(i.Path)), StringComparer.OrdinalIgnoreCase);
+            SelectedProfile.Favorites.RemoveAll(f => !f.IsFolder && targets.Contains(NormalizeFavoritePath(f.Path)));
+            StatusText = items.Count == 1
+                ? $"Removed from favorites: {items[0].Name}"
+                : $"Removed {items.Count:N0} files from favorites.";
+        }
+        else
+        {
+            int added = 0;
+            foreach (var item in items)
+            {
+                var norm = NormalizeFavoritePath(item.Path);
+                if (string.IsNullOrEmpty(norm)) continue;
+                bool exists = SelectedProfile.Favorites.Any(f =>
+                    !f.IsFolder && NormalizeFavoritePath(f.Path).Equals(norm, StringComparison.OrdinalIgnoreCase));
+                if (!exists)
+                {
+                    SelectedProfile.Favorites.Add(new FavoriteEntry { Path = norm, IsFolder = false });
+                    added++;
+                }
+            }
+            if (added > 0) IsFavoritesExpanded = true;
+            StatusText = added == 1
+                ? $"Added to favorites: {items[0].Name}"
+                : $"Added {added:N0} files to favorites.";
+        }
+
+        SaveProfiles();
+        RefreshFavoritesFromProfile();
+    }
+
+    [RelayCommand]
+    public void RemoveFavorite(FavoriteDisplayItem? item)
+    {
+        if (SelectedProfile == null || item == null) return;
+        int idx = SelectedProfile.Favorites.FindIndex(f =>
+            f.IsFolder == item.IsFolder &&
+            NormalizeFavoritePath(f.Path).Equals(item.Path, StringComparison.OrdinalIgnoreCase));
+        if (idx < 0) return;
+
+        SelectedProfile.Favorites.RemoveAt(idx);
+        SaveProfiles();
+        RefreshFavoritesFromProfile();
+        StatusText = $"Removed favorite: {item.DisplayName}";
+    }
+
+    public void RenameFavorite(FavoriteDisplayItem? item, string? newAlias)
+    {
+        if (SelectedProfile == null || item == null) return;
+        var entry = SelectedProfile.Favorites.FirstOrDefault(f =>
+            f.IsFolder == item.IsFolder &&
+            NormalizeFavoritePath(f.Path).Equals(item.Path, StringComparison.OrdinalIgnoreCase));
+        if (entry == null) return;
+
+        var trimmed = (newAlias ?? string.Empty).Trim();
+        entry.Alias = trimmed;
+        item.Alias = trimmed;
+        SaveProfiles();
+        StatusText = string.IsNullOrEmpty(trimmed)
+            ? $"Restored default name for favorite: {item.BaseName}"
+            : $"Renamed favorite to: {trimmed}";
+    }
+
+    public void MoveFavorite(FavoriteDisplayItem? item, int delta)
+    {
+        if (SelectedProfile == null || item == null || delta == 0) return;
+        int idx = SelectedProfile.Favorites.FindIndex(f =>
+            f.IsFolder == item.IsFolder &&
+            NormalizeFavoritePath(f.Path).Equals(item.Path, StringComparison.OrdinalIgnoreCase));
+        int targetIdx = idx + delta;
+        if (idx < 0 || targetIdx < 0 || targetIdx >= SelectedProfile.Favorites.Count) return;
+
+        var entry = SelectedProfile.Favorites[idx];
+        SelectedProfile.Favorites.RemoveAt(idx);
+        SelectedProfile.Favorites.Insert(targetIdx, entry);
+        SaveProfiles();
+        RefreshFavoritesFromProfile();
+    }
+
+    public void NavigateToFavorite(FavoriteDisplayItem? item)
+    {
+        if (item == null) return;
+        if (RootFolders.Count == 0 || _allFiles.Count == 0)
+        {
+            StatusText = "Mount the profile first to jump to favorites.";
+            return;
+        }
+
+        if (!item.IsFolder)
+        {
+            var targetFile = _allFiles.FirstOrDefault(f =>
+                NormalizeFavoritePath(f.Path).Equals(item.Path, StringComparison.OrdinalIgnoreCase));
+            if (targetFile == null)
+            {
+                StatusText = $"Favorite file not found in current mount: {item.Path}";
+                return;
+            }
+
+            if (SelectedArchiveFilter != "All Archives" &&
+                !targetFile.ArchiveName.Equals(SelectedArchiveFilter, StringComparison.OrdinalIgnoreCase))
+            {
+                SelectedArchiveFilter = "All Archives";
+            }
+
+            GoToFolderInExplorer(targetFile);
+            StatusText = $"Opened favorite: {item.DisplayName}";
+            return;
+        }
+
+        // Folder favorite: ensure it's reachable even if an archive filter was active
+        var root = RootFolders[0];
+        if (FindFolderByPath(root, item.Path) == null)
+        {
+            if (SelectedArchiveFilter != "All Archives" && _fullRootFolder != null && FindFolderByPath(_fullRootFolder, item.Path) != null)
+            {
+                SelectedArchiveFilter = "All Archives";
+                root = RootFolders[0];
+            }
+            else
+            {
+                StatusText = $"Favorite folder not found in current mount: {item.Path}";
+                return;
+            }
+        }
+
+        root.IsExpanded = true;
+        var current = root;
+        var segments = item.Path.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        foreach (var seg in segments)
+        {
+            var next = current.Children.FirstOrDefault(c => c.Name.Equals(seg, StringComparison.OrdinalIgnoreCase));
+            if (next == null) break;
+            current.IsExpanded = true;
+            current = next;
+        }
+
+        if (IsInspectorExpanded)
+            IsInspectorExpanded = false;
+        ShowExplorerPanel = true;
+        ShowAssetListPanel = true;
+
+        SearchGlobally = false;
+        SearchInContent = false;
+        SearchQuery = string.Empty;
+        SelectedExtensionFilter = "All Types";
+
+        SelectedFolder = current;
+        RevealInExplorerRequested?.Invoke(current, null);
+        StatusText = $"Jumped to favorite folder: {item.DisplayName}";
     }
 
     [RelayCommand]

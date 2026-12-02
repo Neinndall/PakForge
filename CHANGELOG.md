@@ -3,10 +3,11 @@
 PakForge | v1.1.1.0
 
 PATCH UPDATE
-This update introduces a full Audio Studio for Unreal Engine 4/5 and Wwise audio banks, alongside in-file Content Search, native standalone image preview, configurable Export Settings, and adaptive right-click Smart Export menus.
+This update introduces a full Audio Studio for Unreal Engine 4/5 and Wwise audio banks, alongside pinned Favorites, in-file Content Search, native standalone image preview, configurable Export Settings, and adaptive right-click Smart Export menus.
 
 New Features
   - Audio Studio & Wwise Support / Added a contextual Audio tab with an interactive waveform player (Play/Pause, Stop, Loop, click/drag seek, volume), bundled vgmstream decoding, and embedded tracklists for UE4/UE5 USoundWave, Wwise SoundBanks (.bnk, .pck), Wwise Media (.wem, UAkMediaAssetData), direct AkAudioEvent (.uasset) stream resolution, automatic HIRC + FNV-1 Event name & VO/AMB/MUS/UI/SFX category tagging, and loose audio files (.wav, .ogg, .mp3, .binka, .rada), plus single-track and full-bank WAV/Raw export.
+  - Pinned Favorites / Added a collapsible per-profile Favorites section in the Explorer sidebar supporting both folders and individual files, with one-click jump/open navigation, custom aliases, up/down reordering, right-click Add/Remove menus, star indicators in the tree and asset list, and graceful dimming for paths missing in newer mounts.
   - In-File Content Search / Added a Content toggle (with an optional + .uasset toggle) next to Global and Regex in the Asset List search bar to scan inside text, config, localization (.ini, .json, .txt, .cfg, .xml, .csv, .locres) and .uasset/.umap packages in parallel (supporting Regex, Enter/Search trigger, and live Cancel), listing every matching file directly in the Asset List.
   - Standalone Image Preview / Preview loose image files (.png, .jpg, .jpeg, .webp, .bmp, .gif, .tga, .tif, .tiff, .ico, .svg) directly inside the Texture2D viewer with high-DPI vector SVG rendering, alpha checkerboard, zoom, RGBA/R/G/B/A channel isolation, metadata/XML readout, PNG/DDS export, and OLD vs NEW visual diffing.
   - Export Settings / Added Settings -> Export Settings to configure default output formats for Textures (PNG, DDS, TGA, WebP), 3D Meshes (glTF .glb, ActorX .psk), Animations (.psa), Audio (WAV, Raw), directory layout (Preserve Folders or Flat), and auto-open export folder after completion.

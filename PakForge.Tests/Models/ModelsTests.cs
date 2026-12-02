@@ -58,6 +58,109 @@ public sealed class ModelsTests
     }
 
     [Fact]
+    public void GameProfile_Clone_DeepCopiesFavorites()
+    {
+        var original = new GameProfile
+        {
+            Name = "DBD",
+            Favorites =
+            [
+                new FavoriteEntry { Path = "DeadByDaylight/Content/Audio", IsFolder = true, Alias = "Audio Root" },
+                new FavoriteEntry { Path = "DeadByDaylight/Content/Audio/KLR_45.bnk", IsFolder = false }
+            ]
+        };
+
+        var copy = original.Clone();
+        copy.Favorites[0].Alias = "Changed";
+        copy.Favorites.Add(new FavoriteEntry { Path = "Extra", IsFolder = true });
+
+        Assert.Equal(2, original.Favorites.Count);
+        Assert.Equal("Audio Root", original.Favorites[0].Alias);
+        Assert.Equal(3, copy.Favorites.Count);
+    }
+
+    [Fact]
+    public void FavoriteDisplayItem_ResolvesDisplayNameAliasAndAvailability()
+    {
+        var fileFav = new FavoriteDisplayItem
+        {
+            Path = "DeadByDaylight/Content/Audio/KLR_45.bnk",
+            IsFolder = false
+        };
+
+        Assert.Equal("KLR_45.bnk", fileFav.BaseName);
+        Assert.Equal("KLR_45.bnk", fileFav.DisplayName);
+        Assert.Equal(".bnk", fileFav.Extension);
+        Assert.Equal("#F472B6", fileFav.FileIconColor);
+        Assert.Equal(1.0, fileFav.RowOpacity);
+
+        fileFav.Alias = "Killer 45 Bank";
+        Assert.Equal("Killer 45 Bank", fileFav.DisplayName);
+
+        fileFav.IsAvailable = false;
+        Assert.Equal(0.45, fileFav.RowOpacity);
+        Assert.Contains("Not found", fileFav.ToolTipText);
+    }
+
+    [Fact]
+    public void MainWindowViewModel_Favorites_ToggleRenameMoveRemove_WorksCleanly()
+    {
+        using var vm = new PakForge.Views.ViewModels.MainWindowViewModel();
+        var temp = new GameProfile { Name = "FavTestProfile_" + System.Guid.NewGuid().ToString("N") };
+        vm.AddProfile(temp);
+
+        try
+        {
+            var folder = new FolderNode { Name = "Audio", FullPath = "Game/Content/Audio" };
+            var file = new VirtualFileItem
+            {
+                Path = "Game/Content/Audio/KLR_45.bnk",
+                Name = "KLR_45.bnk",
+                DirectoryPath = "Game/Content/Audio",
+                Extension = ".bnk",
+                Size = 1024,
+                ArchiveName = "pak0.pak",
+                IsEncrypted = false
+            };
+
+            Assert.False(vm.HasFavorites);
+
+            vm.ToggleFolderFavorite(folder);
+            vm.ToggleFilesFavorite([file]);
+
+            Assert.True(vm.HasFavorites);
+            Assert.Equal(2, vm.Favorites.Count);
+            Assert.True(vm.IsFolderFavorited(folder));
+            Assert.True(vm.IsFileFavorited(file));
+
+            // Rename alias
+            vm.RenameFavorite(vm.Favorites[0], "My Audio");
+            Assert.Equal("My Audio", vm.Favorites[0].DisplayName);
+            Assert.Equal("My Audio", temp.Favorites[0].Alias);
+
+            // Move second item up
+            vm.MoveFavorite(vm.Favorites[1], -1);
+            Assert.False(vm.Favorites[0].IsFolder);
+            Assert.Equal("KLR_45.bnk", vm.Favorites[0].BaseName);
+
+            // Toggle folder off
+            vm.ToggleFolderFavorite(folder);
+            Assert.Single(vm.Favorites);
+            Assert.False(vm.IsFolderFavorited(folder));
+
+            // Remove remaining file favorite
+            vm.RemoveFavorite(vm.Favorites[0]);
+            Assert.False(vm.HasFavorites);
+            Assert.Empty(temp.Favorites);
+        }
+        finally
+        {
+            vm.SelectedProfile = temp;
+            vm.DeleteSelectedProfileCommand.Execute(null);
+        }
+    }
+
+    [Fact]
     public void UnrealWorkspaceService_ReturnsEngineVersionsWithUE5First()
     {
         var versions = UnrealWorkspaceService.GetAvailableEngineVersions();

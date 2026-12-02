@@ -1,11 +1,13 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Data;
 using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using AvaloniaEdit.Search;
 using PakForge.Models;
 using PakForge.Services;
@@ -679,6 +681,19 @@ public partial class MainWindow : Window
         }
 
         CtxAddTo3DScene.IsVisible = anyUasset;
+
+        bool allFavorited = items.All(Vm.IsFileFavorited);
+        CtxAssetFavorite.Header = allFavorited
+            ? (isSingle ? "Remove from Favorites" : $"Remove from Favorites ({items.Count:N0})")
+            : (isSingle ? "Add to Favorites" : $"Add to Favorites ({items.Count:N0})");
+    }
+
+    private void OnToggleAssetFavoriteClick(object? sender, RoutedEventArgs e)
+    {
+        if (Vm == null) return;
+        var items = GetSelectedAssetItems();
+        if (items.Count > 0)
+            Vm.ToggleFilesFavorite(items);
     }
 
     private async Task ExportSelectedWithModeAsync(string mode)
@@ -790,6 +805,161 @@ public partial class MainWindow : Window
             await Clipboard.SetTextAsync(path);
         if (Vm != null)
             Vm.StatusText = $"Copied folder path: {path}";
+    }
+
+    private void OnFolderContextMenuOpening(object? sender, System.ComponentModel.CancelEventArgs e)
+    {
+        if (Vm == null) return;
+        var folder = ExplorerTreeView?.SelectedItem as FolderNode ?? Vm.SelectedFolder;
+        bool canFavorite = folder != null && !folder.IsRoot;
+        CtxFolderFavorite.IsVisible = canFavorite;
+        CtxFolderFavoriteSep.IsVisible = canFavorite;
+        if (canFavorite)
+            CtxFolderFavorite.Header = Vm.IsFolderFavorited(folder) ? "Remove from Favorites" : "Add to Favorites";
+    }
+
+    private void OnToggleFolderFavoriteClick(object? sender, RoutedEventArgs e)
+    {
+        if (Vm == null) return;
+        var folder = ExplorerTreeView?.SelectedItem as FolderNode ?? Vm.SelectedFolder;
+        if (folder != null && !folder.IsRoot)
+            Vm.ToggleFolderFavorite(folder);
+    }
+
+    private static FavoriteDisplayItem? ExtractFavoriteItem(object? sender)
+        => (sender as Control)?.DataContext as FavoriteDisplayItem;
+
+    private void OnFavoriteRowPointerPressed(object? sender, Avalonia.Input.PointerPressedEventArgs e)
+    {
+        if (Vm == null || sender is not Control control) return;
+        if (!e.GetCurrentPoint(control).Properties.IsLeftButtonPressed) return;
+
+        // Ignore clicks on the inline remove button so it doesn't also trigger navigation
+        var src = e.Source as Visual;
+        while (src != null && !ReferenceEquals(src, control))
+        {
+            if (src is Button) return;
+            src = src.GetVisualParent();
+        }
+
+        if (control.DataContext is FavoriteDisplayItem fav)
+            Vm.NavigateToFavorite(fav);
+    }
+
+    private void OnFavoriteOpenClick(object? sender, RoutedEventArgs e)
+    {
+        var fav = ExtractFavoriteItem(sender);
+        if (fav != null) Vm?.NavigateToFavorite(fav);
+    }
+
+    private void OnFavoriteRemoveClick(object? sender, RoutedEventArgs e)
+    {
+        var fav = ExtractFavoriteItem(sender);
+        if (fav != null) Vm?.RemoveFavorite(fav);
+    }
+
+    private void OnFavoriteMoveUpClick(object? sender, RoutedEventArgs e)
+    {
+        var fav = ExtractFavoriteItem(sender);
+        if (fav != null) Vm?.MoveFavorite(fav, -1);
+    }
+
+    private void OnFavoriteMoveDownClick(object? sender, RoutedEventArgs e)
+    {
+        var fav = ExtractFavoriteItem(sender);
+        if (fav != null) Vm?.MoveFavorite(fav, 1);
+    }
+
+    private async void OnFavoriteCopyPathClick(object? sender, RoutedEventArgs e)
+    {
+        var fav = ExtractFavoriteItem(sender);
+        if (fav == null || Clipboard == null) return;
+        await Clipboard.SetTextAsync(fav.Path);
+        if (Vm != null)
+            Vm.StatusText = $"Copied favorite path: {fav.Path}";
+    }
+
+    private async void OnFavoriteRenameClick(object? sender, RoutedEventArgs e)
+    {
+        var fav = ExtractFavoriteItem(sender);
+        if (fav == null || Vm == null) return;
+
+        var result = await PromptFavoriteAliasAsync(fav);
+        if (result != null)
+            Vm.RenameFavorite(fav, result);
+    }
+
+    private async Task<string?> PromptFavoriteAliasAsync(FavoriteDisplayItem fav)
+    {
+        var input = new TextBox
+        {
+            Text = fav.Alias,
+            Watermark = fav.BaseName,
+            Margin = new Thickness(0, 6, 0, 12)
+        };
+
+        string? result = null;
+        var dlg = new Window
+        {
+            Title = "Rename Favorite",
+            Width = 380,
+            SizeToContent = SizeToContent.Height,
+            CanResize = false,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Background = Avalonia.Media.Brush.Parse("#0E131B"),
+            Foreground = Avalonia.Media.Brush.Parse("#E2E8F0")
+        };
+
+        var saveBtn = new Button { Content = "Save", Padding = new Thickness(14, 5) };
+        saveBtn.Classes.Add("accent");
+        saveBtn.Click += (_, _) => { result = input.Text ?? string.Empty; dlg.Close(); };
+
+        var clearBtn = new Button { Content = "Reset Default", Padding = new Thickness(10, 5) };
+        clearBtn.Classes.Add("subtle");
+        clearBtn.Click += (_, _) => { result = string.Empty; dlg.Close(); };
+
+        var cancelBtn = new Button { Content = "Cancel", Padding = new Thickness(12, 5) };
+        cancelBtn.Classes.Add("subtle");
+        cancelBtn.Click += (_, _) => { result = null; dlg.Close(); };
+
+        input.KeyDown += (_, ke) =>
+        {
+            if (ke.Key == Avalonia.Input.Key.Enter) { result = input.Text ?? string.Empty; dlg.Close(); }
+            else if (ke.Key == Avalonia.Input.Key.Escape) { result = null; dlg.Close(); }
+        };
+
+        var buttons = new StackPanel
+        {
+            Orientation = Avalonia.Layout.Orientation.Horizontal,
+            HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Right,
+            Spacing = 8
+        };
+        buttons.Children.Add(clearBtn);
+        buttons.Children.Add(cancelBtn);
+        buttons.Children.Add(saveBtn);
+
+        var body = new StackPanel { Margin = new Thickness(16) };
+        body.Children.Add(new TextBlock
+        {
+            Text = "Custom alias (leave empty to use the original name):",
+            FontSize = 12,
+            Foreground = Avalonia.Media.Brush.Parse("#94A3B8")
+        });
+        body.Children.Add(new TextBlock
+        {
+            Text = fav.Path,
+            FontSize = 11,
+            Foreground = Avalonia.Media.Brush.Parse("#64748B"),
+            TextTrimming = Avalonia.Media.TextTrimming.CharacterEllipsis,
+            Margin = new Thickness(0, 3, 0, 2)
+        });
+        body.Children.Add(input);
+        body.Children.Add(buttons);
+
+        dlg.Content = body;
+        dlg.Opened += (_, _) => { input.Focus(); input.SelectAll(); };
+        await dlg.ShowDialog(this);
+        return result;
     }
 
     private async void OnSearchBoxKeyDown(object? sender, Avalonia.Input.KeyEventArgs e)

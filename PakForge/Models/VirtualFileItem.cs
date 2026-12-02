@@ -6,7 +6,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 
 namespace PakForge.Models;
 
-public sealed class VirtualFileItem
+public sealed partial class VirtualFileItem : ObservableObject
 {
     public required string Path { get; init; }
     public required string Name { get; init; }
@@ -15,6 +15,8 @@ public sealed class VirtualFileItem
     public required long Size { get; init; }
     public required string ArchiveName { get; init; }
     public required bool IsEncrypted { get; init; }
+
+    [ObservableProperty] private bool _isFavorite;
 
     public FileDeltaStatus DeltaStatus { get; set; } = FileDeltaStatus.None;
     public long? PreviousSize { get; set; }
@@ -61,7 +63,9 @@ public sealed class VirtualFileItem
         _ => string.IsNullOrEmpty(Extension) ? "FILE" : Extension.TrimStart('.').ToUpperInvariant()
     };
 
-    public string IconColor => Extension.ToLowerInvariant() switch
+    public string IconColor => GetIconColorForExtension(Extension);
+
+    public static string GetIconColorForExtension(string extension) => extension.ToLowerInvariant() switch
     {
         ".uasset" => "#38BDF8", // Cyan - UE Package
         ".umap" => "#34D399",   // Emerald - Level/Map
@@ -85,7 +89,9 @@ public sealed class VirtualFileItem
         _ => "#1E293B"
     };
 
-    public Geometry IconGeometry => Extension.ToLowerInvariant() switch
+    public Geometry IconGeometry => GetIconGeometryForExtension(Extension);
+
+    public static Geometry GetIconGeometryForExtension(string extension) => extension.ToLowerInvariant() switch
     {
         ".uasset" => IconCatalog.Cube,
         ".umap" => IconCatalog.Map,
@@ -98,6 +104,7 @@ public sealed class VirtualFileItem
     };
 
     public Geometry LockGeometry => IconCatalog.Lock;
+    public Geometry StarGeometry => IconCatalog.Star;
 
     public static string FormatBytes(long bytes)
     {
@@ -117,10 +124,49 @@ public sealed partial class FolderNode : ObservableObject
     public int FileCount { get; set; }
     public ObservableCollection<FolderNode> Children { get; } = [];
     [ObservableProperty] private bool _isExpanded;
+    [ObservableProperty] private bool _isFavorite;
 
     public bool IsRoot => string.IsNullOrEmpty(FullPath);
     public string CountLabel => FileCount > 0 ? $"{FileCount:N0}" : string.Empty;
     public string FolderIconColor => IsRoot ? "#38BDF8" : "#F59E0B";
     public Geometry FolderIconGeometry => IsRoot ? IconCatalog.Cube : IconCatalog.Folder;
     public IImage FolderIcon => IconCatalog.GetFolderIcon(Name, IsRoot);
+    public Geometry StarGeometry => IconCatalog.Star;
+}
+
+public sealed partial class FavoriteDisplayItem : ObservableObject
+{
+    public required string Path { get; init; }
+    public required bool IsFolder { get; init; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(DisplayName))]
+    private string _alias = string.Empty;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ToolTipText))]
+    [NotifyPropertyChangedFor(nameof(RowOpacity))]
+    private bool _isAvailable = true;
+
+    public bool IsFile => !IsFolder;
+
+    public string BaseName
+    {
+        get
+        {
+            var trimmed = Path.Trim('/');
+            if (string.IsNullOrEmpty(trimmed)) return "All Files";
+            int slash = trimmed.LastIndexOf('/');
+            return slash >= 0 ? trimmed[(slash + 1)..] : trimmed;
+        }
+    }
+
+    public string Extension => IsFolder ? string.Empty : System.IO.Path.GetExtension(BaseName);
+    public string DisplayName => string.IsNullOrWhiteSpace(Alias) ? BaseName : Alias.Trim();
+    public string ToolTipText => IsAvailable ? Path : $"{Path}\n(Not found in current mount)";
+    public double RowOpacity => IsAvailable ? 1.0 : 0.45;
+
+    public IImage? FolderIcon => IsFolder ? IconCatalog.GetFolderIcon(BaseName, string.IsNullOrEmpty(Path.Trim('/'))) : null;
+    public Geometry FileIconGeometry => IsFolder ? IconCatalog.Folder : VirtualFileItem.GetIconGeometryForExtension(Extension);
+    public string FileIconColor => IsFolder ? "#F59E0B" : VirtualFileItem.GetIconColorForExtension(Extension);
 }
