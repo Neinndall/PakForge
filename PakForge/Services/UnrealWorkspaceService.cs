@@ -535,7 +535,7 @@ public sealed class UnrealWorkspaceService : IDisposable
     public static bool IsStandaloneImageExtension(string extension)
     {
         return extension.ToLowerInvariant() is
-            ".png" or ".jpg" or ".jpeg" or ".webp" or ".bmp" or ".gif" or ".tga" or ".tif" or ".tiff" or ".ico";
+            ".png" or ".jpg" or ".jpeg" or ".webp" or ".bmp" or ".gif" or ".tga" or ".tif" or ".tiff" or ".ico" or ".svg";
     }
 
     public static bool IsStandaloneAudioExtension(string extension)
@@ -1179,10 +1179,14 @@ public sealed class UnrealWorkspaceService : IDisposable
             ? new List<string> { ext.TrimStart('.').ToUpperInvariant(), $"{texture.Width}×{texture.Height}" }
             : new List<string> { item.KindBadge };
 
+        var jsonOrSvg = ext == ".svg"
+            ? Encoding.UTF8.GetString(rawBytes)
+            : JsonConvert.SerializeObject(metadata, Formatting.Indented);
+
         return new AssetInspectionResult
         {
             AssetPath = item.Path,
-            JsonText = JsonConvert.SerializeObject(metadata, Formatting.Indented),
+            JsonText = jsonOrSvg,
             HexPreview = hexPreview,
             RawByteLength = rawBytes.Length,
             ExportTypes = exportTypes,
@@ -1202,6 +1206,12 @@ public sealed class UnrealWorkspaceService : IDisposable
 
         var ext = extension.ToLowerInvariant();
         var fmtLabel = $"{ext.TrimStart('.').ToUpperInvariant()} (RGBA8)";
+
+        // Vector SVG path via Svg.Skia (renders crisp high-DPI RGBA8888 bitmap)
+        if (ext == ".svg")
+        {
+            return TryDecodeSvgImage(name, rawBytes, out warning);
+        }
 
         // Primary path: SixLabors.ImageSharp (PNG, JPEG, WebP, BMP, GIF, TGA, TIFF)
         if (ext != ".ico")
@@ -3346,11 +3356,72 @@ public sealed class UnrealWorkspaceService : IDisposable
         return false;
     }
 
+    private static TexturePreviewData? TryDecodeSvgImage(string name, byte[] rawBytes, out string? warning)
+    {
+        warning = null;
+        try
+        {
+            using var svg = new Svg.Skia.SKSvg();
+            using var ms = new MemoryStream(rawBytes, writable: false);
+            var picture = svg.Load(ms);
+            if (picture == null)
+            {
+                warning = "Failed to parse SVG vector markup.";
+                return null;
+            }
+
+            var bounds = picture.CullRect;
+            float srcW = bounds.Width > 0 ? bounds.Width : 512f;
+            float srcH = bounds.Height > 0 ? bounds.Height : 512f;
+
+            // Upscale tiny vector icons (e.g. 24x24) to crisp 512px while capping huge canvases at 2048px
+            float maxSide = MathF.Max(srcW, srcH);
+            float scale = maxSide < 512f ? (512f / maxSide) : (maxSide > 2048f ? (2048f / maxSide) : 1f);
+            int w = Math.Clamp((int)MathF.Round(srcW * scale), 1, 2048);
+            int h = Math.Clamp((int)MathF.Round(srcH * scale), 1, 2048);
+
+            using var bitmap = new SKBitmap(new SKImageInfo(w, h, SKColorType.Rgba8888, SKAlphaType.Unpremul));
+            using (var canvas = new SKCanvas(bitmap))
+            {
+                canvas.Clear(SKColors.Transparent);
+                canvas.Scale(scale, scale);
+                if (bounds.Left != 0 || bounds.Top != 0)
+                    canvas.Translate(-bounds.Left, -bounds.Top);
+                canvas.DrawPicture(picture);
+            }
+
+            var rgba = new byte[w * h * 4];
+            Marshal.Copy(bitmap.GetPixels(), rgba, 0, rgba.Length);
+
+            using var skImg = SKImage.FromBitmap(bitmap);
+            using var encoded = skImg.Encode(SKEncodedImageFormat.Png, 100);
+            var pngBytes = encoded.ToArray();
+
+            return new TexturePreviewData
+            {
+                Name = name,
+                Width = w,
+                Height = h,
+                PixelFormat = "SVG (Vector → RGBA8)",
+                MipCount = 1,
+                IsSRgb = true,
+                RgbaPixels = rgba,
+                PngBytes = pngBytes,
+                DdsBytes = BuildRgbaDds(w, h, rgba)
+            };
+        }
+        catch (Exception ex)
+        {
+            warning = $"SVG render error: {ex.Message}";
+            return null;
+        }
+    }
+
     public static bool IsTextContentExtension(string extension)
     {
         return extension.ToLowerInvariant() is
             ".ini" or ".json" or ".txt" or ".cfg" or ".xml" or ".csv" or ".log" or
-            ".uproject" or ".uplugin" or ".locres" or ".md" or ".yaml" or ".yml";
+            ".uproject" or ".uplugin" or ".locres" or ".md" or ".yaml" or ".yml" or ".svg";
     }
 
     public static bool MatchesContentBytes(byte[] rawBytes, string extension, string query, Regex? regex)

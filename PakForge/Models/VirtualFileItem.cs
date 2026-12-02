@@ -56,7 +56,7 @@ public sealed class VirtualFileItem
         ".locres" => "LOCRES",
         ".ini" => "INI",
         ".json" => "JSON",
-        ".png" or ".jpg" or ".jpeg" or ".webp" or ".bmp" or ".gif" or ".ico" or ".dds" or ".tga" or ".tif" or ".tiff" => "IMG",
+        ".png" or ".jpg" or ".jpeg" or ".webp" or ".bmp" or ".gif" or ".ico" or ".dds" or ".tga" or ".tif" or ".tiff" or ".svg" => "IMG",
         ".bnk" or ".pck" or ".wem" or ".ogg" or ".wav" or ".mp3" or ".binka" or ".rada" => "AUDIO",
         _ => string.IsNullOrEmpty(Extension) ? "FILE" : Extension.TrimStart('.').ToUpperInvariant()
     };
@@ -68,7 +68,7 @@ public sealed class VirtualFileItem
         ".uexp" or ".ubulk" => "#818CF8", // Indigo - Bulk/Export data
         ".locres" => "#C084FC", // Violet - Localization
         ".ini" or ".json" or ".cfg" or ".xml" or ".uproject" or ".uplugin" => "#FBBF24", // Amber - Config/Text
-        ".png" or ".jpg" or ".jpeg" or ".webp" or ".bmp" or ".gif" or ".ico" or ".dds" or ".tga" or ".tif" or ".tiff" => "#2DD4BF", // Teal - Image
+        ".png" or ".jpg" or ".jpeg" or ".webp" or ".bmp" or ".gif" or ".ico" or ".dds" or ".tga" or ".tif" or ".tiff" or ".svg" => "#2DD4BF", // Teal - Image
         ".bnk" or ".pck" or ".wem" or ".ogg" or ".wav" or ".mp3" or ".binka" or ".rada" => "#F472B6", // Pink - Audio
         _ => "#94A3B8"          // Slate - Generic
     };
@@ -80,7 +80,7 @@ public sealed class VirtualFileItem
         ".uexp" or ".ubulk" => "#1E1B4B",
         ".locres" => "#2E1065",
         ".ini" or ".json" or ".cfg" or ".xml" => "#3B2608",
-        ".png" or ".jpg" or ".jpeg" or ".webp" or ".bmp" or ".gif" or ".ico" or ".dds" or ".tga" or ".tif" or ".tiff" => "#0D3331",
+        ".png" or ".jpg" or ".jpeg" or ".webp" or ".bmp" or ".gif" or ".ico" or ".dds" or ".tga" or ".tif" or ".tiff" or ".svg" => "#0D3331",
         ".bnk" or ".pck" or ".wem" or ".ogg" or ".wav" or ".mp3" or ".binka" or ".rada" => "#3D1229",
         _ => "#1E293B"
     };
@@ -92,7 +92,7 @@ public sealed class VirtualFileItem
         ".uexp" or ".ubulk" => IconCatalog.Layers,
         ".locres" => IconCatalog.Globe,
         ".ini" or ".json" or ".cfg" or ".xml" or ".uproject" or ".uplugin" => IconCatalog.Code,
-        ".png" or ".jpg" or ".jpeg" or ".webp" or ".bmp" or ".gif" or ".ico" or ".dds" or ".tga" or ".tif" or ".tiff" => IconCatalog.Image,
+        ".png" or ".jpg" or ".jpeg" or ".webp" or ".bmp" or ".gif" or ".ico" or ".dds" or ".tga" or ".tif" or ".tiff" or ".svg" => IconCatalog.Image,
         ".bnk" or ".pck" or ".wem" or ".ogg" or ".wav" or ".mp3" or ".binka" or ".rada" => IconCatalog.Audio,
         _ => IconCatalog.File
     };

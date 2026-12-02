@@ -137,6 +137,14 @@ public sealed class ModelsTests
         var bad = UnrealWorkspaceService.TryDecodeStandaloneImage("Broken", ".png", [1, 2, 3, 4], out var badWarning);
         Assert.Null(bad);
         Assert.False(string.IsNullOrEmpty(badWarning));
+
+        var svgBytes = System.Text.Encoding.UTF8.GetBytes("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><circle cx='12' cy='12' r='10' fill='#38BDF8'/></svg>");
+        var decodedSvg = UnrealWorkspaceService.TryDecodeStandaloneImage("Icon", ".svg", svgBytes, out var svgWarning);
+        Assert.Null(svgWarning);
+        Assert.NotNull(decodedSvg);
+        Assert.Equal(512, decodedSvg!.Width);
+        Assert.Equal(512, decodedSvg.Height);
+        Assert.True(decodedSvg.PngBytes.Length > 32);
     }
 
     [Fact]
