@@ -5,8 +5,8 @@
 <h1 align="center">PakForge</h1>
 
 <p align="center">
-  <strong>Modern Unreal Engine 4 &amp; 5 Asset Explorer, 3D World &amp; Animation Studio, and Patch Delta Workbench</strong><br/>
-  Built with .NET 10, Avalonia UI 11, OpenGL PBR, CUE4Parse &amp; DiffPlex.
+  <strong>Modern Unreal Engine 4 &amp; 5 Asset Explorer, 3D World &amp; Animation Studio, Audio Studio &amp; Patch Delta Workbench</strong><br/>
+  Built with .NET 10, Avalonia UI 11, OpenGL PBR, CUE4Parse, NAudio, vgmstream &amp; DiffPlex.
 </p>
 
 <p align="center">
@@ -23,7 +23,7 @@
 
 **PakForge** is a sleek, IDE-inspired desktop application for exploring, previewing, extracting, and comparing game archives (`.pak`, `.utoc` / `.ucas` IoStore) from Unreal Engine 4 and Unreal Engine 5 titles.
 
-Designed for fast datamining and asset inspection workflows, PakForge combines a virtualized explorer, a **GPU-accelerated 3D World, Mesh & Animation Studio** (`.umap`, `StaticMesh`, `SkeletalMesh`, `AnimSequence` / `AnimMontage` / `AnimComposite`), multi-tab asset inspectors, and a native **Snapshot & Patch Delta** system with dual-view **OLD vs NEW** diffing for both structured text/JSON and decoded `Texture2D` images.
+Designed for fast datamining and asset inspection workflows, PakForge combines a virtualized explorer with **per-profile pinned Favorites** and **in-file Content Search**, a **GPU-accelerated 3D World, Mesh & Animation Studio** (`.umap`, `StaticMesh`, `SkeletalMesh`, `AnimSequence` / `AnimMontage` / `AnimComposite`), an integrated **Audio Studio** for UE4/UE5 and Wwise banks, multi-tab asset inspectors (including standalone image & `.svg` preview), configurable **Export Settings**, and a native **Snapshot & Patch Delta** system with IDE-grade **OLD vs NEW** diffing.
 
 ---
 
@@ -38,29 +38,37 @@ Designed for fast datamining and asset inspection workflows, PakForge combines a
 - **Multi-Part Character Composition & Centralized 3D Export**: Assemble modular characters via **Append Mode** or multi-select right-click (`Add to 3D Scene`), switch shading modes (`Textured`, `Unlit`, `Clay`, `Wireframe`, `Normals`), inspect individual **LODs**, and export directly as **glTF Binary (`.glb`)**, **ActorX Mesh (`.psk` / `.pskx`)**, or **ActorX Animation (`.psa`)**.
 - **Smooth 60 FPS Navigation**: `WASD` + `Q/E` free-fly (`Shift` boost / `Ctrl` precision), natural free-look in `.umap` worlds, orbit/pan/zoom on models, click-to-pick, and double-click camera reset.
 
+### Audio Studio (UE4/UE5 & Wwise)
+- **Interactive Waveform Player**: Built-in contextual **Audio** tab featuring an interactive click/drag waveform scrubber (including direct PCM/Float `WAVE_FORMAT_EXTENSIBLE` peak rendering), Play/Pause, Stop, Loop, volume slider, and live timecode readout.
+- **Native UE4/UE5 & Wwise Format Support**: Inspect and play `USoundWave` (`.ogg`, `.wav`, `.binka`, `.rada`), Wwise SoundBanks (`.bnk`, `.pck`), `UAkMediaAssetData`, `AkAudioBank`, direct `AkAudioEvent` (`.uasset`) stream playback, and loose audio files (`.wem`, `.wav`, `.ogg`, `.mp3`, `.binka`, `.rada`) powered by **NAudio**, **NVorbis**, and bundled **`vgmstream`**.
+- **Wwise v154 HIRC & Event Name Resolution**: Automatically resolves Wwise event names via 32-bit FNV-1 hashing, `HIRC` graph traversal, and `AkAudioBank` `IncludedEventNames` correlation, tagging tracks with searchable **`VO`**, **`AMB`**, **`MUS`**, **`UI`**, and **`SFX`** category pills.
+- **Audio Export**: Export single tracks or entire soundbanks directly to decoded **WAV** or original **Raw** streams.
+
 ### Game Profiles & Archive Mounting
-- **Persistent Game Profiles**: Save multiple UE4/UE5 game configurations (`%AppData%\PakForge\profiles.json`) with `Paks` directory, searchable `EGame` engine version, Main AES key, Dynamic GUID → AES keys, `.usmap` mappings, and default export directory.
+- **Persistent Game Profiles**: Save multiple UE4/UE5 game configurations (`%AppData%\PakForge\profiles.json`) with `Paks` directory, searchable `EGame` engine version, Main AES key, Dynamic GUID → AES keys, `.usmap` mappings, default export directory, and per-profile **Pinned Favorites**.
 - **Mount Modes**: Mount the full archive (`All`) or mount directly in **`New + Mod`**, **`New`**, **`Modified`**, or **`Removed`** mode by selecting a previous `.pfsnap` snapshot.
 
-### Virtual Explorer, Instant Search & Workspace Layout
-- **Semantic Virtual Directory Tree**: Multi-layer filled vector folder icons (Config, Audio, Blueprints, Localization, Materials, Movies, Textures, Meshes, Maps, Effects, Animations, Data, Characters, Plugins) and color-coded file badges with encrypted entry indicators.
-- **Fast Global Search & Multi-Select**: Filter across hundreds of thousands of virtual files by path, archive container, extension, or **Regex**, with `Ctrl`/`Shift` multi-selection and context menu actions.
-- **Flexible IDE Layout**: Toggle **Explorer Sidebar**, **Asset List Panel**, and **Focus Mode** from the `View` menu, or click the **Expand / Restore** button in the inspector header to maximize the 3D, Texture2D, or JSON viewer in one click.
-- **Batch Export**: Export filtered assets in bulk as **`JSON`**, **`Raw`**, or **`PNG`**, preserving relative directory structure.
+### Virtual Explorer, Favorites, Content Search & Smart Export
+- **Semantic Virtual Directory Tree**: Multi-layer filled vector folder icons (Config, Audio, Blueprints, Localization, Materials, Movies, Textures, Meshes, Maps, Effects, Animations, Data, Characters, Plugins) and color-coded file badges with encrypted entry and favorite indicators.
+- **Pinned Favorites (Folders & Files)**: Collapsible per-profile **`FAVORITES`** section in the Explorer sidebar supporting both folders and individual files, with one-click jump/open navigation, custom aliases, up/down reordering, right-click Add/Remove menus, and automatic dimming for paths missing in newer mounts.
+- **Instant Path, Regex & In-File Content Search**: Filter across hundreds of thousands of virtual files by path, extension, archive container, or **Regex**, or toggle **`Content`** (with an optional **`+ .uasset`** toggle) to scan inside text, config, localization (`.ini`, `.json`, `.txt`, `.cfg`, `.xml`, `.csv`, `.locres`, `.svg`) and `.uasset`/`.umap`/`.uexp` packages in parallel with live **Cancel** support.
+- **Flexible IDE Layout**: Toggle **Explorer Sidebar**, **Asset List Panel**, and **Focus Mode** from the `View` menu, or click **Expand / Restore** in the inspector header to maximize any viewer in one click.
+- **Export Settings & Adaptive Smart Export**: Configure default output formats (`PNG`/`DDS`/`TGA`/`WebP`, `glTF`/`ActorX`, `PSA`, `WAV`/`Raw`), folder layout (*Preserve Folders* or *Flat*), and auto-open behavior in `Settings -> Export Settings...`, and export folders or single/multi-selected assets via adaptive right-click menus with status-bar **Cancel**.
 
 ### Multi-Tab Smart Asset Inspector
-1. **`{ } JSON`**: `AvaloniaEdit` viewer with custom dark JSON syntax highlighting, line numbers, `Ctrl+F` search panel, clipboard copy, and `.json` export. Supports `.uasset`, `.umap`, `.locres`, `.ini`, and `.json`.
-2. **`Texture2D`**: Studio preview on a dark alpha checkerboard canvas with mouse-wheel zoom, **RGBA / RGB / R / G / B / A** channel isolation, floating metadata pills, and **PNG / DDS** export.
+1. **`{ } JSON`**: `AvaloniaEdit` viewer with custom dark JSON syntax highlighting, line numbers, `Ctrl+F` search panel, clipboard copy, and `.json` export. Supports `.uasset`, `.umap`, `.locres`, `.ini`, `.json`, and `.svg` XML.
+2. **`Texture2D`**: Studio preview for `UTexture2D` and standalone images (`.png`, `.jpg`, `.jpeg`, `.webp`, `.bmp`, `.gif`, `.tga`, `.tif`, `.tiff`, `.ico`, and high-DPI vector `.svg`) on a dark alpha checkerboard canvas with mouse-wheel zoom, **RGBA / RGB / R / G / B / A** channel isolation, floating metadata pills, and **PNG / DDS** export.
 3. **`3D Mesh`**: Contextual GPU-accelerated 3D World, Mesh & Animation Studio with floating metrics, compact vector SVG studio dock, Scene Hierarchy, and docked Animation Timeline.
 4. **`DataTable`**: Automatic structured table viewer for `UDataTable`, `UStringTable`, and **`.locres` localization files** (`Namespace`, `Key`, `LocalizedText`) with live row filtering and **CSV** export.
 5. **`Hex / Raw`**: Formatted hexadecimal + ASCII byte viewer with raw binary export.
-6. **`OLD vs NEW` (Dual-View Diff)**:
-   - **Text / JSON Side-by-Side Diff** powered by **`DiffPlex`** (Myers algorithm) with synchronized line numbers and color-coded removals, modifications, and additions.
+6. **`Audio`**: Contextual Audio Studio with interactive waveform scrubber, embedded Wwise bank tracklist, category filters, and WAV/Raw export.
+7. **`OLD vs NEW` (IDE-Grade Diff)**:
+   - **Text / JSON Split & Unified Diff** powered by **`DiffPlex`** (Myers algorithm) with automatic unchanged-line folding (`Changes Only`), colored diff gutters, hunk navigation, live search, and one-click **Copy Patch**.
    - **Visual Texture2D Diff**: Side-by-side `OLD | NEW` image comparison plus a **Pixel Diff Heatmap** mode highlighting modified pixels and exact percentage of pixels changed.
 
 ### Snapshots & Patch Delta System (`.pfsnap`)
-- **Quick Save Snapshot**: Compresses the entire virtual file index into a lightweight GZip `.pfsnap` file (`~1–4 MB`) in under a second.
-- **Smart Snapshot**: Caches parsed JSONs of filtered assets (`.uasset`, `.umap`, `.locres`, `.ini`, `.json`) inside the `.pfsnap` so you can view **OLD vs NEW** text diffs after a patch without keeping full game backups.
+- **Unified Streaming Snapshots (`.pfsnap`)**: Compresses the full virtual index alongside on-demand parsed JSONs of all readable assets in a single streaming ZIP snapshot (backward-compatible with earlier GZip snapshots) with real-time progress and **Cancel** support.
+- **Filtered Explorer `DIFF TREE`**: Automatically prunes and recounts the Explorer tree when a Patch Delta or Archive filter is active (`New + Mod`, `New`, `Modified`, `Removed`).
 - **Compare with Old Profile**: Mount a previous game version's profile alongside the current one for **full live OLD vs NEW diffing** across both text/JSON and `Texture2D` images.
 - **Patch Delta Report**: Export a clean `.txt` summary listing all New, Modified (with size changes), and Removed files.
 
@@ -72,7 +80,9 @@ Special thanks to the open-source libraries that power **PakForge**:
 
 - **[CUE4Parse](https://github.com/FabianFG/CUE4Parse)** & **`CUE4Parse-Conversion`** — Core Unreal Engine 4 & 5 archive/IoStore/package parser, `.locres` localization reader, texture/mesh/animation decoder, and glTF/PSK/PSA exporter.
 - **[Avalonia UI](https://avaloniaui.net/)** (`Avalonia`, `Avalonia.Controls.DataGrid`, `AvaloniaEdit`) — Cross-platform .NET UI framework, OpenGL viewport hosting, and syntax-highlighted JSON editor.
-- **[DiffPlex](https://github.com/mmanela/diffplex)** — High-performance Myers diff engine powering the side-by-side `OLD vs NEW` text/JSON comparison.
+- **[DiffPlex](https://github.com/mmanela/diffplex)** — High-performance Myers diff engine powering the Split & Unified `OLD vs NEW` text/JSON comparison.
+- **[NAudio](https://github.com/naudio/NAudio)**, **[NVorbis](https://github.com/NVorbis/NVorbis)** & **[vgmstream](https://github.com/vgmstream/vgmstream)** — Real-time audio playback and decoding for Wwise (`.wem`, `.bnk`, `.pck`) and UE5 (`BINKA`, `RADA`) audio streams.
+- **[SixLabors.ImageSharp](https://github.com/SixLabors/ImageSharp)** & **[Svg.Skia](https://github.com/wieslawsoltes/Svg.Skia)** — Standalone raster image and vector `.svg` decoding and multi-format export.
 - **[CommunityToolkit.Mvvm](https://github.com/CommunityToolkit/dotnet)** — Lightweight MVVM source generators and commands.
 - **[.NET 10](https://dotnet.microsoft.com/)** & **[xUnit](https://xunit.net/)** — Runtime and automated test suite.
 
