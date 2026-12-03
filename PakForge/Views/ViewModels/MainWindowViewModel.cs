@@ -204,6 +204,10 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     // Procedural Map (DBD PaperTileMap) Controls
     [ObservableProperty] private bool _isInspectingAsset;
     [ObservableProperty] private bool _hasProceduralMap;
+    [ObservableProperty] private bool _isProceduralMapPanelExpanded = true;
+
+    [RelayCommand]
+    private void ToggleProceduralMapPanel() => IsProceduralMapPanelExpanded = !IsProceduralMapPanelExpanded;
 
     [RelayCommand]
     private void CancelInspectAsset() => _inspectCts?.Cancel();
@@ -1423,7 +1427,11 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             var result = await _workspace.InspectAssetAsync(item, ct, msg =>
             {
                 if (!ct.IsCancellationRequested)
-                    Avalonia.Threading.Dispatcher.UIThread.Post(() => StatusText = msg);
+                    Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+                    {
+                        if (IsInspectingAsset && !ct.IsCancellationRequested)
+                            StatusText = msg;
+                    });
             });
             ct.ThrowIfCancellationRequested();
 
@@ -1986,16 +1994,21 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         StatusText = $"Generating '{ProceduralMapTitle}' (Seed {seed})...";
         try
         {
-            var (entries, meta, warn) = await _workspace.RegenerateProceduralMapAsync(_activeProceduralMapPath, seed, ct, msg =>
+            var (entries, lights, meta, warn) = await _workspace.RegenerateProceduralMapAsync(_activeProceduralMapPath, seed, ct, msg =>
             {
                 if (!ct.IsCancellationRequested)
-                    Avalonia.Threading.Dispatcher.UIThread.Post(() => StatusText = msg);
+                    Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+                    {
+                        if (IsInspectingAsset && !ct.IsCancellationRequested)
+                            StatusText = msg;
+                    });
             });
             ct.ThrowIfCancellationRequested();
 
             if (entries.Count > 0)
             {
                 SetWorldMapSceneInternal(entries);
+                SceneLights = lights.Count > 0 ? lights : null;
                 ProceduralMapTilesBadge = $"{meta.PlacedTileCount} tiles ({meta.GridWidth}×{meta.GridHeight})";
                 StatusText = $"Generated '{meta.MapName}' (Seed {meta.Seed}) — {meta.PlacedTileCount} tiles, {meta.MeshEntryCount:N0} mesh components.";
                 AddLog($"[OK] Procedural map '{meta.MapName}' regenerated with Seed {meta.Seed} ({meta.PlacedTileCount} tiles, {meta.MeshEntryCount:N0} meshes).");

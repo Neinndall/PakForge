@@ -275,6 +275,8 @@ public sealed class MeshViewportControl : OpenGlControlBase, ICustomHitTest
     private int _uKeyDir = -1;
     private int _uFillDir = -1;
     private int _uRimDir = -1;
+    private int _uKeyLightColor = -1;
+    private int _uSkyTint = -1;
     private int _uBaseColor = -1;
     private int _uEmissiveColor = -1;
     private int _uRoughness = -1;
@@ -585,6 +587,8 @@ public sealed class MeshViewportControl : OpenGlControlBase, ICustomHitTest
             uniform vec3 uKeyDir;
             uniform vec3 uFillDir;
             uniform vec3 uRimDir;
+            uniform vec3 uKeyLightColor;
+            uniform vec3 uSkyTint;
             uniform vec4 uBaseColor;
             uniform vec3 uEmissiveColor;
             uniform float uRoughness;
@@ -819,9 +823,9 @@ public sealed class MeshViewportControl : OpenGlControlBase, ICustomHitTest
                     return;
                 }
 
-                vec3 keyRad  = vec3(2.35, 2.28, 2.18);
-                vec3 fillRad = vec3(0.38, 0.42, 0.49);
-                vec3 rimRad  = vec3(0.55, 0.62, 0.72);
+                vec3 keyRad  = uKeyLightColor;
+                vec3 fillRad = vec3(0.38, 0.42, 0.49) * (uSkyTint / vec3(0.20, 0.22, 0.26));
+                vec3 rimRad  = vec3(0.55, 0.62, 0.72) * (uSkyTint / vec3(0.20, 0.22, 0.26));
 
                 vec3 F0 = mix(vec3(0.04), albedo, metallic);
                 vec3 keyLo = vec3(0.0);
@@ -868,10 +872,10 @@ public sealed class MeshViewportControl : OpenGlControlBase, ICustomHitTest
                     }
                 }
 
-                // Studio Hemisphere Ambient + Roughness-aware Specular IBL approximation
+                // Studio / Realm Hemisphere Ambient + Roughness-aware Specular IBL approximation
                 float hemi = N.y * 0.5 + 0.5;
-                vec3 skyCol = vec3(0.20, 0.22, 0.26);
-                vec3 groundCol = vec3(0.05, 0.055, 0.065);
+                vec3 skyCol = uSkyTint;
+                vec3 groundCol = uSkyTint * 0.26;
                 vec3 envDiff = mix(groundCol, skyCol, hemi);
 
                 vec3 R = reflect(-V, N);
@@ -1045,6 +1049,8 @@ public sealed class MeshViewportControl : OpenGlControlBase, ICustomHitTest
             _uKeyDir = gl.GetUniformLocationString(_meshProgram, "uKeyDir");
             _uFillDir = gl.GetUniformLocationString(_meshProgram, "uFillDir");
             _uRimDir = gl.GetUniformLocationString(_meshProgram, "uRimDir");
+            _uKeyLightColor = gl.GetUniformLocationString(_meshProgram, "uKeyLightColor");
+            _uSkyTint = gl.GetUniformLocationString(_meshProgram, "uSkyTint");
             _uBaseColor = gl.GetUniformLocationString(_meshProgram, "uBaseColor");
             _uEmissiveColor = gl.GetUniformLocationString(_meshProgram, "uEmissiveColor");
             _uRoughness = gl.GetUniformLocationString(_meshProgram, "uRoughness");
@@ -1332,6 +1338,18 @@ public sealed class MeshViewportControl : OpenGlControlBase, ICustomHitTest
         _glUniform3f?.Invoke(_uKeyDir, keyDir.X, keyDir.Y, keyDir.Z);
         _glUniform3f?.Invoke(_uFillDir, fillDir.X, fillDir.Y, fillDir.Z);
         _glUniform3f?.Invoke(_uRimDir, rimDir.X, rimDir.Y, rimDir.Z);
+        var keyLightCol = new Vector3(2.35f, 2.28f, 2.18f);
+        var skyTint = new Vector3(0.20f, 0.22f, 0.26f);
+        if (dirLight != null && dirLight.Color.LengthSquared() > 0.001f)
+        {
+            float maxC = MathF.Max(dirLight.Color.X, MathF.Max(dirLight.Color.Y, dirLight.Color.Z));
+            var hue = maxC > 1e-4f ? dirLight.Color / maxC : Vector3.One;
+            // Preserve authentic realm color tint while maintaining comfortable inspection visibility
+            keyLightCol = hue * 1.85f;
+            skyTint = hue * 0.23f;
+        }
+        if (_uKeyLightColor >= 0) _glUniform3f?.Invoke(_uKeyLightColor, keyLightCol.X, keyLightCol.Y, keyLightCol.Z);
+        if (_uSkyTint >= 0) _glUniform3f?.Invoke(_uSkyTint, skyTint.X, skyTint.Y, skyTint.Z);
         _glUniform1i?.Invoke(_uAlbedoTex, 0);
         _glUniform1i?.Invoke(_uNormalTex, 1);
         _glUniform1i?.Invoke(_uOrmTex, 2);

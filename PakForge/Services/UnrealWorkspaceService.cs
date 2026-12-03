@@ -1380,7 +1380,7 @@ public sealed class UnrealWorkspaceService : IDisposable
                 List<VirtualFileItem> loadedFiles;
                 lock (_gate) loadedFiles = _loadedFiles;
 
-                var (procMeshes, procMeta, procWarn) = DbdProceduralMapService.BuildProceduralMap(
+                var (procMeshes, procLights, procMeta, procWarn) = DbdProceduralMapService.BuildProceduralMap(
                     provider,
                     loadedFiles,
                     exports,
@@ -1395,6 +1395,8 @@ public sealed class UnrealWorkspaceService : IDisposable
 
                 if (procMeshes.Count > 0)
                     worldSceneMeshes = procMeshes;
+                if (procLights.Count > 0)
+                    worldSceneLights = procLights;
                 proceduralMapMeta = procMeta;
                 if (!string.IsNullOrEmpty(procWarn))
                     warning = string.IsNullOrEmpty(warning) ? procWarn : $"{warning} | {procWarn}";
@@ -1454,7 +1456,7 @@ public sealed class UnrealWorkspaceService : IDisposable
         };
     }
 
-    public Task<(List<SceneMeshEntry> Entries, ProceduralMapMetadata Metadata, string? Warning)> RegenerateProceduralMapAsync(
+    public Task<(List<SceneMeshEntry> Entries, List<SceneLightData> Lights, ProceduralMapMetadata Metadata, string? Warning)> RegenerateProceduralMapAsync(
         string mapAssetPath,
         int seed,
         CancellationToken ct = default,
@@ -1472,7 +1474,7 @@ public sealed class UnrealWorkspaceService : IDisposable
 
             if (provider == null)
             {
-                return (new List<SceneMeshEntry>(), new ProceduralMapMetadata
+                return (new List<SceneMeshEntry>(), new List<SceneLightData>(), new ProceduralMapMetadata
                 {
                     MapName = Path.GetFileNameWithoutExtension(mapAssetPath),
                     MapAssetPath = mapAssetPath,
@@ -1505,14 +1507,14 @@ public sealed class UnrealWorkspaceService : IDisposable
         warning = null;
         try
         {
-            var cTex = tex.Decode(ETexturePlatform.DesktopMobile);
+            var cTex = tex.Decode(new ExportOptions());
             if (cTex == null)
             {
                 warning = "Texture decoded to null (missing .ubulk or unsupported pixel format).";
                 return null;
             }
 
-            var pngData = cTex.Encode(ETextureFormat.Png, false, out _);
+            var pngData = cTex.Encode(new ExportOptions(textureFormat: ETextureFormat.Png), out _);
             var rgba = cTex.Data ?? [];
             byte[]? ddsData = rgba.Length >= cTex.Width * cTex.Height * 4
                 ? BuildRgbaDds(cTex.Width, cTex.Height, rgba)
@@ -2268,7 +2270,7 @@ public sealed class UnrealWorkspaceService : IDisposable
         {
             foreach (var sec in dtoSections)
             {
-                if (sec.bDisabled || sec.NumFaces <= 0) continue;
+                if (sec.NumFaces <= 0) continue;
                 int first = Math.Max(0, sec.FirstIndex);
                 int count = Math.Min(sec.NumFaces * 3, totalIndexCount - first);
                 if (count < 3) continue;
@@ -2379,19 +2381,35 @@ public sealed class UnrealWorkspaceService : IDisposable
                                 loadedTexDict[kvp.Key] = t2d;
                         }
 
-                        // Author-assigned primary diffuse parameter on the MIC itself takes precedence over CUE4Parse's
-                        // heuristic PM_Diffuse (prevents Light_Mask / overlay masks from hijacking Diffuse_Texture).
+                        // Author-assigned primary Diffuse / Normal / ORM parameters on the MIC (or inherited parent MIC)
+                        // take precedence over CUE4Parse's heuristic PM_* slots (which often grab secondary vertex-blend
+                        // layers like Green_Normal / Cyan_ORM / Moss / Snow in multi-layer shaders).
                         if (micTexDict.Count > 0)
+                        {
                             diffuseTex = PickExplicitPrimaryDiffuse(micTexDict);
+                            normalTex = PickExplicitPrimaryNormal(micTexDict);
+                            ormTex = PickExplicitPrimaryOrm(micTexDict);
+                            if (ormTex != null) ormParamHint = ormTex.Name;
+                        }
+                        if (loadedTexDict.Count > 0)
+                        {
+                            diffuseTex ??= PickExplicitPrimaryDiffuse(loadedTexDict);
+                            normalTex ??= PickExplicitPrimaryNormal(loadedTexDict);
+                            if (ormTex == null)
+                            {
+                                ormTex = PickExplicitPrimaryOrm(loadedTexDict);
+                                if (ormTex != null) ormParamHint = ormTex.Name;
+                            }
+                        }
 
                         // Prefer canonical CUE4Parse PM_* and standard primary Diffuse/Normal/ORM slots next
                         if (diffuseTex == null && loadedTexDict.TryGetValue("PM_Diffuse", out var pmDiff) && pmDiff is UTexture2D pmDiff2d && !IsPlaceholderTexture(pmDiff2d) && !IsNonColorDiffuseName(pmDiff2d.Name))
                             diffuseTex = pmDiff2d;
                         if (diffuseTex == null && matParams.TryGetTexture2d(out var standardDiff, CMaterialParams2.Diffuse[0]) && standardDiff is UTexture2D stdTex && !IsPlaceholderTexture(stdTex) && !IsNonColorDiffuseName(stdTex.Name))
                             diffuseTex = stdTex;
-                        if (loadedTexDict.TryGetValue("PM_Normals", out var pmNorm) && pmNorm is UTexture2D pmNorm2d && !IsPlaceholderTexture(pmNorm2d))
+                        if (normalTex == null && loadedTexDict.TryGetValue("PM_Normals", out var pmNorm) && pmNorm is UTexture2D pmNorm2d && !IsPlaceholderTexture(pmNorm2d))
                             normalTex = pmNorm2d;
-                        if (loadedTexDict.TryGetValue("PM_SpecularMasks", out var pmOrm) && pmOrm is UTexture2D pmOrm2d && !IsPlaceholderTexture(pmOrm2d))
+                        if (ormTex == null && loadedTexDict.TryGetValue("PM_SpecularMasks", out var pmOrm) && pmOrm is UTexture2D pmOrm2d && !IsPlaceholderTexture(pmOrm2d))
                         {
                             ormTex = pmOrm2d;
                             ormParamHint = pmOrm2d.Name;
@@ -2419,7 +2437,8 @@ public sealed class UnrealWorkspaceService : IDisposable
                             ormTex = stdOrm;
                             ormParamHint = stdOrm.Name;
                         }
-                        if (emissiveTex == null && matParams.TryGetTexture2d(out var standardEmi, CMaterialParams2.Emissive[0]) && standardEmi is UTexture2D stdEmi && !IsPlaceholderTexture(stdEmi))
+                        if (emissiveTex == null && matParams.TryGetTexture2d(out var standardEmi, CMaterialParams2.Emissive[0]) &&
+                            standardEmi is UTexture2D stdEmi && !IsPlaceholderTexture(stdEmi) && !IsNonEmissiveFallbackName(stdEmi.Name))
                             emissiveTex = stdEmi;
 
                         if (loadedTexDict.Count > 0)
@@ -2582,7 +2601,7 @@ public sealed class UnrealWorkspaceService : IDisposable
         MeshTextureMap? map = null;
         try
         {
-            var decoded = tex.Decode(ETexturePlatform.DesktopMobile);
+            var decoded = tex.Decode(new ExportOptions());
             if (decoded?.Data is { Length: > 0 } && decoded.Width > 0 && decoded.Height > 0 &&
                 decoded.Data.Length >= decoded.Width * decoded.Height * 4)
             {
@@ -2618,11 +2637,13 @@ public sealed class UnrealWorkspaceService : IDisposable
         if (tex == null) return true;
         string name = (tex.Name ?? string.Empty).ToLowerInvariant();
         if (name.EndsWith("_default") || name.Contains("colorbars") || name.Contains("rgbmask") ||
+            name.Contains("checker") || name.Contains("uvgrid") || name.Contains("uv_grid") || name.Contains("worldgrid") ||
+            name.Contains("muzzleglow") || name.Contains("emissivecurveatlas") || name.Contains("crackedscreen") || name.Contains("glitchscreen") ||
             name.StartsWith("aicon-") || name.StartsWith("aicon_"))
             return true;
 
         return name is "flatnormal" or "defaulttexture" or "defaultdiffuse" or "black" or "black_linear"
-            or "white" or "white_linear" or "green_linear" or "blue" or "none" or "t_deafult_black_mask"
+            or "white" or "white_linear" or "green_linear" or "yellow_linear" or "blue" or "none" or "t_deafult_black_mask"
             or "t_ev_blankwhite_01" or "t_base_n"
             or "t_black" or "t_white" or "t_black_01" or "t_white_01";
     }
@@ -2635,8 +2656,45 @@ public sealed class UnrealWorkspaceService : IDisposable
                 continue;
 
             string key = kvp.Key.Trim().ToLowerInvariant();
-            if (key is "diffuse_texture" or "diffuse" or "basecolor" or "base_color" or "basecolortexture"
-                or "base_color_texture" or "albedo" or "albedo_texture" or "maintex" or "main_tex")
+            if (key is "diffuse_texture" or "diffuse" or "diffusetexture" or "diffuse map"
+                or "basecolor" or "base_color" or "basecolor map" or "base color" or "base color map"
+                or "basecolortexture" or "base_color_texture" or "base color texture" or "00_basecolortexture"
+                or "main_basecolor" or "main_diffuse" or "main_albedo"
+                or "albedo" or "albedo_texture" or "albedo map" or "maintex" or "main_tex")
+            {
+                return tex;
+            }
+        }
+        return null;
+    }
+
+    private static UTexture2D? PickExplicitPrimaryNormal(IReadOnlyDictionary<string, UTexture> textures)
+    {
+        foreach (var kvp in textures)
+        {
+            if (kvp.Value is not UTexture2D tex || IsPlaceholderTexture(tex))
+                continue;
+
+            string key = kvp.Key.Trim().ToLowerInvariant();
+            if (key is "main_normal" or "normal map" or "normal" or "normal_texture" or "normalmap"
+                or "normalmap_texture" or "normalmap texture" or "00_normaltexture" or "normaltexture" or "normals")
+            {
+                return tex;
+            }
+        }
+        return null;
+    }
+
+    private static UTexture2D? PickExplicitPrimaryOrm(IReadOnlyDictionary<string, UTexture> textures)
+    {
+        foreach (var kvp in textures)
+        {
+            if (kvp.Value is not UTexture2D tex || IsPlaceholderTexture(tex))
+                continue;
+
+            string key = kvp.Key.Trim().ToLowerInvariant();
+            if (key is "main_orm" or "hrm\\orm map" or "orm map" or "orm" or "orm_texture" or "06_ormtexture"
+                or "aoroughnessmetallic" or "rma" or "mro" or "mra" or "specularmasks" or "specular_masks")
             {
                 return tex;
             }
@@ -2654,6 +2712,16 @@ public sealed class UnrealWorkspaceService : IDisposable
                name.Contains("decalproj") || name.Contains("ramp") || name.Contains("gradient") ||
                name.Contains("heatmap") || name.Contains("idgad") || name.EndsWith("_fe") ||
                name.EndsWith("_n") || name.EndsWith("_orm") || name.EndsWith("_m") || name.EndsWith("_a");
+    }
+
+    private static bool IsNonEmissiveFallbackName(string? texName)
+    {
+        if (string.IsNullOrEmpty(texName)) return true;
+        string name = texName.ToLowerInvariant();
+        return name.Contains("mask") || name.Contains("muzzle") || name.Contains("vein") ||
+               name.Contains("smoke") || name.Contains("cloud") || name.Contains("noise") ||
+               name.Contains("blood") || name.Contains("dirt") || name.Contains("vomit") ||
+               name.Contains("dissolve") || name.Contains("default");
     }
 
     private static Vector3 InferOrmChannelsFromName(string? texName)
@@ -2776,6 +2844,11 @@ public sealed class UnrealWorkspaceService : IDisposable
             if (kvp.Value is not UTexture2D tex || IsPlaceholderTexture(tex)) continue;
             string key = kvp.Key.ToLowerInvariant();
             string name = (tex.Name ?? string.Empty).ToLowerInvariant();
+            if (key.Contains("red_customopacity") || key.Contains("green_customopacity") ||
+                key.Contains("cyan_customopacity") || key.Contains("alpha_customopacity") ||
+                key.Contains("tint opacity") || key.Contains("snow opacity"))
+                continue;
+
             int score = 0;
 
             if (key.Contains("opacity") || key.Contains("alpha") || key == "a" || key.EndsWith("_a")) score += 100;
@@ -2812,7 +2885,9 @@ public sealed class UnrealWorkspaceService : IDisposable
 
             int score = 100;
             if (name.EndsWith("_e") || name.EndsWith("_em") || name.Contains("_emissive") || name.Contains("glow")) score += 90;
-            if (key.Contains("flow") || name.EndsWith("_fe") || name.Contains("vomit") || name.Contains("blood") || name.Contains("dirt") || name.Contains("tile") || name.Contains("noise")) score -= 150;
+            if (key.Contains("flow") || key.Contains("blood") || key.Contains("dirt") ||
+                name.EndsWith("_fe") || name.Contains("vomit") || name.Contains("blood") || name.Contains("dirt") ||
+                name.Contains("tile") || name.Contains("noise") || name.Contains("vein") || name.Contains("muzzle")) score -= 150;
 
             if (score > bestScore)
             {
@@ -3283,12 +3358,12 @@ public sealed class UnrealWorkspaceService : IDisposable
 
     private static bool WriteTextureExport(UTexture2D tex, string targetPath, string format)
     {
-        var decoded = tex.Decode(ETexturePlatform.DesktopMobile);
+        var decoded = tex.Decode(new ExportOptions());
         if (decoded == null) return false;
 
         if (format.Equals("PNG", StringComparison.OrdinalIgnoreCase))
         {
-            var png = decoded.Encode(ETextureFormat.Png, false, out _);
+            var png = decoded.Encode(new ExportOptions(textureFormat: ETextureFormat.Png), out _);
             File.WriteAllBytes(targetPath, png);
             return true;
         }
