@@ -201,6 +201,17 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     [ObservableProperty] private bool _showScenePartsPanel;
     public string ScenePartsHeader => $"HIERARCHY ({SceneMeshes.Count})";
 
+    // Procedural Map (DBD PaperTileMap) Controls
+    [ObservableProperty] private bool _isInspectingAsset;
+    [ObservableProperty] private bool _hasProceduralMap;
+
+    [RelayCommand]
+    private void CancelInspectAsset() => _inspectCts?.Cancel();
+    [ObservableProperty] private string _proceduralMapTitle = string.Empty;
+    [ObservableProperty] private string _proceduralMapTilesBadge = string.Empty;
+    [ObservableProperty] private decimal? _proceduralMapSeed = 1;
+    private string? _activeProceduralMapPath;
+
     partial void OnHierarchySearchQueryChanged(string value) => RefreshFilteredSceneMeshes();
     partial void OnMaterialSearchQueryChanged(string value) => RefreshSelectedMeshMaterials();
     partial void OnSceneRightPanelTabIndexChanged(int value)
@@ -1404,10 +1415,16 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
         bool isWorldAsset = item.Path.EndsWith(".umap", StringComparison.OrdinalIgnoreCase);
         StatusText = isWorldAsset ? $"Loading 3D World {item.Name}..." : $"Inspecting {item.Name}...";
+        IsInspectingAsset = true;
+        IsBusy = true;
 
         try
         {
-            var result = await _workspace.InspectAssetAsync(item, ct);
+            var result = await _workspace.InspectAssetAsync(item, ct, msg =>
+            {
+                if (!ct.IsCancellationRequested)
+                    Avalonia.Threading.Dispatcher.UIThread.Post(() => StatusText = msg);
+            });
             ct.ThrowIfCancellationRequested();
 
             ApplyInspectorHeader(item);
@@ -1462,12 +1479,27 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
                 else
                 {
                     SceneLights = null;
+                    HasProceduralMap = false;
+                    _activeProceduralMapPath = null;
                     SetSingleMeshSceneInternal(result.Mesh);
                 }
             }
             else if (result.WorldSceneMeshes is { Count: > 0 } worldMeshes)
             {
                 SceneLights = result.WorldSceneLights;
+                if (result.ProceduralMap != null)
+                {
+                    HasProceduralMap = true;
+                    _activeProceduralMapPath = result.ProceduralMap.MapAssetPath;
+                    ProceduralMapTitle = result.ProceduralMap.MapName;
+                    ProceduralMapTilesBadge = $"{result.ProceduralMap.PlacedTileCount} tiles ({result.ProceduralMap.GridWidth}×{result.ProceduralMap.GridHeight})";
+                    ProceduralMapSeed = result.ProceduralMap.Seed;
+                }
+                else
+                {
+                    HasProceduralMap = false;
+                    _activeProceduralMapPath = null;
+                }
                 SetWorldMapSceneInternal(worldMeshes);
             }
             else if (result.Animation != null)
@@ -1478,6 +1510,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             else if (!IsMeshAppendMode || SceneMeshes.Count == 0)
             {
                 SceneLights = null;
+                HasProceduralMap = false;
+                _activeProceduralMapPath = null;
                 ClearSceneInternal();
             }
 
@@ -1540,12 +1574,22 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         }
         catch (OperationCanceledException)
         {
-            // Superseded by newer selection
+            if (ct.IsCancellationRequested && _inspectCts?.Token == ct)
+                StatusText = "Inspection cancelled.";
         }
         catch (Exception ex)
         {
             StatusText = $"Inspect error: {ex.Message}";
             AddLog($"[ERROR] Inspecting {item.Path}: {ex.Message}");
+        }
+        finally
+        {
+            // Only clear busy flags if this inspection wasn't superseded by a newer one
+            if (_inspectCts == null || _inspectCts.Token == ct)
+            {
+                IsInspectingAsset = false;
+                IsBusy = false;
+            }
         }
     }
 
@@ -1922,6 +1966,67 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             IsInspectorExpanded = false;
         SelectedFile = null;
         HasSelectedAsset = false;
+        HasProceduralMap = false;
+        _activeProceduralMapPath = null;
+    }
+
+    [RelayCommand]
+    private async Task RegenerateProceduralMapAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_activeProceduralMapPath) || IsBusy)
+            return;
+
+        int seed = (int)Math.Clamp((long)(ProceduralMapSeed ?? 1), 0, int.MaxValue);
+        _inspectCts?.Cancel();
+        _inspectCts = new CancellationTokenSource();
+        var ct = _inspectCts.Token;
+
+        IsInspectingAsset = true;
+        IsBusy = true;
+        StatusText = $"Generating '{ProceduralMapTitle}' (Seed {seed})...";
+        try
+        {
+            var (entries, meta, warn) = await _workspace.RegenerateProceduralMapAsync(_activeProceduralMapPath, seed, ct, msg =>
+            {
+                if (!ct.IsCancellationRequested)
+                    Avalonia.Threading.Dispatcher.UIThread.Post(() => StatusText = msg);
+            });
+            ct.ThrowIfCancellationRequested();
+
+            if (entries.Count > 0)
+            {
+                SetWorldMapSceneInternal(entries);
+                ProceduralMapTilesBadge = $"{meta.PlacedTileCount} tiles ({meta.GridWidth}×{meta.GridHeight})";
+                StatusText = $"Generated '{meta.MapName}' (Seed {meta.Seed}) — {meta.PlacedTileCount} tiles, {meta.MeshEntryCount:N0} mesh components.";
+                AddLog($"[OK] Procedural map '{meta.MapName}' regenerated with Seed {meta.Seed} ({meta.PlacedTileCount} tiles, {meta.MeshEntryCount:N0} meshes).");
+            }
+            else if (!string.IsNullOrEmpty(warn))
+            {
+                StatusText = warn;
+                AddLog($"[WARN] {warn}");
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            StatusText = "Map generation cancelled.";
+        }
+        catch (Exception ex)
+        {
+            StatusText = $"Procedural map generation failed: {ex.Message}";
+            AddLog($"[ERROR] Procedural map generation failed: {ex.Message}");
+        }
+        finally
+        {
+            IsInspectingAsset = false;
+            IsBusy = false;
+        }
+    }
+
+    [RelayCommand]
+    private async Task RandomizeProceduralMapAsync()
+    {
+        ProceduralMapSeed = Random.Shared.Next(1, 100000);
+        await RegenerateProceduralMapAsync();
     }
 
     [RelayCommand]

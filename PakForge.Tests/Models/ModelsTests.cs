@@ -160,6 +160,37 @@ public sealed class ModelsTests
         }
     }
 
+    [Theory]
+    [InlineData(0, 0, 0f)]
+    [InlineData(4, 4, 0f)]
+    [InlineData(unchecked((int)0xA0000004), 4, 90f)]
+    [InlineData(unchecked((int)0xC0000002), 2, 180f)]
+    [InlineData(unchecked((int)0x60000004), 4, 270f)]
+    public void DbdProceduralMapService_UnpackPaperTileIndex_DecodesIndexAndRotation(int packed, int expectedIdx, float expectedYaw)
+    {
+        var (idx, yaw) = DbdProceduralMapService.UnpackPaperTileIndex(packed);
+        Assert.Equal(expectedIdx, idx);
+        Assert.Equal(expectedYaw, yaw);
+    }
+
+    [Fact]
+    public void DbdProceduralMapService_MapsTileIndicesAndThemePaths()
+    {
+        Assert.Equal("Blocker", DbdProceduralMapService.MapBaseTileIndex(0));
+        Assert.Equal("Forest", DbdProceduralMapService.MapBaseTileIndex(2));
+        Assert.Equal("Building", DbdProceduralMapService.MapBaseTileIndex(3));
+        Assert.Equal("Maze", DbdProceduralMapService.MapBaseTileIndex(4));
+        Assert.Equal("Landmark", DbdProceduralMapService.MapBaseTileIndex(5));
+
+        Assert.Equal("Straight", DbdProceduralMapService.MapPathTileIndex(0));
+        Assert.Equal("Corner", DbdProceduralMapService.MapPathTileIndex(2));
+        Assert.Equal("TJunction", DbdProceduralMapService.MapPathTileIndex(4));
+
+        Assert.Equal("Light", DbdProceduralMapService.MapDensityTileIndex(0));
+        Assert.Equal("Moderate", DbdProceduralMapService.MapDensityTileIndex(1));
+        Assert.Equal("Heavy", DbdProceduralMapService.MapDensityTileIndex(2));
+    }
+
     [Fact]
     public void UnrealWorkspaceService_ReturnsEngineVersionsWithUE5First()
     {

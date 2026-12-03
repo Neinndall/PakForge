@@ -181,6 +181,18 @@ public sealed class ComputedDiffResult
     public required int ChangeHunkCount { get; init; }
 }
 
+public sealed class ProceduralMapMetadata
+{
+    public required string MapName { get; init; }
+    public required string MapAssetPath { get; init; }
+    public required string ThemeFolder { get; init; }
+    public int Seed { get; init; }
+    public int GridWidth { get; init; }
+    public int GridHeight { get; init; }
+    public int PlacedTileCount { get; init; }
+    public int MeshEntryCount { get; init; }
+}
+
 public sealed class AssetInspectionResult
 {
     public required string AssetPath { get; init; }
@@ -192,6 +204,7 @@ public sealed class AssetInspectionResult
     public MeshPreviewData? Mesh { get; set; }
     public List<SceneMeshEntry>? WorldSceneMeshes { get; set; }
     public List<SceneLightData>? WorldSceneLights { get; set; }
+    public ProceduralMapMetadata? ProceduralMap { get; set; }
     public AnimationClipData? Animation { get; set; }
     public AudioPreviewData? Audio { get; set; }
     public StructuredTableData? Table { get; set; }

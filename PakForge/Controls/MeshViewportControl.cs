@@ -310,6 +310,12 @@ public sealed class MeshViewportControl : OpenGlControlBase, ICustomHitTest
     private int _shadowFbo;
     private int _shadowDepthTex;
     private bool _shadowReady;
+    private bool _shadowMapDirty = true;
+    private int _cachedShadowSceneVersion = -1;
+    private int _cachedShadowVisibleCount = -1;
+    private Vector3 _cachedShadowKeyDir;
+    private Matrix4x4 _cachedLightSpaceMatrix = Matrix4x4.Identity;
+    private readonly Vector4[] _frustumPlanes = new Vector4[6];
 
     private int _whiteTexture;
     private readonly Dictionary<string, GpuMeshResource> _gpuMeshes = new(StringComparer.OrdinalIgnoreCase);
@@ -1214,77 +1220,95 @@ public sealed class MeshViewportControl : OpenGlControlBase, ICustomHitTest
             : Vector3.Normalize(-camForward * 0.45f - camRight * 0.80f + camUp * 0.38f);
         var rimDir = Vector3.Normalize(camForward * 0.72f - camRight * 0.38f + camUp * 0.58f);
 
-        // 0. Shadow Map Depth Pass (3072x3072 orthographic directional sun shadow)
-        Matrix4x4 lightSpaceMatrix = Matrix4x4.Identity;
+        // 0. Shadow Map Depth Pass (3072x3072 orthographic directional sun shadow — cached for static scenes!)
+        Matrix4x4 lightSpaceMatrix = _cachedLightSpaceMatrix;
         bool shadowsActive = ShowShadows && _shadowReady && ShadingMode == MeshShadingMode.Textured;
         if (shadowsActive)
         {
-            var sCenter = _sceneCenter;
-            float sRadius = Math.Max(_sceneShadowRadius, 20f);
-            float extent = Math.Max(sRadius * 1.95f, 40f);
-            var lightPos = sCenter + keyDir * (sRadius * 2.8f);
-            var lightUp = MathF.Abs(Vector3.Dot(keyDir, Vector3.UnitY)) > 0.98f ? Vector3.UnitZ : Vector3.UnitY;
-            var lightView = Matrix4x4.CreateLookAt(lightPos, sCenter, lightUp);
-            var lightProj = Matrix4x4.CreateOrthographic(extent, extent, 1.0f, Math.Max(sRadius * 7.0f, 200f));
-            lightSpaceMatrix = lightView * lightProj;
+            int visibleCount = 0;
+            for (int i = 0; i < entries.Count; i++)
+                if (entries[i].IsVisible) visibleCount++;
 
-            gl.BindFramebuffer(GL_FRAMEBUFFER, _shadowFbo);
-            gl.Viewport(0, 0, ShadowMapSize, ShadowMapSize);
-            gl.DepthMask(1);
-            gl.Disable(GL_BLEND);
-            _glColorMask?.Invoke(0, 0, 0, 0);
-            gl.Clear(GL_DEPTH_BUFFER_BIT);
+            bool needShadowRender = _shadowMapDirty ||
+                                    frameSkinMatrices != null ||
+                                    _cachedShadowSceneVersion != SceneVersion ||
+                                    _cachedShadowVisibleCount != visibleCount ||
+                                    Vector3.DistanceSquared(_cachedShadowKeyDir, keyDir) > 1e-6f;
 
-            gl.UseProgram(_shadowProgram);
-            foreach (var entry in entries)
+            if (needShadowRender)
             {
-                if (!entry.IsVisible) continue;
-                if (!_gpuMeshes.TryGetValue(entry.MeshId, out var res) || res.Vao == 0 || res.Sections.Count == 0)
-                    continue;
+                var sCenter = _sceneCenter;
+                float sRadius = Math.Max(_sceneShadowRadius, 20f);
+                float extent = Math.Max(sRadius * 1.95f, 40f);
+                var lightPos = sCenter + keyDir * (sRadius * 2.8f);
+                var lightUp = MathF.Abs(Vector3.Dot(keyDir, Vector3.UnitY)) > 0.98f ? Vector3.UnitZ : Vector3.UnitY;
+                var lightView = Matrix4x4.CreateLookAt(lightPos, sCenter, lightUp);
+                var lightProj = Matrix4x4.CreateOrthographic(extent, extent, 1.0f, Math.Max(sRadius * 7.0f, 200f));
+                lightSpaceMatrix = lightView * lightProj;
+                _cachedLightSpaceMatrix = lightSpaceMatrix;
+                _cachedShadowSceneVersion = SceneVersion;
+                _cachedShadowVisibleCount = visibleCount;
+                _cachedShadowKeyDir = keyDir;
+                _shadowMapDirty = false;
 
-                if (res.HasSkinning && _uShadowBoneMatrices >= 0 &&
-                    frameSkinMatrices != null &&
-                    frameSkinMatrices.TryGetValue(entry.Id, out var mats) && mats.Length > 0)
+                gl.BindFramebuffer(GL_FRAMEBUFFER, _shadowFbo);
+                gl.Viewport(0, 0, ShadowMapSize, ShadowMapSize);
+                gl.DepthMask(1);
+                gl.Disable(GL_BLEND);
+                _glColorMask?.Invoke(0, 0, 0, 0);
+                gl.Clear(GL_DEPTH_BUFFER_BIT);
+
+                gl.UseProgram(_shadowProgram);
+                foreach (var entry in entries)
                 {
-                    int boneUploadCount = Math.Min(mats.Length, MaxSkinBones);
-                    fixed (Matrix4x4* mPtr = mats)
+                    if (!entry.IsVisible) continue;
+                    if (!_gpuMeshes.TryGetValue(entry.MeshId, out var res) || res.Vao == 0 || res.Sections.Count == 0)
+                        continue;
+
+                    if (res.HasSkinning && _uShadowBoneMatrices >= 0 &&
+                        frameSkinMatrices != null &&
+                        frameSkinMatrices.TryGetValue(entry.Id, out var mats) && mats.Length > 0)
                     {
-                        gl.UniformMatrix4fv(_uShadowBoneMatrices, boneUploadCount, false, &mPtr->M11);
+                        int boneUploadCount = Math.Min(mats.Length, MaxSkinBones);
+                        fixed (Matrix4x4* mPtr = mats)
+                        {
+                            gl.UniformMatrix4fv(_uShadowBoneMatrices, boneUploadCount, false, &mPtr->M11);
+                        }
+                        _glUniform1i?.Invoke(_uShadowHasSkinning, 1);
                     }
-                    _glUniform1i?.Invoke(_uShadowHasSkinning, 1);
-                }
-                else
-                {
-                    _glUniform1i?.Invoke(_uShadowHasSkinning, 0);
-                }
-
-                gl.BindVertexArray(res.Vao);
-                gl.BindBuffer(GL_ELEMENT_ARRAY_BUFFER, res.Ebo);
-
-                int instCount = entry.InstanceMatricesOpenGl is { Count: > 0 } instList ? instList.Count : 1;
-                for (int instIdx = 0; instIdx < instCount; instIdx++)
-                {
-                    var world = entry.InstanceMatricesOpenGl is { Count: > 0 } il ? il[instIdx] : entry.WorldMatrixOpenGl;
-                    var shadowMvp = world * lightSpaceMatrix;
-                    gl.UniformMatrix4fv(_uShadowMvp, 1, false, &shadowMvp.M11);
-
-                    foreach (var sec in res.Sections)
+                    else
                     {
-                        var mat = sec.MaterialIndex >= 0 && sec.MaterialIndex < res.Mesh.Materials.Count
-                            ? res.Mesh.Materials[sec.MaterialIndex]
-                            : null;
-                        if (mat != null && !mat.IsVisible)
-                            continue;
-                        if (mat?.IsTranslucent == true && mat.ShadingProfile != MaterialShadingProfile.Hair)
-                            continue;
-                        gl.DrawElements(GL_TRIANGLES, sec.IndexCount, GL_UNSIGNED_INT, (IntPtr)(sec.FirstIndex * sizeof(uint)));
+                        _glUniform1i?.Invoke(_uShadowHasSkinning, 0);
+                    }
+
+                    gl.BindVertexArray(res.Vao);
+                    gl.BindBuffer(GL_ELEMENT_ARRAY_BUFFER, res.Ebo);
+
+                    int instCount = entry.InstanceMatricesOpenGl is { Count: > 0 } instList ? instList.Count : 1;
+                    for (int instIdx = 0; instIdx < instCount; instIdx++)
+                    {
+                        var world = entry.InstanceMatricesOpenGl is { Count: > 0 } il ? il[instIdx] : entry.WorldMatrixOpenGl;
+                        var shadowMvp = world * lightSpaceMatrix;
+                        gl.UniformMatrix4fv(_uShadowMvp, 1, false, &shadowMvp.M11);
+
+                        foreach (var sec in res.Sections)
+                        {
+                            var mat = sec.MaterialIndex >= 0 && sec.MaterialIndex < res.Mesh.Materials.Count
+                                ? res.Mesh.Materials[sec.MaterialIndex]
+                                : null;
+                            if (mat != null && !mat.IsVisible)
+                                continue;
+                            if (mat?.IsTranslucent == true && mat.ShadingProfile != MaterialShadingProfile.Hair)
+                                continue;
+                            gl.DrawElements(GL_TRIANGLES, sec.IndexCount, GL_UNSIGNED_INT, (IntPtr)(sec.FirstIndex * sizeof(uint)));
+                        }
                     }
                 }
+
+                _glColorMask?.Invoke(1, 1, 1, 1);
+                gl.BindFramebuffer(GL_FRAMEBUFFER, fb);
+                gl.Viewport(0, 0, width, height);
             }
-
-            _glColorMask?.Invoke(1, 1, 1, 1);
-            gl.BindFramebuffer(GL_FRAMEBUFFER, fb);
-            gl.Viewport(0, 0, width, height);
         }
 
         // 1. Ground Grid
@@ -1371,6 +1395,10 @@ public sealed class MeshViewportControl : OpenGlControlBase, ICustomHitTest
         gl.Uniform1f(_uExposure, (float)Math.Clamp(Exposure, 0.2, 3.0));
         string? selectedId = SelectedEntryId;
 
+        // Extract 6 view frustum planes once per frame for fast bounding-sphere culling
+        ExtractFrustumPlanes(viewProj, _frustumPlanes);
+        bool useFrustumCulling = entries.Count > 12;
+
         // Pass 0 = Opaque & Masked, Pass 1 = Translucent (eye cornea, glass, veils)
         for (int pass = 0; pass < 2; pass++)
         {
@@ -1392,6 +1420,34 @@ public sealed class MeshViewportControl : OpenGlControlBase, ICustomHitTest
                 if (!entry.IsVisible) continue;
                 if (!_gpuMeshes.TryGetValue(entry.MeshId, out var res) || res.Vao == 0 || res.Sections.Count == 0)
                     continue;
+
+                // Quick pass relevance check: skip VAO/texture/uniform overhead if no section belongs to this pass
+                bool hasRelevantSection = false;
+                for (int sIdx = 0; sIdx < res.Sections.Count; sIdx++)
+                {
+                    var s = res.Sections[sIdx];
+                    var m = s.MaterialIndex >= 0 && s.MaterialIndex < res.Mesh.Materials.Count
+                        ? res.Mesh.Materials[s.MaterialIndex]
+                        : null;
+                    if (m != null && !m.IsVisible) continue;
+                    bool isTrans = m?.IsTranslucent == true && m.ShadingProfile != MaterialShadingProfile.Hair;
+                    if (isTrans == translucentPass)
+                    {
+                        hasRelevantSection = true;
+                        break;
+                    }
+                }
+                if (!hasRelevantSection) continue;
+
+                var instList = entry.InstanceMatricesOpenGl;
+                int instCount = instList is { Count: > 0 } ? instList.Count : 1;
+
+                // Single-instance fast frustum reject before binding VAO/textures/uniforms
+                if (useFrustumCulling && instCount == 1 &&
+                    !IsSphereInFrustum(_frustumPlanes, res.Mesh.BoundsCenter, res.Mesh.BoundsRadius, entry.WorldMatrixOpenGl))
+                {
+                    continue;
+                }
 
                 if (res.HasSkinning && _uBoneMatrices >= 0 &&
                     frameSkinMatrices != null &&
@@ -1422,70 +1478,91 @@ public sealed class MeshViewportControl : OpenGlControlBase, ICustomHitTest
                 gl.BindVertexArray(res.Vao);
                 gl.BindBuffer(GL_ELEMENT_ARRAY_BUFFER, res.Ebo);
 
-                int instCount = entry.InstanceMatricesOpenGl is { Count: > 0 } instList ? instList.Count : 1;
-                for (int instIdx = 0; instIdx < instCount; instIdx++)
+                // Section-outer / instance-inner loop: binds 6 PBR textures & 10 material uniforms ONCE per section
+                // instead of rebinding them for every foliage/prop instance!
+                foreach (var sec in res.Sections)
                 {
-                    var world = entry.InstanceMatricesOpenGl is { Count: > 0 } il ? il[instIdx] : entry.WorldMatrixOpenGl;
-                    var actorMvp = world * viewProj;
-                    gl.UniformMatrix4fv(_uMvp, 1, false, &actorMvp.M11);
-                    if (_uModel >= 0)
-                        gl.UniformMatrix4fv(_uModel, 1, false, &world.M11);
+                    var mat = sec.MaterialIndex >= 0 && sec.MaterialIndex < res.Mesh.Materials.Count
+                        ? res.Mesh.Materials[sec.MaterialIndex]
+                        : null;
 
-                    foreach (var sec in res.Sections)
+                    if (mat != null && !mat.IsVisible)
+                        continue;
+
+                    bool isMatTranslucent = mat?.IsTranslucent == true && mat.ShadingProfile != MaterialShadingProfile.Hair;
+                    if (isMatTranslucent != translucentPass)
+                        continue;
+
+                    res.MaterialTextures.TryGetValue(mat?.Index ?? -1, out var texSet);
+
+                    BindMaterialSlot(gl, 0, texSet?.AlbedoTex ?? 0, _uHasAlbedoTex);
+                    BindMaterialSlot(gl, 1, texSet?.NormalTex ?? 0, _uHasNormalTex);
+                    BindMaterialSlot(gl, 2, texSet?.OrmTex ?? 0, _uHasOrmTex);
+                    BindMaterialSlot(gl, 3, texSet?.OcclusionTex ?? 0, _uHasOcclusionTex);
+                    BindMaterialSlot(gl, 4, texSet?.EmissiveTex ?? 0, _uHasEmissiveTex);
+                    BindMaterialSlot(gl, 5, texSet?.OpacityTex ?? 0, _uHasOpacityTex);
+
+                    var color = mat?.BaseColor ?? new Vector4(0.76f, 0.80f, 0.85f, 1.0f);
+                    var emi = mat?.EmissiveColor ?? Vector3.Zero;
+                    var ormCh = mat?.OrmChannelMap ?? new Vector3(0, 1, 2);
+
+                    _glUniform4f?.Invoke(_uBaseColor, color.X, color.Y, color.Z, color.W);
+                    _glUniform3f?.Invoke(_uEmissiveColor, emi.X, emi.Y, emi.Z);
+                    gl.Uniform1f(_uRoughness, mat?.Roughness ?? 0.62f);
+                    gl.Uniform1f(_uMetallic, mat?.Metallic ?? 0.0f);
+                    gl.Uniform1f(_uAlphaCutoff, mat?.AlphaCutoff ?? 0.35f);
+                    _glUniform3f?.Invoke(_uOrmChannels, ormCh.X, ormCh.Y, ormCh.Z);
+                    _glUniform1i?.Invoke(_uShadingProfile, (int)(mat?.ShadingProfile ?? MaterialShadingProfile.DefaultLit));
+                    _glUniform1i?.Invoke(_uUseAlphaCutout, mat?.UseAlphaCutout == true ? 1 : 0);
+                    _glUniform1i?.Invoke(_uIsTranslucent, isMatTranslucent ? 1 : 0);
+
+                    for (int instIdx = 0; instIdx < instCount; instIdx++)
                     {
-                        var mat = sec.MaterialIndex >= 0 && sec.MaterialIndex < res.Mesh.Materials.Count
-                            ? res.Mesh.Materials[sec.MaterialIndex]
-                            : null;
-
-                        if (mat != null && !mat.IsVisible)
+                        var world = instList is { Count: > 0 } ? instList[instIdx] : entry.WorldMatrixOpenGl;
+                        if (useFrustumCulling && instCount > 1 &&
+                            !IsSphereInFrustum(_frustumPlanes, res.Mesh.BoundsCenter, res.Mesh.BoundsRadius, world))
+                        {
                             continue;
+                        }
 
-                        bool isMatTranslucent = mat?.IsTranslucent == true && mat.ShadingProfile != MaterialShadingProfile.Hair;
-                        if (isMatTranslucent != translucentPass)
-                            continue;
-
-                        res.MaterialTextures.TryGetValue(mat?.Index ?? -1, out var texSet);
-
-                        BindMaterialSlot(gl, 0, texSet?.AlbedoTex ?? 0, _uHasAlbedoTex);
-                        BindMaterialSlot(gl, 1, texSet?.NormalTex ?? 0, _uHasNormalTex);
-                        BindMaterialSlot(gl, 2, texSet?.OrmTex ?? 0, _uHasOrmTex);
-                        BindMaterialSlot(gl, 3, texSet?.OcclusionTex ?? 0, _uHasOcclusionTex);
-                        BindMaterialSlot(gl, 4, texSet?.EmissiveTex ?? 0, _uHasEmissiveTex);
-                        BindMaterialSlot(gl, 5, texSet?.OpacityTex ?? 0, _uHasOpacityTex);
-
-                        var color = mat?.BaseColor ?? new Vector4(0.76f, 0.80f, 0.85f, 1.0f);
-                        var emi = mat?.EmissiveColor ?? Vector3.Zero;
-                        var ormCh = mat?.OrmChannelMap ?? new Vector3(0, 1, 2);
-
-                        _glUniform4f?.Invoke(_uBaseColor, color.X, color.Y, color.Z, color.W);
-                        _glUniform3f?.Invoke(_uEmissiveColor, emi.X, emi.Y, emi.Z);
-                        gl.Uniform1f(_uRoughness, mat?.Roughness ?? 0.62f);
-                        gl.Uniform1f(_uMetallic, mat?.Metallic ?? 0.0f);
-                        gl.Uniform1f(_uAlphaCutoff, mat?.AlphaCutoff ?? 0.35f);
-                        _glUniform3f?.Invoke(_uOrmChannels, ormCh.X, ormCh.Y, ormCh.Z);
-                        _glUniform1i?.Invoke(_uShadingProfile, (int)(mat?.ShadingProfile ?? MaterialShadingProfile.DefaultLit));
-                        _glUniform1i?.Invoke(_uUseAlphaCutout, mat?.UseAlphaCutout == true ? 1 : 0);
-                        _glUniform1i?.Invoke(_uIsTranslucent, isMatTranslucent ? 1 : 0);
+                        var actorMvp = world * viewProj;
+                        gl.UniformMatrix4fv(_uMvp, 1, false, &actorMvp.M11);
+                        if (_uModel >= 0)
+                            gl.UniformMatrix4fv(_uModel, 1, false, &world.M11);
 
                         gl.DrawElements(GL_TRIANGLES, sec.IndexCount, GL_UNSIGNED_INT, (IntPtr)(sec.FirstIndex * sizeof(uint)));
                     }
+                }
 
-                    if (drawWire && !translucentPass && res.WireEbo != 0 && res.WireIndexCount > 0)
+                if (drawWire && !translucentPass && res.WireEbo != 0 && res.WireIndexCount > 0)
+                {
+                    _glUniform1i?.Invoke(_uShadingMode, 4);
+                    if (ShadingMode == MeshShadingMode.Wireframe)
+                        _glUniform4f?.Invoke(_uWireColor, 0.22f, 0.74f, 0.97f, 0.92f);
+                    else
+                        _glUniform4f?.Invoke(_uWireColor, 0.22f, 0.74f, 0.97f, 0.35f);
+
+                    gl.Enable(GL_BLEND);
+                    _glBlendFunc?.Invoke(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+                    gl.BindBuffer(GL_ELEMENT_ARRAY_BUFFER, res.WireEbo);
+                    for (int instIdx = 0; instIdx < instCount; instIdx++)
                     {
-                        _glUniform1i?.Invoke(_uShadingMode, 4);
-                        if (ShadingMode == MeshShadingMode.Wireframe)
-                            _glUniform4f?.Invoke(_uWireColor, 0.22f, 0.74f, 0.97f, 0.92f);
-                        else
-                            _glUniform4f?.Invoke(_uWireColor, 0.22f, 0.74f, 0.97f, 0.35f);
+                        var world = instList is { Count: > 0 } ? instList[instIdx] : entry.WorldMatrixOpenGl;
+                        if (useFrustumCulling && instCount > 1 &&
+                            !IsSphereInFrustum(_frustumPlanes, res.Mesh.BoundsCenter, res.Mesh.BoundsRadius, world))
+                        {
+                            continue;
+                        }
 
-                        gl.Enable(GL_BLEND);
-                        _glBlendFunc?.Invoke(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-                        gl.BindBuffer(GL_ELEMENT_ARRAY_BUFFER, res.WireEbo);
+                        var actorMvp = world * viewProj;
+                        gl.UniformMatrix4fv(_uMvp, 1, false, &actorMvp.M11);
+                        if (_uModel >= 0)
+                            gl.UniformMatrix4fv(_uModel, 1, false, &world.M11);
                         gl.DrawElements(GL_LINES, res.WireIndexCount, GL_UNSIGNED_INT, IntPtr.Zero);
-                        gl.Disable(GL_BLEND);
-                        _glUniform1i?.Invoke(_uShadingMode, shaderMode);
-                        gl.BindBuffer(GL_ELEMENT_ARRAY_BUFFER, res.Ebo);
                     }
+                    gl.Disable(GL_BLEND);
+                    _glUniform1i?.Invoke(_uShadingMode, shaderMode);
+                    gl.BindBuffer(GL_ELEMENT_ARRAY_BUFFER, res.Ebo);
                 }
 
                 if (drawWire && !translucentPass)
@@ -1502,6 +1579,41 @@ public sealed class MeshViewportControl : OpenGlControlBase, ICustomHitTest
         gl.BindVertexArray(0);
         gl.BindTexture(GL_TEXTURE_2D, 0);
         gl.UseProgram(0);
+    }
+
+    private static void ExtractFrustumPlanes(in Matrix4x4 m, Vector4[] planes)
+    {
+        // Row-vector System.Numerics clip planes: Left, Right, Bottom, Top, Near, Far
+        planes[0] = NormalizePlane(new Vector4(m.M14 + m.M11, m.M24 + m.M21, m.M34 + m.M31, m.M44 + m.M41));
+        planes[1] = NormalizePlane(new Vector4(m.M14 - m.M11, m.M24 - m.M21, m.M34 - m.M31, m.M44 - m.M41));
+        planes[2] = NormalizePlane(new Vector4(m.M14 + m.M12, m.M24 + m.M22, m.M34 + m.M32, m.M44 + m.M42));
+        planes[3] = NormalizePlane(new Vector4(m.M14 - m.M12, m.M24 - m.M22, m.M34 - m.M32, m.M44 - m.M42));
+        planes[4] = NormalizePlane(new Vector4(m.M14 + m.M13, m.M24 + m.M23, m.M34 + m.M33, m.M44 + m.M43));
+        planes[5] = NormalizePlane(new Vector4(m.M14 - m.M13, m.M24 - m.M23, m.M34 - m.M33, m.M44 - m.M43));
+    }
+
+    private static Vector4 NormalizePlane(Vector4 p)
+    {
+        float len = MathF.Sqrt(p.X * p.X + p.Y * p.Y + p.Z * p.Z);
+        return len > 1e-6f ? p / len : p;
+    }
+
+    private static bool IsSphereInFrustum(Vector4[] planes, Vector3 localCenter, float localRadius, in Matrix4x4 world)
+    {
+        var wc = Vector3.Transform(localCenter, world);
+        float sx = world.M11 * world.M11 + world.M12 * world.M12 + world.M13 * world.M13;
+        float sy = world.M21 * world.M21 + world.M22 * world.M22 + world.M23 * world.M23;
+        float sz = world.M31 * world.M31 + world.M32 * world.M32 + world.M33 * world.M33;
+        float maxScale = MathF.Sqrt(MathF.Max(sx, MathF.Max(sy, sz)));
+        float r = MathF.Max(localRadius * maxScale * 1.15f, 1.0f);
+
+        for (int i = 0; i < 6; i++)
+        {
+            var p = planes[i];
+            if (p.X * wc.X + p.Y * wc.Y + p.Z * wc.Z + p.W < -r)
+                return false;
+        }
+        return true;
     }
 
     private void BindMaterialSlot(GlInterface gl, int unit, int texId, int hasUniformLoc)
@@ -1828,10 +1940,7 @@ public sealed class MeshViewportControl : OpenGlControlBase, ICustomHitTest
         }
         else if (props.IsRightButtonPressed)
         {
-            if (_isWorldFreeCamera)
-                _isFreeLooking = true;
-            else
-                _isPanning = true;
+            _isPanning = true;
             e.Pointer.Capture(this);
             e.Handled = true;
         }

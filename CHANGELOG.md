@@ -3,10 +3,11 @@
 PakForge | v1.1.1.0
 
 PATCH UPDATE
-This update introduces a full Audio Studio for Unreal Engine 4/5 and Wwise audio banks, alongside pinned Favorites, in-file Content Search, native standalone image preview, configurable Export Settings, and adaptive right-click Smart Export menus.
+This update introduces a full Audio Studio for Unreal Engine 4/5 and Wwise audio banks, a generic Dead by Daylight Procedural Map Generator with Seed/Regenerate/Randomize controls, pinned Favorites, in-file Content Search, native standalone image preview, configurable Export Settings, adaptive right-click Smart Export menus, and major 3D viewport performance optimizations.
 
 New Features
   - Audio Studio & Wwise Support / Added a contextual Audio tab with an interactive waveform player (Play/Pause, Stop, Loop, click/drag seek, volume), bundled vgmstream decoding, and embedded tracklists for UE4/UE5 USoundWave, Wwise SoundBanks (.bnk, .pck), Wwise Media (.wem, UAkMediaAssetData), direct AkAudioEvent (.uasset) stream resolution, automatic HIRC + FNV-1 Event name & VO/AMB/MUS/UI/SFX category tagging, and loose audio files (.wav, .ogg, .mp3, .binka, .rada), plus single-track and full-bank WAV/Raw export.
+  - Procedural Map Generator (Dead by Daylight) / Added generic UPaperTileMap procedural map assembly across Dead by Daylight realms (base, DLC, plugin realms, and 2v8 Calamari maps) with parallel Blueprint SCS mesh/foliage/ChildActor extraction, shared mesh/texture caching for sub-second regeneration, live loading progress with status-bar Cancel, and an in-viewport Seed panel (Seed, Regenerate, Randomize).
   - Pinned Favorites / Added a collapsible per-profile Favorites section in the Explorer sidebar supporting both folders and individual files, with one-click jump/open navigation, custom aliases, up/down reordering, right-click Add/Remove menus, star indicators in the tree and asset list, and graceful dimming for paths missing in newer mounts.
   - In-File Content Search / Added a Content toggle (with an optional + .uasset toggle) next to Global and Regex in the Asset List search bar to scan inside text, config, localization (.ini, .json, .txt, .cfg, .xml, .csv, .locres) and .uasset/.umap packages in parallel (supporting Regex, Enter/Search trigger, and live Cancel), listing every matching file directly in the Asset List.
   - Standalone Image Preview / Preview loose image files (.png, .jpg, .jpeg, .webp, .bmp, .gif, .tga, .tif, .tiff, .ico, .svg) directly inside the Texture2D viewer with high-DPI vector SVG rendering, alpha checkerboard, zoom, RGBA/R/G/B/A channel isolation, metadata/XML readout, PNG/DDS export, and OLD vs NEW visual diffing.
@@ -14,6 +15,7 @@ New Features
   - Context-Menu Smart Export / Added right-click Export and Export As menus to Explorer folders (including All Files) and Asset List items (single or multi-select), automatically tailoring visible export formats to each file type (Smart, JSON, Raw, Texture, 3D Mesh, Animation, Save As) with live Cancel support in the status bar.
 
 Improvements
+  - 3D Viewport Performance & Controls / Added static Shadow Map caching, 6-plane frustum culling, section-batched PBR material binding, and opaque/translucent pass skipping for smoother 3D FPS across worlds and procedural maps; unified right-click (RMB) camera panning across models, .umap worlds, and procedural maps, and enabled the status-bar progress indicator and Cancel button during heavy asset inspection.
   - Top Bar & Menus / Removed the redundant top-right Batch Export bar and streamlined File, View, and Settings menus to eliminate duplicate export, folder, and filter-mode entries.
   - Asset Search Bar / Removed the redundant file-extension dropdown so the search bar spans full width cleanly while keeping instant extension typing (.bnk, .wem, .uasset, .png) and Content search.
   - 3D Scene Panel Layout / Separated the Hierarchy and Materials header tabs from the Clear and All/None actions by placing contextual controls next to the filter box, preventing the panel close button from clipping.
