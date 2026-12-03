@@ -2945,6 +2945,17 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         AddLog(StatusText);
     }
 
+    public void AssignGeneratedUsmapToSelectedProfile(string usmapPath)
+    {
+        if (SelectedProfile == null || string.IsNullOrWhiteSpace(usmapPath))
+            return;
+
+        SelectedProfile.UsmapPath = usmapPath;
+        SaveProfiles();
+        StatusText = $"Assigned static mappings '{Path.GetFileName(usmapPath)}' to profile '{SelectedProfile.Name}'. Remount to apply.";
+        AddLog(StatusText);
+    }
+
     public string GetExportDirectory()
     {
         var outputDir = SelectedProfile?.ExportDirectory;

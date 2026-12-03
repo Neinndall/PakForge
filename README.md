@@ -47,6 +47,7 @@ Designed for fast datamining and asset inspection workflows, PakForge combines a
 
 ### Game Profiles & Archive Mounting
 - **Persistent Game Profiles**: Save multiple UE4/UE5 game configurations (`%AppData%\PakForge\profiles.json`) with `Paks` directory, searchable `EGame` engine version, Main AES key, Dynamic GUID → AES keys, `.usmap` mappings, default export directory, and per-profile **Pinned Favorites**.
+- **Static Mapping Generation (`.usmap`)**: Generate Unreal Engine 4.18+ / UE5 `.usmap` reflection mappings offline directly from `*-Win64-Shipping.exe` via `Settings -> Generate Static Mappings (.usmap)...` or inside **Profile Settings** (auto-detecting the game executable, supporting `ZStandard`/`Brotli`/`Oodle`/`None` compression, and optionally assigning the generated `.usmap` straight to the active profile).
 - **Mount Modes**: Mount the full archive (`All`) or mount directly in **`New + Mod`**, **`New`**, **`Modified`**, or **`Removed`** mode by selecting a previous `.pfsnap` snapshot.
 
 ### Virtual Explorer, Favorites, Content Search & Smart Export

@@ -566,6 +566,25 @@ public partial class MainWindow : Window
             Vm.SaveExportSettings(updated);
     }
 
+    private async void OnGenerateStaticMappingsClick(object? sender, RoutedEventArgs e)
+    {
+        if (Vm == null) return;
+        var profile = Vm.SelectedProfile;
+        CUE4Parse.UE4.Versions.EGame eGame = CUE4Parse.UE4.Versions.EGame.GAME_UE5_4;
+        if (profile != null && Enum.TryParse<CUE4Parse.UE4.Versions.EGame>(profile.EngineVersion, out var parsed))
+            eGame = parsed;
+
+        var dlg = new StaticMappingDialog(
+            profile?.DirectoryPath,
+            profile?.Name,
+            eGame,
+            showAssignOption: profile != null);
+
+        var generated = await dlg.ShowDialog<string?>(this);
+        if (!string.IsNullOrEmpty(generated) && dlg.ShouldAssignToProfile)
+            Vm.AssignGeneratedUsmapToSelectedProfile(generated);
+    }
+
     private List<VirtualFileItem> GetSelectedAssetItems()
     {
         var items = AssetDataGrid?.SelectedItems?.OfType<VirtualFileItem>().ToList() ?? [];

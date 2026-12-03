@@ -42,6 +42,17 @@ public partial class ProfileDialog : Window
         }
     }
 
+    private async void OnGenerateUsmap(object? sender, RoutedEventArgs e)
+    {
+        if (!System.Enum.TryParse<CUE4Parse.UE4.Versions.EGame>(Vm.SelectedEngineVersion, out var eGame))
+            eGame = CUE4Parse.UE4.Versions.EGame.GAME_UE5_4;
+
+        var dlg = new StaticMappingDialog(Vm.DirectoryPath, Vm.Name, eGame, showAssignOption: false);
+        var generated = await dlg.ShowDialog<string?>(this);
+        if (!string.IsNullOrEmpty(generated))
+            Vm.UsmapPath = generated;
+    }
+
     private async void OnBrowseUsmap(object? sender, RoutedEventArgs e)
     {
         var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions

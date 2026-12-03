@@ -67,6 +67,7 @@
           <MenuItem Header="_Settings">
             <MenuItem Header="Export Settings..." Click="OnExportSettingsClick" />
             <MenuItem Header="Profile Settings (UE Version, AES, .usmap)..." Click="OnEditProfileClick" IsEnabled="{Binding HasSelectedProfile}" />
+            <MenuItem Header="Generate Static Mappings (.usmap)..." Click="OnGenerateStaticMappingsClick" />
             <Separator />
             <MenuItem Header="Auto-Save Snapshot on Mount" ToggleType="CheckBox" IsChecked="{Binding AutoSaveSnapshotOnMount}" />
           </MenuItem>
