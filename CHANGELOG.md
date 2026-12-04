@@ -25,6 +25,7 @@ Improvements
 
 Bug Fixes
   - Multi-Layer PBR Material Resolution / Fixed mismatched Diffuse, Normal, ORM, Opacity, and Emissive textures on multi-layer and inherited materials (preventing UV checkerboard grids, secondary vertex-blend normal/ORM layers, layer-blend opacity masks, and master-material FX glow masks from corrupting props, pallets, rocks, and buildings).
+  - Asset List Context Menu & Multi-Select / Prevented right-click, Ctrl+Click, and Shift+Click in the Asset List from automatically opening or inspecting assets while preserving multi-selection on right-click and allowing normal left-click inspection afterward.
   - Procedural Map Cleanup & Status Bar / Filtered out invisible helper/shadowblocker debug meshes in procedural maps and fixed a status-bar progress race condition where intermediate loading text could remain visible after inspection completed.
   - Workbench Splitters & Hidden Panels / Hide and disable inactive GridSplitters and lock hidden column widths to zero when the Explorer Sidebar or Asset List panel is collapsed, preventing dragging the edge from opening an empty black gap on the left side.
 

@@ -1725,14 +1725,25 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             : $"Showing {matched:N0} of {sourceList.Count:N0} files ({SelectedDeltaMode}).";
     }
 
+    public bool SuppressNextInspect { get; set; }
+    public string? InspectedFilePath { get; private set; }
+
+    public void InspectFile(VirtualFileItem item) => _ = InspectSelectedFileAsync(item);
+
     partial void OnSelectedFileChanged(VirtualFileItem? value)
     {
+        if (SuppressNextInspect)
+        {
+            SuppressNextInspect = false;
+            return;
+        }
         if (value != null)
             _ = InspectSelectedFileAsync(value);
     }
 
     private async Task InspectSelectedFileAsync(VirtualFileItem item)
     {
+        InspectedFilePath = item.Path;
         _inspectCts?.Cancel();
         _inspectCts = new CancellationTokenSource();
         var ct = _inspectCts.Token;
@@ -2312,6 +2323,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         if (IsInspectorExpanded)
             IsInspectorExpanded = false;
         SelectedFile = null;
+        InspectedFilePath = null;
         HasSelectedAsset = false;
         HasProceduralMap = false;
         _activeProceduralMapPath = null;

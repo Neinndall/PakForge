@@ -4,6 +4,7 @@ using System.Linq;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Data;
+using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
@@ -23,6 +24,7 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         SetupJsonEditor();
+        AssetDataGrid.AddHandler(InputElement.PointerPressedEvent, OnAssetGridPointerPressed, RoutingStrategies.Tunnel);
         MeshViewport.ActorPicked += entry =>
         {
             Dispatcher.UIThread.Post(() =>
@@ -585,6 +587,51 @@ public partial class MainWindow : Window
             Vm.AssignGeneratedUsmapToSelectedProfile(generated);
     }
 
+    private void OnAssetGridPointerPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (Vm == null) return;
+        var props = e.GetCurrentPoint(AssetDataGrid).Properties;
+        var row = (e.Source as Visual)?.FindAncestorOfType<DataGridRow>();
+        var rowItem = row?.DataContext as VirtualFileItem;
+
+        if (props.IsRightButtonPressed)
+        {
+            Vm.SuppressNextInspect = true;
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (Vm != null) Vm.SuppressNextInspect = false;
+            }, DispatcherPriority.Input);
+
+            // Preserve multi-selection when right-clicking an already-selected row
+            if (rowItem != null && AssetDataGrid.SelectedItems.Count > 1 && AssetDataGrid.SelectedItems.Contains(rowItem))
+            {
+                e.Handled = true;
+            }
+            return;
+        }
+
+        if (props.IsLeftButtonPressed && (e.KeyModifiers.HasFlag(KeyModifiers.Control) || e.KeyModifiers.HasFlag(KeyModifiers.Shift)))
+        {
+            // Suppress automatic inspection during multi-selection (Ctrl+Click / Shift+Click)
+            Vm.SuppressNextInspect = true;
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (Vm != null) Vm.SuppressNextInspect = false;
+            }, DispatcherPriority.Input);
+            return;
+        }
+
+        if (props.IsLeftButtonPressed && e.KeyModifiers == KeyModifiers.None && rowItem != null)
+        {
+            // If this row was previously selected via right-click without inspecting, left-click opens it
+            if (ReferenceEquals(Vm.SelectedFile, rowItem) &&
+                (!Vm.HasSelectedAsset || !string.Equals(Vm.InspectedFilePath, rowItem.Path, StringComparison.OrdinalIgnoreCase)))
+            {
+                Vm.InspectFile(rowItem);
+            }
+        }
+    }
+
     private List<VirtualFileItem> GetSelectedAssetItems()
     {
         var items = AssetDataGrid?.SelectedItems?.OfType<VirtualFileItem>().ToList() ?? [];
@@ -619,8 +666,8 @@ public partial class MainWindow : Window
             UnrealWorkspaceService.IsAudioBankExtension(f.Extension));
 
         // If the single right-clicked .uasset is currently inspected, tailor actions to its exact export kind
-        bool isInspectedSingle = isSingle && Vm.SelectedFile != null &&
-            string.Equals(Vm.SelectedFile.Path, single!.Path, StringComparison.OrdinalIgnoreCase);
+        bool isInspectedSingle = isSingle && Vm.HasSelectedAsset &&
+            string.Equals(Vm.InspectedFilePath, single!.Path, StringComparison.OrdinalIgnoreCase);
 
         bool showJson = anyUasset || anyUmap || anyLocres;
         bool showTexture = anyStandaloneImg || (anyUasset && (!isInspectedSingle || Vm.HasTexture));
