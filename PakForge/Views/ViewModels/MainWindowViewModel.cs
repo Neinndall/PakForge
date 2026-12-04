@@ -92,7 +92,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
     public string SearchWatermark => SearchInContent
         ? "Search inside files (press Enter)..."
-        : "Search assets or paths (e.g. tunable k36 -test)...";
+        : "Search assets, paths, or regex...";
 
     // Snapshots & Comparison State
     [ObservableProperty] private bool _hasActiveComparison;
