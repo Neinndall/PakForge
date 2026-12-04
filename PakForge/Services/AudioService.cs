@@ -1,6 +1,8 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.IO.Compression;
+using System.Reflection;
 using NAudio.Wave;
 using NVorbis;
 using PakForge.Models;
@@ -346,23 +348,109 @@ public sealed class AudioService : IDisposable
         return outMs.ToArray();
     }
 
+    private static readonly object _vgmstreamExtractLock = new();
+    private static string? _cachedVgmstreamCliPath;
+
     public static string? FindVgmstreamCliPath()
     {
-        string[] candidates =
+        if (_cachedVgmstreamCliPath != null && File.Exists(_cachedVgmstreamCliPath))
+            return _cachedVgmstreamCliPath;
+
+        // Allow manual local override next to the executable if present
+        string[] localOverrides =
         [
             Path.Combine(AppContext.BaseDirectory, "Tools", "vgmstream", "vgmstream-cli.exe"),
             Path.Combine(AppContext.BaseDirectory, "Resources", "Tools", "vgmstream", "vgmstream-cli.exe"),
-            Path.Combine(AppContext.BaseDirectory, "vgmstream-cli.exe"),
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "PakForge", "Tools", "vgmstream", "vgmstream-cli.exe")
+            Path.Combine(AppContext.BaseDirectory, "vgmstream-cli.exe")
         ];
 
-        foreach (var c in candidates)
+        foreach (var c in localOverrides)
         {
             if (File.Exists(c))
+            {
+                _cachedVgmstreamCliPath = c;
                 return c;
+            }
+        }
+
+        // Lazy-extract embedded vgmstream bundle into %AppData%\PakForge\Tools\vgmstream
+        var appDataDir = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+            "PakForge", "Tools", "vgmstream");
+        var appDataCli = Path.Combine(appDataDir, "vgmstream-cli.exe");
+
+        var extracted = EnsureEmbeddedVgmstreamExtracted(appDataDir, appDataCli);
+        if (extracted != null)
+        {
+            _cachedVgmstreamCliPath = extracted;
+            return extracted;
+        }
+
+        if (File.Exists(appDataCli))
+        {
+            _cachedVgmstreamCliPath = appDataCli;
+            return appDataCli;
         }
 
         return null;
+    }
+
+    private static string? EnsureEmbeddedVgmstreamExtracted(string targetDir, string cliPath)
+    {
+        const string resourceName = "PakForge.Resources.Tools.vgmstream.zip";
+        var asm = typeof(AudioService).Assembly;
+        using var stream = asm.GetManifestResourceStream(resourceName);
+        if (stream == null)
+            return null;
+
+        var expectedStamp = stream.Length.ToString();
+        var stampPath = Path.Combine(targetDir, ".bundle-size");
+
+        // Fast path: already extracted and matches current embedded bundle
+        if (File.Exists(cliPath) && File.Exists(stampPath))
+        {
+            try
+            {
+                if (File.ReadAllText(stampPath).Trim() == expectedStamp)
+                    return cliPath;
+            }
+            catch { }
+        }
+
+        lock (_vgmstreamExtractLock)
+        {
+            if (File.Exists(cliPath) && File.Exists(stampPath))
+            {
+                try
+                {
+                    if (File.ReadAllText(stampPath).Trim() == expectedStamp)
+                        return cliPath;
+                }
+                catch { }
+            }
+
+            try
+            {
+                Directory.CreateDirectory(targetDir);
+                stream.Position = 0;
+                using var zip = new ZipArchive(stream, ZipArchiveMode.Read, leaveOpen: true);
+                foreach (var entry in zip.Entries)
+                {
+                    if (string.IsNullOrEmpty(entry.Name))
+                        continue;
+
+                    var destPath = Path.Combine(targetDir, entry.Name);
+                    entry.ExtractToFile(destPath, overwrite: true);
+                }
+
+                File.WriteAllText(stampPath, expectedStamp);
+                return File.Exists(cliPath) ? cliPath : null;
+            }
+            catch
+            {
+                return File.Exists(cliPath) ? cliPath : null;
+            }
+        }
     }
 
     private static byte[]? DecodeWithVgmstream(byte[] rawBytes, string ext, out string? error)

@@ -20,10 +20,7 @@
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
       <Link>%(Filename)%(Extension)</Link>
     </Content>
-    <Content Include="Resources\Tools\vgmstream\*.exe;Resources\Tools\vgmstream\*.dll;Resources\Tools\vgmstream\COPYING" Condition="Exists('Resources\Tools\vgmstream')">
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-      <Link>Tools\vgmstream\%(Filename)%(Extension)</Link>
-    </Content>
+    <EmbeddedResource Include="Resources\Tools\vgmstream.zip" LogicalName="PakForge.Resources.Tools.vgmstream.zip" Condition="Exists('Resources\Tools\vgmstream.zip')" />
   </ItemGroup>
 
   <ItemGroup>
