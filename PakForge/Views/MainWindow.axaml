@@ -27,9 +27,8 @@
             <Separator />
             <MenuItem Header="Mount Workspace" Click="OnMountWorkspaceClick" IsEnabled="{Binding HasSelectedProfile}" />
             <Separator />
-            <MenuItem Header="Export Current JSON..." Click="OnExportJsonClick" />
-            <MenuItem Header="Export Current Raw Bytes..." Click="OnExportRawClick" />
-            <MenuItem Header="Batch Export Filtered" Command="{Binding BatchExportFilteredCommand}" />
+            <MenuItem Header="Export Filtered List" Command="{Binding BatchExportFilteredCommand}" />
+            <MenuItem Header="Open Export Folder" Click="OnOpenExportFolderClick" />
             <Separator />
             <MenuItem Header="Exit" Click="OnExitClick" />
           </MenuItem>
@@ -62,20 +61,15 @@
             <MenuItem Header="Asset List Panel" ToggleType="CheckBox" IsChecked="{Binding ShowAssetListPanel, Mode=TwoWay}" IsEnabled="{Binding HasSelectedAsset}" />
             <MenuItem Header="Expand Inspector (Focus Mode)" ToggleType="CheckBox" IsChecked="{Binding IsInspectorExpanded, Mode=TwoWay}" IsEnabled="{Binding HasSelectedAsset}" />
             <Separator />
-            <MenuItem Header="Filter Mode: All Files" Command="{Binding SetDeltaModeCommand}" CommandParameter="All" />
-            <MenuItem Header="Filter Mode: New + Modified" Command="{Binding SetDeltaModeCommand}" CommandParameter="New + Mod" IsEnabled="{Binding HasActiveComparison}" />
-            <MenuItem Header="Filter Mode: New Only" Command="{Binding SetDeltaModeCommand}" CommandParameter="New" IsEnabled="{Binding HasActiveComparison}" />
-            <MenuItem Header="Filter Mode: Modified Only" Command="{Binding SetDeltaModeCommand}" CommandParameter="Modified" IsEnabled="{Binding HasActiveComparison}" />
-            <MenuItem Header="Filter Mode: Removed Only" Command="{Binding SetDeltaModeCommand}" CommandParameter="Removed" IsEnabled="{Binding HasActiveComparison}" />
-            <Separator />
             <MenuItem Header="Toggle Activity Log" Command="{Binding ToggleLogDrawerCommand}" />
           </MenuItem>
 
           <MenuItem Header="_Settings">
-            <MenuItem Header="Auto-Save Snapshot on Mount" ToggleType="CheckBox" IsChecked="{Binding AutoSaveSnapshotOnMount}" />
-            <Separator />
+            <MenuItem Header="Export Settings..." Click="OnExportSettingsClick" />
             <MenuItem Header="Profile Settings (UE Version, AES, .usmap)..." Click="OnEditProfileClick" IsEnabled="{Binding HasSelectedProfile}" />
-            <MenuItem Header="Open Snapshots Folder" Click="OnOpenSnapshotsFolderClick" />
+            <MenuItem Header="Generate Static Mappings (.usmap)..." Click="OnGenerateStaticMappingsClick" />
+            <Separator />
+            <MenuItem Header="Auto-Save Snapshot on Mount" ToggleType="CheckBox" IsChecked="{Binding AutoSaveSnapshotOnMount}" />
           </MenuItem>
         </Menu>
 
@@ -125,19 +119,6 @@
                         SelectedItem="{Binding SelectedMountMode}"
                         ToolTip.Tip="Mount Mode: All, or choose a Patch Delta mode (prompts for older .pfsnap)" />
               <Button Classes="accent" Content="▶ Mount" Click="OnMountWorkspaceClick" Padding="10,4" />
-            </StackPanel>
-          </Border>
-
-          <!-- Batch Export Group -->
-          <Border Background="#0E1420" BorderBrush="#1E293B" BorderThickness="1" CornerRadius="6" Padding="4,2">
-            <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-              <ComboBox Width="86"
-                        BorderThickness="0"
-                        Background="Transparent"
-                        ItemsSource="{Binding ExportModes}"
-                        SelectedItem="{Binding SelectedExportMode}"
-                        ToolTip.Tip="Batch Export Format" />
-              <Button Classes="subtle" Content="Export" Command="{Binding BatchExportFilteredCommand}" Padding="9,4" ToolTip.Tip="Batch export currently filtered files" />
             </StackPanel>
           </Border>
         </StackPanel>
@@ -225,7 +206,7 @@
 
       <!-- PANE 1: VIRTUAL DIRECTORY TREE -->
       <Border Grid.Column="1" Background="#0E131B" IsVisible="{Binding ShowExplorerPanel}">
-        <Grid RowDefinitions="Auto,Auto,*,Auto">
+        <Grid RowDefinitions="Auto,Auto,Auto,*,Auto">
           <!-- Section Header -->
           <Border Grid.Row="0" Padding="12,9,10,6">
             <Grid ColumnDefinitions="*,Auto">
@@ -241,12 +222,128 @@
                       SelectedItem="{Binding SelectedArchiveFilter}" />
           </Border>
 
+          <!-- Collapsible Pinned Favorites Section (auto-hidden when empty) -->
+          <Border Grid.Row="2"
+                  IsVisible="{Binding HasFavorites}"
+                  Background="#0B0F17"
+                  BorderBrush="#1C2433"
+                  BorderThickness="0,1,0,1"
+                  Margin="0,0,0,4">
+            <StackPanel>
+              <Button Classes="ghost"
+                      Command="{Binding ToggleFavoritesSectionCommand}"
+                      HorizontalAlignment="Stretch"
+                      HorizontalContentAlignment="Stretch"
+                      Padding="10,5,10,5"
+                      CornerRadius="0">
+                <Grid ColumnDefinitions="Auto,Auto,*,Auto">
+                  <TextBlock Grid.Column="0" Text="{Binding FavoritesChevron}" FontSize="10" Foreground="#94A3B8" Margin="0,0,5,0" VerticalAlignment="Center" />
+                  <Viewbox Grid.Column="1" Width="11" Height="11" Margin="0,0,5,0" VerticalAlignment="Center">
+                    <Canvas Width="24" Height="24">
+                      <Path Data="M12,2 L15.09,8.26 L22,9.27 L17,14.14 L18.18,21.02 L12,17.77 L5.82,21.02 L7,14.14 L2,9.27 L8.91,8.26 Z"
+                            Fill="#F59E0B" />
+                    </Canvas>
+                  </Viewbox>
+                  <TextBlock Grid.Column="2" Text="FAVORITES" FontSize="10" FontWeight="Bold" LetterSpacing="0.8" Foreground="#94A3B8" VerticalAlignment="Center" />
+                  <Border Grid.Column="3" Background="#172030" CornerRadius="8" Padding="6,1" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding FavoritesHeaderCount}" FontSize="9.5" FontWeight="SemiBold" Foreground="#CBD5E1" />
+                  </Border>
+                </Grid>
+              </Button>
+
+              <ScrollViewer IsVisible="{Binding IsFavoritesExpanded}"
+                            MaxHeight="176"
+                            VerticalScrollBarVisibility="Auto"
+                            HorizontalScrollBarVisibility="Disabled">
+                <ItemsControl ItemsSource="{Binding Favorites}" Margin="4,0,4,5">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate DataType="models:FavoriteDisplayItem">
+                      <Border Classes="fav-row"
+                              CornerRadius="4"
+                              Padding="6,3,4,3"
+                              Margin="0,1"
+                              Opacity="{Binding RowOpacity}"
+                              ToolTip.Tip="{Binding ToolTipText}"
+                              PointerPressed="OnFavoriteRowPointerPressed">
+                        <Border.ContextMenu>
+                          <ContextMenu>
+                            <MenuItem Header="Open / Jump To" Click="OnFavoriteOpenClick" />
+                            <Separator />
+                            <MenuItem Header="Rename Alias..." Click="OnFavoriteRenameClick" />
+                            <MenuItem Header="Move Up" Click="OnFavoriteMoveUpClick" />
+                            <MenuItem Header="Move Down" Click="OnFavoriteMoveDownClick" />
+                            <Separator />
+                            <MenuItem Header="Copy Path" Click="OnFavoriteCopyPathClick" />
+                            <MenuItem Header="Remove from Favorites" Click="OnFavoriteRemoveClick" />
+                          </ContextMenu>
+                        </Border.ContextMenu>
+                        <Grid ColumnDefinitions="Auto,*,Auto">
+                          <Image Grid.Column="0"
+                                 Source="{Binding FolderIcon}"
+                                 IsVisible="{Binding IsFolder}"
+                                 Width="14"
+                                 Height="14"
+                                 Margin="0,0,6,0"
+                                 VerticalAlignment="Center" />
+                          <Viewbox Grid.Column="0"
+                                   IsVisible="{Binding IsFile}"
+                                   Width="13"
+                                   Height="13"
+                                   Margin="1,0,6,0"
+                                   VerticalAlignment="Center">
+                            <Canvas Width="24" Height="24">
+                              <Path Data="{Binding FileIconGeometry}"
+                                    Stroke="{Binding FileIconColor}"
+                                    StrokeThickness="1.8"
+                                    StrokeJoin="Round"
+                                    StrokeLineCap="Round" />
+                            </Canvas>
+                          </Viewbox>
+
+                          <TextBlock Grid.Column="1"
+                                     Text="{Binding DisplayName}"
+                                     FontSize="12"
+                                     Foreground="#E2E8F0"
+                                     TextTrimming="CharacterEllipsis"
+                                     VerticalAlignment="Center" />
+
+                          <Button Grid.Column="2"
+                                  Classes="fav-remove"
+                                  Content="✕"
+                                  Click="OnFavoriteRemoveClick"
+                                  Padding="4,0"
+                                  FontSize="10"
+                                  VerticalAlignment="Center"
+                                  ToolTip.Tip="Remove from Favorites" />
+                        </Grid>
+                      </Border>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </ScrollViewer>
+            </StackPanel>
+          </Border>
+
           <!-- TreeView -->
-          <TreeView Grid.Row="2"
+          <TreeView Grid.Row="3"
                     x:Name="ExplorerTreeView"
                     Padding="4,0"
                     ItemsSource="{Binding RootFolders}"
                     SelectedItem="{Binding SelectedFolder}">
+            <TreeView.ContextMenu>
+              <ContextMenu Opening="OnFolderContextMenuOpening">
+                <MenuItem x:Name="CtxFolderFavorite" Header="Add to Favorites" Click="OnToggleFolderFavoriteClick" />
+                <Separator x:Name="CtxFolderFavoriteSep" />
+                <MenuItem Header="Export Folder" Click="OnExportFolderSmartClick" />
+                <MenuItem Header="Export Folder As">
+                  <MenuItem Header="JSON (.json)" Click="OnExportFolderJsonClick" />
+                  <MenuItem Header="Raw Data (Original)" Click="OnExportFolderRawClick" />
+                  <MenuItem Header="Textures (Default Format)" Click="OnExportFolderTextureClick" />
+                </MenuItem>
+                <Separator />
+                <MenuItem Header="Copy Folder Path" Click="OnCopyFolderPathClick" />
+              </ContextMenu>
+            </TreeView.ContextMenu>
             <TreeView.Styles>
               <Style Selector="TreeViewItem" x:DataType="models:FolderNode">
                 <Setter Property="IsExpanded" Value="{Binding IsExpanded, Mode=TwoWay}" />
@@ -254,7 +351,7 @@
             </TreeView.Styles>
             <TreeView.ItemTemplate>
               <TreeDataTemplate DataType="models:FolderNode" ItemsSource="{Binding Children}">
-                <Grid ColumnDefinitions="Auto,*,Auto" Margin="0,1">
+                <Grid ColumnDefinitions="Auto,*,Auto,Auto" Margin="0,1">
                   <Image Grid.Column="0"
                          Source="{Binding FolderIcon}"
                          Width="15"
@@ -262,20 +359,25 @@
                          Margin="0,0,5,0"
                          VerticalAlignment="Center" />
                   <TextBlock Grid.Column="1" Text="{Binding Name}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Foreground="#E2E8F0" />
-                  <TextBlock Grid.Column="2" Text="{Binding CountLabel}" FontSize="10" Foreground="#64748B" Margin="6,0,6,0" VerticalAlignment="Center" />
+                  <Viewbox Grid.Column="2" Width="10" Height="10" Margin="4,0,0,0" VerticalAlignment="Center" IsVisible="{Binding IsFavorite}" ToolTip.Tip="Pinned Favorite">
+                    <Canvas Width="24" Height="24">
+                      <Path Data="{Binding StarGeometry}" Fill="#F59E0B" />
+                    </Canvas>
+                  </Viewbox>
+                  <TextBlock Grid.Column="3" Text="{Binding CountLabel}" FontSize="10" Foreground="#64748B" Margin="6,0,6,0" VerticalAlignment="Center" />
                 </Grid>
               </TreeDataTemplate>
             </TreeView.ItemTemplate>
           </TreeView>
 
           <!-- Compact Archive Stats Footer -->
-          <Border Grid.Row="3" Background="#0B0F15" BorderBrush="#1C2433" BorderThickness="0,1,0,0" Padding="12,7">
+          <Border Grid.Row="4" Background="#0B0F15" BorderBrush="#1C2433" BorderThickness="0,1,0,0" Padding="12,7">
             <TextBlock Text="{Binding WorkspaceStats}" FontSize="11" Foreground="#64748B" TextTrimming="CharacterEllipsis" />
           </Border>
         </Grid>
       </Border>
 
-      <GridSplitter Grid.Column="2" ResizeDirection="Columns" />
+      <GridSplitter x:Name="ExplorerSplitter" Grid.Column="2" ResizeDirection="Columns" />
 
       <!-- PANE 2: ASSET LIST & INSTANT SEARCH -->
       <Border Grid.Column="3" Background="#111722" IsVisible="{Binding IsAssetListVisible}">
@@ -284,21 +386,50 @@
           <Border Grid.Row="0" Padding="10,9,10,6">
             <Grid ColumnDefinitions="*,Auto">
               <TextBox Grid.Column="0"
-                       Margin="0,0,6,0"
                        Text="{Binding SearchQuery}"
-                       Watermark="Search assets, paths, or regex..." />
-              <ComboBox Grid.Column="1"
-                        Width="96"
-                        ItemsSource="{Binding ExtensionFilters}"
-                        SelectedItem="{Binding SelectedExtensionFilter}" />
+                       Watermark="{Binding SearchWatermark}"
+                       KeyDown="OnSearchBoxKeyDown" />
+              <Button Grid.Column="1"
+                      Classes="accent"
+                      Content="Search"
+                      Command="{Binding ExecuteContentSearchCommand}"
+                      IsVisible="{Binding SearchInContent}"
+                      Padding="9,4"
+                      Margin="6,0,0,0"
+                      FontSize="11.5"
+                      ToolTip.Tip="Scan file contents for matching text (or press Enter)" />
             </Grid>
           </Border>
 
           <!-- Filter Toggles Strip -->
           <Border Grid.Row="1" BorderBrush="#1C2433" BorderThickness="0,0,0,1" Padding="12,0,10,7">
             <StackPanel Orientation="Horizontal" Spacing="14">
-              <CheckBox Content="Global" IsChecked="{Binding SearchGlobally}" FontSize="11.5" Foreground="#94A3B8" />
-              <CheckBox Content="Regex" IsChecked="{Binding UseRegexSearch}" FontSize="11.5" Foreground="#94A3B8" />
+              <CheckBox Content="Global"
+                        IsChecked="{Binding SearchGlobally}"
+                        FontSize="11.5"
+                        Foreground="#94A3B8"
+                        ToolTip.Tip="Search across all folders instead of the selected folder" />
+              <CheckBox Content="Filter Tree"
+                        IsChecked="{Binding FilterTreeOnSearch}"
+                        FontSize="11.5"
+                        Foreground="#94A3B8"
+                        ToolTip.Tip="Simplify the Explorer folder tree to show only folders with search matches" />
+              <CheckBox Content="Regex"
+                        IsChecked="{Binding UseRegexSearch}"
+                        FontSize="11.5"
+                        Foreground="#94A3B8"
+                        ToolTip.Tip="Match using regular expressions" />
+              <CheckBox Content="Content"
+                        IsChecked="{Binding SearchInContent}"
+                        FontSize="11.5"
+                        Foreground="#94A3B8"
+                        ToolTip.Tip="Search for text inside files (press Enter)" />
+              <CheckBox Content="+ .uasset"
+                        IsChecked="{Binding IncludeUassetContent}"
+                        IsVisible="{Binding SearchInContent}"
+                        FontSize="11.5"
+                        Foreground="#38BDF8"
+                        ToolTip.Tip="Also scan inside .uasset and .umap packages (slower when Global is checked)" />
             </StackPanel>
           </Border>
 
@@ -312,11 +443,28 @@
                     CanUserResizeColumns="True"
                     CanUserSortColumns="True"
                     SelectionMode="Extended"
-                    AutoGenerateColumns="False">
+                    AutoGenerateColumns="False"
+                    DoubleTapped="OnAssetGridDoubleTapped">
             <DataGrid.ContextMenu>
-              <ContextMenu>
+              <ContextMenu x:Name="AssetContextMenu" Opening="OnAssetContextMenuOpening">
+                <MenuItem Header="Open in New Tab" Click="OnOpenInNewTabClick" />
+                <Separator />
+                <MenuItem x:Name="CtxExportSmart" Header="Export" Click="OnExportSelectedSmartClick" />
+                <MenuItem x:Name="CtxExportSaveAsDirect" Header="Save As..." Click="OnExportSelectedSaveAsClick" IsVisible="False" />
+                <MenuItem x:Name="CtxExportAsMenu" Header="Export As">
+                  <MenuItem x:Name="CtxExportJson" Header="JSON (.json)" Click="OnExportSelectedJsonClick" />
+                  <MenuItem x:Name="CtxExportRaw" Header="Raw Data (Original)" Click="OnExportSelectedRawClick" />
+                  <MenuItem x:Name="CtxExportTexture" Header="Texture" Click="OnExportSelectedTextureClick" />
+                  <MenuItem x:Name="CtxExportMesh" Header="3D Mesh" Click="OnExportSelectedMeshClick" />
+                  <MenuItem x:Name="CtxExportAnimation" Header="Animation (.psa)" Click="OnExportSelectedAnimationClick" />
+                  <MenuItem x:Name="CtxExportAudio" Header="Audio (WAV)" Click="OnExportSelectedAudioClick" />
+                  <Separator x:Name="CtxExportSaveAsSep" />
+                  <MenuItem x:Name="CtxExportSaveAs" Header="Save As..." Click="OnExportSelectedSaveAsClick" />
+                </MenuItem>
+                <Separator />
+                <MenuItem x:Name="CtxAssetFavorite" Header="Add to Favorites" Click="OnToggleAssetFavoriteClick" />
                 <MenuItem Header="Go to Folder in Explorer" Click="OnGoToFolderClick" />
-                <MenuItem Header="Add to 3D Scene (Meshes / Animations)" Click="OnAddAssetTo3DSceneClick" />
+                <MenuItem x:Name="CtxAddTo3DScene" Header="Add to 3D Scene (Meshes / Animations)" Click="OnAddAssetTo3DSceneClick" />
                 <Separator />
                 <MenuItem Header="Copy Path" Click="OnCopyPathClick" />
                 <MenuItem Header="Copy /Game Path" Click="OnCopyUePathClick" />
@@ -326,7 +474,7 @@
               <DataGridTemplateColumn Header="ASSET" Width="*" SortMemberPath="Name">
                 <DataGridTemplateColumn.CellTemplate>
                   <DataTemplate DataType="models:VirtualFileItem">
-                    <Grid ColumnDefinitions="Auto,*,Auto,Auto" Margin="8,0,4,0">
+                    <Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto,Auto" Margin="8,0,4,0">
                       <Viewbox Grid.Column="0" Width="14" Height="14" Margin="0,0,8,0" VerticalAlignment="Center">
                         <Canvas Width="24" Height="24">
                           <Path Data="{Binding IconGeometry}"
@@ -337,10 +485,23 @@
                         </Canvas>
                       </Viewbox>
                       <TextBlock Grid.Column="1" Text="{Binding Name}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Foreground="#E2E8F0" />
-                      <Border Grid.Column="2" Background="{Binding DeltaBackground}" CornerRadius="3" Padding="4,1" Margin="6,0,0,0" VerticalAlignment="Center" IsVisible="{Binding HasDeltaBadge}">
+                      <TextBlock Grid.Column="2"
+                                 Text="{Binding DirectoryPath}"
+                                 FontSize="11"
+                                 Foreground="#64748B"
+                                 Margin="10,0,4,0"
+                                 VerticalAlignment="Center"
+                                 TextTrimming="CharacterEllipsis"
+                                 IsVisible="{Binding $parent[Window].DataContext.IsShowingSearchPaths}" />
+                      <Viewbox Grid.Column="3" Width="10" Height="10" Margin="5,0,0,0" VerticalAlignment="Center" IsVisible="{Binding IsFavorite}" ToolTip.Tip="Pinned Favorite">
+                        <Canvas Width="24" Height="24">
+                          <Path Data="{Binding StarGeometry}" Fill="#F59E0B" />
+                        </Canvas>
+                      </Viewbox>
+                      <Border Grid.Column="4" Background="{Binding DeltaBackground}" CornerRadius="3" Padding="4,1" Margin="6,0,0,0" VerticalAlignment="Center" IsVisible="{Binding HasDeltaBadge}">
                         <TextBlock Text="{Binding DeltaBadge}" FontSize="9" FontWeight="Bold" Foreground="{Binding DeltaForeground}" />
                       </Border>
-                      <Viewbox Grid.Column="3" Width="11" Height="11" Margin="5,0,0,0" VerticalAlignment="Center" IsVisible="{Binding IsEncrypted}" ToolTip.Tip="Encrypted entry">
+                      <Viewbox Grid.Column="5" Width="11" Height="11" Margin="5,0,0,0" VerticalAlignment="Center" IsVisible="{Binding IsEncrypted}" ToolTip.Tip="Encrypted entry">
                         <Canvas Width="24" Height="24">
                           <Path Data="{Binding LockGeometry}" Stroke="#F59E0B" StrokeThickness="2" StrokeJoin="Round" />
                         </Canvas>
@@ -364,13 +525,141 @@
         </Grid>
       </Border>
 
-      <GridSplitter Grid.Column="4" ResizeDirection="Columns" IsVisible="{Binding HasSelectedAsset}" />
+      <GridSplitter x:Name="AssetListSplitter" Grid.Column="4" ResizeDirection="Columns" IsVisible="False" />
 
       <!-- PANE 3: SMART INSPECTOR WORKBENCH (hidden until an asset is clicked) -->
       <Border Grid.Column="5" Background="#0C1018" IsVisible="{Binding HasSelectedAsset}">
-        <Grid RowDefinitions="Auto,*">
-            <!-- Rich Asset Hero Header (2-tier IDE bar: Title + Actions on top, Breadcrumb + Metadata chips below) -->
-            <Border Grid.Row="0" Background="#0E131B" BorderBrush="#1C2433" BorderThickness="0,0,0,1">
+        <Grid RowDefinitions="Auto,Auto,*">
+            <!-- Row 0: IDE Inspector Tab Bar (Preview + Kept + Pinned Tabs) -->
+            <Border Grid.Row="0"
+                    Background="#090D14"
+                    BorderBrush="#1C2433"
+                    BorderThickness="0,0,0,1"
+                    IsVisible="{Binding HasInspectorTabs}">
+              <Grid ColumnDefinitions="*,Auto">
+                <ScrollViewer Grid.Column="0"
+                              HorizontalScrollBarVisibility="Auto"
+                              VerticalScrollBarVisibility="Disabled">
+                  <ItemsControl ItemsSource="{Binding InspectorTabs}">
+                    <ItemsControl.ItemsPanel>
+                      <ItemsPanelTemplate>
+                        <StackPanel Orientation="Horizontal" Spacing="0" />
+                      </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate DataType="models:InspectorTabItem">
+                        <Border Background="{Binding TabBackground}"
+                                BorderBrush="#1C2433"
+                                BorderThickness="0,0,1,0"
+                                MinWidth="112"
+                                MaxWidth="220"
+                                Height="32"
+                                Cursor="Hand"
+                                ToolTip.Tip="{Binding FullPath}"
+                                PointerPressed="OnInspectorTabPointerPressed"
+                                DoubleTapped="OnInspectorTabDoubleTapped">
+                          <Border.ContextMenu>
+                            <ContextMenu>
+                              <MenuItem Header="{Binding PinMenuHeader}"
+                                        Command="{Binding $parent[Window].DataContext.TogglePinInspectorTabCommand}"
+                                        CommandParameter="{Binding}" />
+                              <Separator />
+                              <MenuItem Header="Close Tab"
+                                        IsEnabled="{Binding ShowCloseButton}"
+                                        Command="{Binding $parent[Window].DataContext.CloseInspectorTabCommand}"
+                                        CommandParameter="{Binding}" />
+                              <MenuItem Header="Close Other Tabs"
+                                        Command="{Binding $parent[Window].DataContext.CloseOtherInspectorTabsCommand}"
+                                        CommandParameter="{Binding}" />
+                              <MenuItem Header="Close Unpinned Tabs"
+                                        Command="{Binding $parent[Window].DataContext.CloseUnpinnedInspectorTabsCommand}" />
+                              <MenuItem Header="Close All Tabs"
+                                        Command="{Binding $parent[Window].DataContext.CloseAllInspectorTabsCommand}" />
+                              <Separator />
+                              <MenuItem Header="Go to Folder in Explorer" Click="OnInspectorTabGoToFolderClick" />
+                              <MenuItem Header="Copy Path" Click="OnInspectorTabCopyPathClick" />
+                            </ContextMenu>
+                          </Border.ContextMenu>
+                          <Grid RowDefinitions="2,*">
+                            <!-- Top Active / Pinned Accent Bar -->
+                            <Border Grid.Row="0" Background="{Binding TopAccentColor}" />
+                            <!-- Tab Content -->
+                            <Grid Grid.Row="1" ColumnDefinitions="Auto,*,Auto,Auto" Margin="9,0,5,0">
+                              <Viewbox Grid.Column="0" Width="12" Height="12" Margin="0,0,6,0" VerticalAlignment="Center">
+                                <Canvas Width="24" Height="24">
+                                  <Path Data="{Binding IconGeometry}"
+                                        Stroke="{Binding IconColor}"
+                                        StrokeThickness="2"
+                                        StrokeJoin="Round"
+                                        StrokeLineCap="Round" />
+                                </Canvas>
+                              </Viewbox>
+                              <TextBlock Grid.Column="1"
+                                         Text="{Binding Title}"
+                                         FontSize="11.5"
+                                         FontStyle="{Binding TitleFontStyle}"
+                                         Foreground="{Binding TitleForeground}"
+                                         VerticalAlignment="Center"
+                                         TextTrimming="CharacterEllipsis"
+                                         Margin="0,0,6,0" />
+                              <!-- Pin / Unpin Button -->
+                              <Button Grid.Column="2"
+                                      Classes="ghost"
+                                      Command="{Binding $parent[Window].DataContext.TogglePinInspectorTabCommand}"
+                                      CommandParameter="{Binding}"
+                                      Padding="3"
+                                      MinWidth="20"
+                                      MinHeight="20"
+                                      VerticalAlignment="Center"
+                                      ToolTip.Tip="{Binding PinMenuHeader}">
+                                <Viewbox Width="11" Height="11">
+                                  <Canvas Width="24" Height="24">
+                                    <Path Data="M12 17v5M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"
+                                          Stroke="{Binding PinStrokeColor}"
+                                          StrokeThickness="2"
+                                          StrokeJoin="Round"
+                                          StrokeLineCap="Round" />
+                                  </Canvas>
+                                </Viewbox>
+                              </Button>
+                              <!-- Close Button (hidden while pinned) -->
+                              <Button Grid.Column="3"
+                                      Classes="ghost"
+                                      Content="×"
+                                      Command="{Binding $parent[Window].DataContext.CloseInspectorTabCommand}"
+                                      CommandParameter="{Binding}"
+                                      IsVisible="{Binding ShowCloseButton}"
+                                      Padding="4,0"
+                                      MinWidth="18"
+                                      MinHeight="18"
+                                      FontSize="13"
+                                      Foreground="#64748B"
+                                      VerticalAlignment="Center"
+                                      ToolTip.Tip="Close Tab (Middle-click)" />
+                            </Grid>
+                          </Grid>
+                        </Border>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </ScrollViewer>
+
+                <!-- Quick Tab Actions on the right -->
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="2" Margin="4,0,6,0" VerticalAlignment="Center">
+                  <Button Classes="ghost"
+                          Command="{Binding CloseUnpinnedInspectorTabsCommand}"
+                          IsVisible="{Binding HasPinnedTabs}"
+                          Padding="6,3"
+                          FontSize="10.5"
+                          Foreground="#64748B"
+                          Content="Clear Unpinned"
+                          ToolTip.Tip="Close all unpinned tabs (keep pinned tabs)" />
+                </StackPanel>
+              </Grid>
+            </Border>
+
+            <!-- Row 1: Rich Asset Hero Header (2-tier IDE bar: Title + Actions on top, Breadcrumb + Metadata chips below) -->
+            <Border Grid.Row="1" Background="#0E131B" BorderBrush="#1C2433" BorderThickness="0,0,0,1">
               <Grid RowDefinitions="Auto,Auto">
                 <!-- Row 0: Icon + Title + Export Badges + Segmented Copy Capsule + Close -->
                 <Grid Grid.Row="0" ColumnDefinitions="Auto,*,Auto" Margin="14,9,10,8">
@@ -551,7 +840,7 @@
             </Border>
 
             <!-- Contextual Inspector Tabs -->
-            <TabControl Grid.Row="1" SelectedIndex="{Binding SelectedInspectorTab}">
+            <TabControl Grid.Row="2" SelectedIndex="{Binding SelectedInspectorTab}">
 
               <!-- TAB 1: JSON -->
               <TabItem Header="{}{ } JSON">
@@ -688,8 +977,82 @@
                             <TextBlock Text="{Binding MeshBonesBadge}" FontSize="11" Foreground="#C084FC" />
                           </Border>
                         </StackPanel>
-                        <TextBlock Text="LMB Orbit/Look  •  RMB Pan/Look  •  WASD/QE Move  •  Wheel Zoom  •  Double-Click Reset" FontSize="10.5" Foreground="#64748B" Margin="2,0,0,0" />
+                        <TextBlock Text="LMB Orbit/Look  •  RMB Pan  •  WASD/QE Move  •  Wheel Zoom  •  Double-Click Reset" FontSize="10.5" Foreground="#64748B" Margin="2,0,0,0" />
                       </StackPanel>
+
+                      <!-- Floating Top-Left Procedural Map Seed Panel (DBD PaperTileMap) -->
+                      <Border IsVisible="{Binding HasProceduralMap}"
+                              HorizontalAlignment="Left"
+                              VerticalAlignment="Top"
+                              Margin="14,62,0,0"
+                              Background="#E60D131E"
+                              BorderBrush="#2A364B"
+                              BorderThickness="1"
+                              CornerRadius="8"
+                              Padding="10,7">
+                        <StackPanel Spacing="6">
+                          <Grid ColumnDefinitions="Auto,*,Auto">
+                            <Button Grid.Column="0"
+                                    Classes="ghost"
+                                    Command="{Binding ToggleProceduralMapPanelCommand}"
+                                    Padding="0,1,6,1"
+                                    ToolTip.Tip="Show / Hide Procedural Map panel">
+                              <StackPanel Orientation="Horizontal" Spacing="5">
+                                <PathIcon Data="M7 10L12 15L17 10H7Z"
+                                          Width="10" Height="10"
+                                          Foreground="#94A3B8"
+                                          IsVisible="{Binding IsProceduralMapPanelExpanded}" />
+                                <PathIcon Data="M10 7L15 12L10 17V7Z"
+                                          Width="10" Height="10"
+                                          Foreground="#94A3B8"
+                                          IsVisible="{Binding !IsProceduralMapPanelExpanded}" />
+                                <TextBlock Text="PROCEDURAL MAP" FontSize="9.5" FontWeight="Bold" LetterSpacing="0.8" Foreground="#38BDF8" VerticalAlignment="Center" />
+                              </StackPanel>
+                            </Button>
+                            <TextBlock Grid.Column="2"
+                                       Text="{Binding ProceduralMapTilesBadge}"
+                                       FontSize="10"
+                                       Foreground="#94A3B8"
+                                       VerticalAlignment="Center"
+                                       Margin="8,0,0,0"
+                                       IsVisible="{Binding IsProceduralMapPanelExpanded}" />
+                          </Grid>
+                          <StackPanel Spacing="6" MinWidth="216" IsVisible="{Binding IsProceduralMapPanelExpanded}">
+                            <TextBlock Text="{Binding ProceduralMapTitle}" FontSize="12.5" FontWeight="SemiBold" Foreground="#F8FAFC" TextTrimming="CharacterEllipsis" />
+                            <Grid ColumnDefinitions="Auto,*" Margin="0,2,0,0">
+                              <TextBlock Grid.Column="0" Text="Seed" FontSize="11.5" Foreground="#94A3B8" VerticalAlignment="Center" Margin="0,0,10,0" />
+                              <NumericUpDown Grid.Column="1"
+                                             Value="{Binding ProceduralMapSeed}"
+                                             Minimum="0"
+                                             Maximum="2147483647"
+                                             Increment="1"
+                                             FormatString="0"
+                                             FontSize="11.5"
+                                             Height="26" />
+                            </Grid>
+                            <Grid ColumnDefinitions="*,*" Margin="0,2,0,0">
+                              <Button Grid.Column="0"
+                                      Classes="accent"
+                                      Content="Regenerate"
+                                      Command="{Binding RegenerateProceduralMapCommand}"
+                                      HorizontalAlignment="Stretch"
+                                      HorizontalContentAlignment="Center"
+                                      Padding="8,4"
+                                      FontSize="11"
+                                      Margin="0,0,4,0" />
+                              <Button Grid.Column="1"
+                                      Classes="subtle"
+                                      Content="Randomize"
+                                      Command="{Binding RandomizeProceduralMapCommand}"
+                                      HorizontalAlignment="Stretch"
+                                      HorizontalContentAlignment="Center"
+                                      Padding="8,4"
+                                      FontSize="11"
+                                      Margin="4,0,0,0" />
+                            </Grid>
+                          </StackPanel>
+                        </StackPanel>
+                      </Border>
 
                       <!-- Floating Bottom-Center Studio Dock (clean single pill with centralized Export menu) -->
                       <Viewbox StretchDirection="DownOnly"
@@ -841,9 +1204,9 @@
                             BorderThickness="1,0,0,0"
                             IsVisible="{Binding ShowScenePartsPanel}">
                       <Grid RowDefinitions="Auto,Auto,*,Auto,Auto">
-                        <!-- Row 0: Hierarchy / Materials Tabbed Header -->
+                        <!-- Row 0: Hierarchy / Materials Tabbed Header (tabs + close only) -->
                         <Border Grid.Row="0" Background="#0B0F16" BorderBrush="#1C2433" BorderThickness="0,0,0,1" Padding="6,0,6,0">
-                          <Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto">
+                          <Grid ColumnDefinitions="Auto,Auto,*,Auto">
                             <Border Grid.Column="0" BorderBrush="{Binding HierarchyTabBorder}" BorderThickness="0,0,0,2" Margin="2,0,4,0">
                               <Button Classes="ghost"
                                       Command="{Binding SelectHierarchyTabCommand}"
@@ -852,7 +1215,7 @@
                                 <TextBlock Text="{Binding ScenePartsHeader}"
                                            FontSize="10"
                                            FontWeight="Bold"
-                                           LetterSpacing="0.6"
+                                           LetterSpacing="0.5"
                                            Foreground="{Binding HierarchyTabForeground}" />
                               </Button>
                             </Border>
@@ -864,89 +1227,104 @@
                                 <TextBlock Text="{Binding SceneMaterialsHeader}"
                                            FontSize="10"
                                            FontWeight="Bold"
-                                           LetterSpacing="0.6"
+                                           LetterSpacing="0.5"
                                            Foreground="{Binding MaterialsTabForeground}" />
                               </Button>
                             </Border>
                             <Button Grid.Column="3"
                                     Classes="ghost"
-                                    Content="Clear"
-                                    IsVisible="{Binding IsHierarchyTabActive}"
-                                    Command="{Binding ClearScenePartsCommand}"
-                                    FontSize="10"
-                                    Padding="5,2"
-                                    Margin="0,0,2,0"
-                                    VerticalAlignment="Center" />
-                            <StackPanel Grid.Column="3"
-                                        Orientation="Horizontal"
-                                        Spacing="2"
-                                        IsVisible="{Binding IsMaterialsTabActive}"
-                                        VerticalAlignment="Center"
-                                        Margin="0,0,2,0">
-                              <Button Classes="ghost"
-                                      Content="All"
-                                      ToolTip.Tip="Show all material slots"
-                                      Command="{Binding ShowAllSelectedMaterialsCommand}"
-                                      FontSize="10"
-                                      Padding="5,2" />
-                              <Button Classes="ghost"
-                                      Content="None"
-                                      ToolTip.Tip="Hide all material slots"
-                                      Command="{Binding HideAllSelectedMaterialsCommand}"
-                                      FontSize="10"
-                                      Padding="5,2" />
-                            </StackPanel>
-                            <Button Grid.Column="4"
-                                    Classes="ghost"
                                     Content="✕"
                                     Command="{Binding ToggleScenePartsPanelCommand}"
+                                    ToolTip.Tip="Hide Scene Panel"
                                     FontSize="11"
-                                    Padding="5,2"
+                                    Width="24" Height="24"
+                                    Padding="0"
+                                    HorizontalContentAlignment="Center"
+                                    VerticalContentAlignment="Center"
                                     VerticalAlignment="Center" />
                           </Grid>
                         </Border>
 
-                        <!-- Row 1: Search Box (Hierarchy or Materials) -->
+                        <!-- Row 1: Search Box + Contextual Toolbar Actions -->
                         <Border Grid.Row="1" Background="#0B0F16" BorderBrush="#1C2433" BorderThickness="0,0,0,1" Padding="8,6">
                           <Grid>
-                            <TextBox Text="{Binding HierarchySearchQuery}"
-                                     IsVisible="{Binding IsHierarchyTabActive}"
-                                     Watermark="Filter actors..."
-                                     FontSize="11.5"
-                                     MinHeight="28"
-                                     VerticalContentAlignment="Center"
-                                     Padding="6,4">
-                              <TextBox.InnerLeftContent>
-                                <Viewbox Width="12" Height="12" Margin="9,0,2,0" VerticalAlignment="Center">
-                                  <Canvas Width="24" Height="24">
-                                    <Path Data="M11 19A8 8 0 1 0 11 3A8 8 0 1 0 11 19ZM21 21L16.65 16.65"
-                                          Stroke="#64748B"
-                                          StrokeThickness="2.1"
-                                          StrokeLineCap="Round"
-                                          StrokeJoin="Round" />
-                                  </Canvas>
-                                </Viewbox>
-                              </TextBox.InnerLeftContent>
-                            </TextBox>
-                            <TextBox Text="{Binding MaterialSearchQuery}"
-                                     IsVisible="{Binding IsMaterialsTabActive}"
-                                     Watermark="Filter materials..."
-                                     FontSize="11.5"
-                                     MinHeight="28"
-                                     VerticalContentAlignment="Center"
-                                     Padding="6,4">
-                              <TextBox.InnerLeftContent>
-                                <Viewbox Width="12" Height="12" Margin="9,0,2,0" VerticalAlignment="Center">
-                                  <Canvas Width="24" Height="24">
-                                    <Path Data="M11 19A8 8 0 1 0 11 3A8 8 0 1 0 11 19ZM21 21L16.65 16.65"
-                                          Stroke="#64748B"
-                                          StrokeThickness="2.1"
-                                          StrokeLineCap="Round"
-                                          StrokeJoin="Round" />
-                                  </Canvas>
-                                </Viewbox>
-                              </TextBox.InnerLeftContent>
-                            </TextBox>
+                            <!-- Hierarchy Filter + Clear -->
+                            <Grid ColumnDefinitions="*,Auto" IsVisible="{Binding IsHierarchyTabActive}">
+                              <TextBox Grid.Column="0"
+                                       Text="{Binding HierarchySearchQuery}"
+                                       Watermark="Filter actors..."
+                                       FontSize="11.5"
+                                       MinHeight="28"
+                                       VerticalContentAlignment="Center"
+                                       Padding="6,4">
+                                <TextBox.InnerLeftContent>
+                                  <Viewbox Width="12" Height="12" Margin="9,0,2,0" VerticalAlignment="Center">
+                                    <Canvas Width="24" Height="24">
+                                      <Path Data="M11 19A8 8 0 1 0 11 3A8 8 0 1 0 11 19ZM21 21L16.65 16.65"
+                                            Stroke="#64748B"
+                                            StrokeThickness="2.1"
+                                            StrokeLineCap="Round"
+                                            StrokeJoin="Round" />
+                                    </Canvas>
+                                  </Viewbox>
+                                </TextBox.InnerLeftContent>
+                              </TextBox>
+                              <Button Grid.Column="1"
+                                      Classes="subtle"
+                                      Content="Clear"
+                                      ToolTip.Tip="Clear all scene parts"
+                                      Command="{Binding ClearScenePartsCommand}"
+                                      FontSize="10.5"
+                                      Padding="8,4"
+                                      Margin="6,0,0,0"
+                                      VerticalAlignment="Center" />
+                            </Grid>
+
+                            <!-- Materials Filter + Segmented All / None -->
+                            <Grid ColumnDefinitions="*,Auto" IsVisible="{Binding IsMaterialsTabActive}">
+                              <TextBox Grid.Column="0"
+                                       Text="{Binding MaterialSearchQuery}"
+                                       Watermark="Filter materials..."
+                                       FontSize="11.5"
+                                       MinHeight="28"
+                                       VerticalContentAlignment="Center"
+                                       Padding="6,4">
+                                <TextBox.InnerLeftContent>
+                                  <Viewbox Width="12" Height="12" Margin="9,0,2,0" VerticalAlignment="Center">
+                                    <Canvas Width="24" Height="24">
+                                      <Path Data="M11 19A8 8 0 1 0 11 3A8 8 0 1 0 11 19ZM21 21L16.65 16.65"
+                                            Stroke="#64748B"
+                                            StrokeThickness="2.1"
+                                            StrokeLineCap="Round"
+                                            StrokeJoin="Round" />
+                                    </Canvas>
+                                  </Viewbox>
+                                </TextBox.InnerLeftContent>
+                              </TextBox>
+                              <Border Grid.Column="1"
+                                      Background="#111826"
+                                      BorderBrush="#1E293B"
+                                      BorderThickness="1"
+                                      CornerRadius="5"
+                                      Padding="2"
+                                      Margin="6,0,0,0"
+                                      VerticalAlignment="Center">
+                                <StackPanel Orientation="Horizontal" Spacing="2">
+                                  <Button Classes="ghost"
+                                          Content="All"
+                                          ToolTip.Tip="Show all material slots"
+                                          Command="{Binding ShowAllSelectedMaterialsCommand}"
+                                          FontSize="10"
+                                          Padding="6,3" />
+                                  <Button Classes="ghost"
+                                          Content="None"
+                                          ToolTip.Tip="Hide all material slots"
+                                          Command="{Binding HideAllSelectedMaterialsCommand}"
+                                          FontSize="10"
+                                          Padding="6,3" />
+                                </StackPanel>
+                              </Border>
+                            </Grid>
                           </Grid>
                         </Border>
 
@@ -1699,6 +2077,166 @@
               </Grid>
             </TabItem>
 
+            <!-- TAB 6: AUDIO STUDIO (USoundWave, Wwise .bnk/.pck/.wem, .wav/.ogg/.mp3) -->
+            <TabItem Header="Audio" IsVisible="{Binding HasAudio}">
+              <Grid RowDefinitions="Auto,*,Auto" Background="#090C11">
+                <!-- Metadata & Export Strip -->
+                <Border Grid.Row="0" Background="#0D121A" BorderBrush="#1C2433" BorderThickness="0,0,0,1" Padding="14,9">
+                  <Grid ColumnDefinitions="*,Auto">
+                    <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                      <Border Background="#3D1229" CornerRadius="4" Padding="7,2">
+                        <TextBlock Text="{Binding AudioFormatBadge}" FontSize="10" FontWeight="Bold" Foreground="#F472B6" />
+                      </Border>
+                      <TextBlock Text="{Binding AudioContainerKind}" FontSize="12" FontWeight="SemiBold" Foreground="#E2E8F0" VerticalAlignment="Center" />
+                      <Border Background="#131B29" CornerRadius="4" Padding="7,2">
+                        <TextBlock Text="{Binding AudioSampleRateBadge}" FontSize="10.5" Foreground="#94A3B8" />
+                      </Border>
+                      <Border Background="#131B29" CornerRadius="4" Padding="7,2">
+                        <TextBlock Text="{Binding AudioChannelsBadge}" FontSize="10.5" Foreground="#94A3B8" />
+                      </Border>
+                      <Border Background="#131B29" CornerRadius="4" Padding="7,2">
+                        <TextBlock Text="{Binding AudioDurationBadge}" FontSize="10.5" Foreground="#38BDF8" FontFamily="Cascadia Mono, Consolas, monospace" />
+                      </Border>
+                    </StackPanel>
+
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                      <Button Classes="subtle" Content="Export WAV" Click="OnExportAudioWavClick" Padding="9,4" FontSize="11" />
+                      <Button Classes="subtle" Content="Export Raw" Click="OnExportAudioRawClick" Padding="9,4" FontSize="11" />
+                      <Button Classes="accent"
+                              Content="Export All Tracks"
+                              Command="{Binding ExportAllBankTracksCommand}"
+                              IsVisible="{Binding IsAudioBank}"
+                              Padding="10,4"
+                              FontSize="11" />
+                    </StackPanel>
+                  </Grid>
+                </Border>
+
+                <!-- Center: Waveform Stage + Optional Wwise Bank Tracklist -->
+                <Grid Grid.Row="1" RowDefinitions="*,Auto">
+                  <Border Grid.Row="0" Margin="18,16,18,12" Background="#0C111A" BorderBrush="#1C2433" BorderThickness="1" CornerRadius="8" Padding="16,14">
+                    <Grid RowDefinitions="Auto,*,Auto">
+                      <TextBlock Grid.Row="0"
+                                 Text="{Binding AudioTitle}"
+                                 FontSize="13"
+                                 FontWeight="SemiBold"
+                                 Foreground="#F8FAFC"
+                                 TextTrimming="CharacterEllipsis"
+                                 Margin="0,0,0,10" />
+
+                      <Grid Grid.Row="1" MinHeight="120">
+                        <ctrl:WaveformControl x:Name="AudioWaveformView"
+                                              Peaks="{Binding AudioWaveformPeaks}"
+                                              Progress="{Binding AudioProgress}"
+                                              Cursor="Hand" />
+                        <TextBlock Text="{Binding AudioDecodeError}"
+                                   IsVisible="{Binding HasAudioDecodeError}"
+                                   Foreground="#FCA5A5"
+                                   FontSize="12"
+                                   TextWrapping="Wrap"
+                                   MaxWidth="480"
+                                   TextAlignment="Center"
+                                   HorizontalAlignment="Center"
+                                   VerticalAlignment="Center" />
+                      </Grid>
+
+                      <TextBlock Grid.Row="2"
+                                 Text="Click or drag anywhere on the waveform to seek"
+                                 FontSize="10.5"
+                                 Foreground="#475569"
+                                 HorizontalAlignment="Right"
+                                 Margin="0,6,0,0" />
+                    </Grid>
+                  </Border>
+
+                  <!-- Bank Tracklist (shown for .bnk / .pck with multiple embedded .wem tracks) -->
+                  <Border Grid.Row="1"
+                          IsVisible="{Binding IsAudioBank}"
+                          Height="230"
+                          Background="#0B1018"
+                          BorderBrush="#1C2433"
+                          BorderThickness="0,1,0,0">
+                    <Grid RowDefinitions="Auto,*">
+                      <Border Grid.Row="0" Background="#0E1420" BorderBrush="#1C2433" BorderThickness="0,0,0,1" Padding="12,6">
+                        <Grid ColumnDefinitions="Auto,*,Auto">
+                          <TextBlock Grid.Column="0" Text="BANK TRACKS" FontSize="10" FontWeight="Bold" LetterSpacing="0.8" Foreground="#64748B" VerticalAlignment="Center" Margin="0,0,12,0" />
+                          <TextBox Grid.Column="1" Text="{Binding AudioTrackSearchQuery}" Watermark="Filter tracks by ID, event, or category (VO, AMB, MUS)..." FontSize="11.5" Padding="8,4" VerticalContentAlignment="Center" />
+                          <TextBlock Grid.Column="2" Text="{Binding AudioTracks.Count, StringFormat='{}{0:N0} tracks'}" FontSize="11" Foreground="#64748B" VerticalAlignment="Center" Margin="10,0,0,0" />
+                        </Grid>
+                      </Border>
+
+                      <ListBox Grid.Row="1"
+                               x:Name="AudioBankTrackList"
+                               ItemsSource="{Binding FilteredAudioTracks}"
+                               Background="Transparent"
+                               BorderThickness="0"
+                               Padding="6,4"
+                               SelectionChanged="OnAudioBankTrackSelected">
+                        <ListBox.ItemTemplate>
+                          <DataTemplate DataType="models:AudioTrackEntry">
+                            <Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto" Margin="4,2">
+                              <Border Grid.Column="0" Background="#3D1229" CornerRadius="3" Padding="5,1" Margin="0,0,6,0" VerticalAlignment="Center">
+                                <TextBlock Text="{Binding FormatBadge}" FontSize="9.5" FontWeight="Bold" Foreground="#F472B6" />
+                              </Border>
+                              <Border Grid.Column="1"
+                                      IsVisible="{Binding HasCategory}"
+                                      Background="{Binding CategoryBackground}"
+                                      CornerRadius="3"
+                                      Padding="5,1"
+                                      Margin="0,0,8,0"
+                                      VerticalAlignment="Center">
+                                <TextBlock Text="{Binding Category}" FontSize="9.5" FontWeight="Bold" Foreground="{Binding CategoryForeground}" />
+                              </Border>
+                              <TextBlock Grid.Column="2" Text="{Binding DisplayTitle}" FontFamily="Cascadia Mono, Consolas, monospace" FontSize="11.5" Foreground="#E2E8F0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                              <TextBlock Grid.Column="3" Text="{Binding SizeFormatted}" FontSize="11" Foreground="#64748B" VerticalAlignment="Center" Margin="12,0" />
+                              <TextBlock Grid.Column="4" Text="▶" FontSize="11" Foreground="#38BDF8" IsVisible="{Binding IsActive}" VerticalAlignment="Center" />
+                            </Grid>
+                          </DataTemplate>
+                        </ListBox.ItemTemplate>
+                      </ListBox>
+                    </Grid>
+                  </Border>
+                </Grid>
+
+                <!-- Bottom Transport Dock -->
+                <Border Grid.Row="2" Background="#0D121A" BorderBrush="#1C2433" BorderThickness="0,1,0,0" Padding="14,9">
+                  <Grid ColumnDefinitions="Auto,*,Auto">
+                    <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                      <Button Classes="accent"
+                              Command="{Binding ToggleAudioPlayPauseCommand}"
+                              Padding="14,5"
+                              FontSize="12"
+                              ToolTip.Tip="Play / Pause">
+                        <Panel>
+                          <TextBlock Text="▶ Play" IsVisible="{Binding !IsAudioPlaying}" />
+                          <TextBlock Text="❚❚ Pause" IsVisible="{Binding IsAudioPlaying}" />
+                        </Panel>
+                      </Button>
+                      <Button Classes="subtle" Content="■ Stop" Command="{Binding StopAudioCommand}" Padding="10,5" FontSize="11.5" />
+                      <ToggleButton IsChecked="{Binding IsAudioLooping}"
+                                    Content="↻ Loop"
+                                    Padding="10,5"
+                                    FontSize="11.5"
+                                    ToolTip.Tip="Toggle Loop Playback" />
+                    </StackPanel>
+
+                    <TextBlock Grid.Column="1"
+                               Text="{Binding AudioTimecodeText}"
+                               FontFamily="Cascadia Mono, Consolas, monospace"
+                               FontSize="12"
+                               Foreground="#CBD5E1"
+                               HorizontalAlignment="Center"
+                               VerticalAlignment="Center" />
+
+                    <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                      <TextBlock Text="Vol" FontSize="11" Foreground="#64748B" VerticalAlignment="Center" />
+                      <Slider Width="110" Minimum="0" Maximum="100" Value="{Binding AudioVolume}" VerticalAlignment="Center" />
+                    </StackPanel>
+                  </Grid>
+                </Border>
+              </Grid>
+            </TabItem>
+
           </TabControl>
         </Grid>
       </Border>
@@ -1770,11 +2308,14 @@
 
     <!-- ROW 4: RAZOR-THIN IDE STATUS BAR -->
     <Border Grid.Row="4" Background="#080B10" BorderBrush="#1C2433" BorderThickness="0,1,0,0" Padding="12,4">
-      <Grid ColumnDefinitions="*,Auto,Auto,Auto">
+      <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto,Auto,Auto">
         <TextBlock Grid.Column="0" Text="{Binding StatusText}" FontSize="11" Foreground="#94A3B8" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,0,16,0" />
-        <Button Grid.Column="1" Classes="ghost" Content="Cancel" Command="{Binding CancelSaveSnapshotCommand}" IsVisible="{Binding IsSavingSnapshot}" FontSize="10.5" Padding="7,1.5" Margin="0,0,10,0" Foreground="#F87171" />
-        <ProgressBar Grid.Column="2" Width="110" Height="4" IsIndeterminate="True" IsVisible="{Binding IsBusy}" VerticalAlignment="Center" Margin="0,0,16,0" />
-        <TextBlock Grid.Column="3" Text="{Binding StatusFooterVersion}" FontSize="10.5" Foreground="#475569" VerticalAlignment="Center" />
+        <Button Grid.Column="1" Classes="ghost" Content="Cancel" Command="{Binding CancelInspectAssetCommand}" IsVisible="{Binding IsInspectingAsset}" FontSize="10.5" Padding="7,1.5" Margin="0,0,10,0" Foreground="#F87171" />
+        <Button Grid.Column="2" Classes="ghost" Content="Cancel" Command="{Binding CancelSaveSnapshotCommand}" IsVisible="{Binding IsSavingSnapshot}" FontSize="10.5" Padding="7,1.5" Margin="0,0,10,0" Foreground="#F87171" />
+        <Button Grid.Column="3" Classes="ghost" Content="Cancel" Command="{Binding CancelBatchExportCommand}" IsVisible="{Binding IsBatchExporting}" FontSize="10.5" Padding="7,1.5" Margin="0,0,10,0" Foreground="#F87171" />
+        <Button Grid.Column="4" Classes="ghost" Content="Cancel" Command="{Binding CancelContentSearchCommand}" IsVisible="{Binding IsSearchingContent}" FontSize="10.5" Padding="7,1.5" Margin="0,0,10,0" Foreground="#F87171" />
+        <ProgressBar Grid.Column="5" Width="110" Height="4" IsIndeterminate="True" IsVisible="{Binding IsBusy}" VerticalAlignment="Center" Margin="0,0,16,0" />
+        <TextBlock Grid.Column="6" Text="{Binding StatusFooterVersion}" FontSize="10.5" Foreground="#475569" VerticalAlignment="Center" />
       </Grid>
     </Border>
   </Grid>

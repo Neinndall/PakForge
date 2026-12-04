@@ -1,8 +1,10 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Numerics;
@@ -23,8 +25,10 @@ using CUE4Parse.UE4.Assets.Exports.Engine;
 using CUE4Parse.UE4.Assets.Exports.Internationalization;
 using CUE4Parse.UE4.Assets.Exports.Material;
 using CUE4Parse.UE4.Assets.Exports.SkeletalMesh;
+using CUE4Parse.UE4.Assets.Exports.Sound;
 using CUE4Parse.UE4.Assets.Exports.StaticMesh;
 using CUE4Parse.UE4.Assets.Exports.Texture;
+using CUE4Parse.UE4.Assets.Exports.Wwise;
 using CUE4Parse.UE4.Localization;
 using CUE4Parse.UE4.Objects.Core.Math;
 using CUE4Parse.UE4.Objects.Core.Misc;
@@ -40,9 +44,14 @@ using CUE4Parse_Conversion.Formats.Animations;
 using CUE4Parse_Conversion.Formats.Meshes;
 using CUE4Parse_Conversion.Meshes;
 using CUE4Parse_Conversion.Options;
+using CUE4Parse_Conversion.Sounds;
 using CUE4Parse_Conversion.Textures;
 using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 using PakForge.Models;
+using SixLabors.ImageSharp;
+using SixLabors.ImageSharp.PixelFormats;
+using SkiaSharp;
 
 namespace PakForge.Services;
 
@@ -61,6 +70,12 @@ public sealed class UnrealWorkspaceService : IDisposable
 {
     private DefaultFileProvider? _provider;
     private readonly object _gate = new();
+    private List<VirtualFileItem> _loadedFiles = [];
+    private Dictionary<uint, string> _wwiseEventHashLookup = [];
+    private Dictionary<string, string> _wemPathsById = new(StringComparer.OrdinalIgnoreCase);
+    private Dictionary<string, string> _bnkPathsByName = new(StringComparer.OrdinalIgnoreCase);
+    private Dictionary<string, string> _bnkPathsBySuffix = new(StringComparer.OrdinalIgnoreCase);
+    private Dictionary<string, string> _akBankUassetByName = new(StringComparer.OrdinalIgnoreCase);
     private static bool _nativeResolverRegistered;
 
     static UnrealWorkspaceService()
@@ -230,10 +245,46 @@ public sealed class UnrealWorkspaceService : IDisposable
         files.Sort((a, b) => StringComparer.OrdinalIgnoreCase.Compare(a.Path, b.Path));
         var rootFolder = BuildFolderTree(files);
 
+        var eventHashes = WwiseEventResolver.BuildEventHashLookup(files.Select(f => f.Path));
+        var wemMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var bnkMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var bnkSuffixMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var akBankMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var f in files)
+        {
+            if (f.Extension.Equals(".wem", StringComparison.OrdinalIgnoreCase))
+            {
+                var id = Path.GetFileNameWithoutExtension(f.Name);
+                wemMap.TryAdd(id, f.Path);
+            }
+            else if (f.Extension.Equals(".bnk", StringComparison.OrdinalIgnoreCase))
+            {
+                bnkMap.TryAdd(f.Name, f.Path);
+                bnkMap.TryAdd(Path.GetFileNameWithoutExtension(f.Name), f.Path);
+                // Store normalized path suffix (e.g. "WwiseAudio/Cooked/en/KLR_42_Dialog.bnk")
+                var idx = f.Path.IndexOf("WwiseAudio/", StringComparison.OrdinalIgnoreCase);
+                if (idx >= 0)
+                    bnkSuffixMap.TryAdd(f.Path[idx..], f.Path);
+            }
+            else if (f.Extension.Equals(".uasset", StringComparison.OrdinalIgnoreCase) &&
+                     (f.DirectoryPath.Contains("SoundBanks", StringComparison.OrdinalIgnoreCase) ||
+                      f.DirectoryPath.Contains("WwiseAudio", StringComparison.OrdinalIgnoreCase)))
+            {
+                akBankMap.TryAdd(Path.GetFileNameWithoutExtension(f.Name), f.Path);
+            }
+        }
+
         lock (_gate)
         {
             _provider = provider;
+            _loadedFiles = files;
+            _wwiseEventHashLookup = eventHashes;
+            _wemPathsById = wemMap;
+            _bnkPathsByName = bnkMap;
+            _bnkPathsBySuffix = bnkSuffixMap;
+            _akBankUassetByName = akBankMap;
         }
+        DbdProceduralMapService.ClearCache();
 
         logs.Add($"Indexed {files.Count:N0} virtual files across {archiveSet.Count} container(s).");
 
@@ -294,7 +345,12 @@ public sealed class UnrealWorkspaceService : IDisposable
 
     private static void SortTree(FolderNode node)
     {
-        if (node.Children.Count <= 1) return;
+        if (node.Children.Count == 0) return;
+        if (node.Children.Count == 1)
+        {
+            SortTree(node.Children[0]);
+            return;
+        }
         var sorted = node.Children.OrderBy(c => c.Name, StringComparer.OrdinalIgnoreCase).ToList();
         node.Children.Clear();
         foreach (var child in sorted)
@@ -304,9 +360,58 @@ public sealed class UnrealWorkspaceService : IDisposable
         }
     }
 
-    public Task<AssetInspectionResult> InspectAssetAsync(VirtualFileItem item, CancellationToken ct = default)
+    public static void AutoExpandSearchTree(FolderNode root, int maxFullExpandFolders = 40)
     {
-        return Task.Run(() => InspectAssetCore(item, ct), ct);
+        root.IsExpanded = true;
+        int totalFolders = CountFolders(root);
+        if (totalFolders <= maxFullExpandFolders)
+        {
+            ExpandAllNonLeaves(root);
+            return;
+        }
+
+        // For larger match trees, expand single-child chains and shallow low-branching levels
+        ExpandSmartBranches(root, depth: 0);
+    }
+
+    private static int CountFolders(FolderNode node)
+    {
+        int count = 1;
+        for (int i = 0; i < node.Children.Count; i++)
+            count += CountFolders(node.Children[i]);
+        return count;
+    }
+
+    private static void ExpandAllNonLeaves(FolderNode node)
+    {
+        if (node.Children.Count == 0) return;
+        node.IsExpanded = true;
+        for (int i = 0; i < node.Children.Count; i++)
+            ExpandAllNonLeaves(node.Children[i]);
+    }
+
+    private static void ExpandSmartBranches(FolderNode node, int depth)
+    {
+        if (node.Children.Count == 0) return;
+
+        if (node.Children.Count == 1)
+        {
+            node.IsExpanded = true;
+            ExpandSmartBranches(node.Children[0], depth + 1);
+            return;
+        }
+
+        if (depth <= 2 && node.Children.Count <= 4)
+        {
+            node.IsExpanded = true;
+            for (int i = 0; i < node.Children.Count; i++)
+                ExpandSmartBranches(node.Children[i], depth + 1);
+        }
+    }
+
+    public Task<AssetInspectionResult> InspectAssetAsync(VirtualFileItem item, CancellationToken ct = default, Action<string>? onProgress = null)
+    {
+        return Task.Run(() => InspectAssetCore(item, ct, onProgress), ct);
     }
 
     public bool TryExportJsonFast(VirtualFileItem item, out string jsonText)
@@ -353,7 +458,7 @@ public sealed class UnrealWorkspaceService : IDisposable
         }
     }
 
-    private AssetInspectionResult InspectAssetCore(VirtualFileItem item, CancellationToken ct)
+    private AssetInspectionResult InspectAssetCore(VirtualFileItem item, CancellationToken ct, Action<string>? onProgress = null)
     {
         DefaultFileProvider? provider;
         lock (_gate) provider = _provider;
@@ -376,12 +481,27 @@ public sealed class UnrealWorkspaceService : IDisposable
 
         if (ext is ".uasset" or ".umap")
         {
-            return InspectPackage(provider, item, rawBytes, hexPreview, ct);
+            return InspectPackage(provider, item, rawBytes, hexPreview, ct, onProgress);
         }
 
         if (ext == ".locres")
         {
             return InspectLocres(item, rawBytes, hexPreview);
+        }
+
+        if (IsStandaloneImageExtension(ext))
+        {
+            return InspectStandaloneImage(item, rawBytes, hexPreview);
+        }
+
+        if (IsAudioBankExtension(ext))
+        {
+            return InspectAudioBank(provider, item, rawBytes, hexPreview);
+        }
+
+        if (IsStandaloneAudioExtension(ext))
+        {
+            return InspectStandaloneAudio(item, rawBytes, hexPreview);
         }
 
         if (ext is ".json" or ".ini" or ".txt" or ".cfg" or ".xml" or ".uproject" or ".uplugin" or ".csv" or ".log")
@@ -469,7 +589,784 @@ public sealed class UnrealWorkspaceService : IDisposable
         }
     }
 
-    private AssetInspectionResult InspectPackage(DefaultFileProvider provider, VirtualFileItem item, byte[] rawBytes, string hexPreview, CancellationToken ct)
+    public static bool IsStandaloneImageExtension(string extension)
+    {
+        return extension.ToLowerInvariant() is
+            ".png" or ".jpg" or ".jpeg" or ".webp" or ".bmp" or ".gif" or ".tga" or ".tif" or ".tiff" or ".ico" or ".svg";
+    }
+
+    public static bool IsStandaloneAudioExtension(string extension)
+    {
+        return extension.ToLowerInvariant() is
+            ".wem" or ".wav" or ".ogg" or ".mp3" or ".binka" or ".rada";
+    }
+
+    public static bool IsAudioBankExtension(string extension)
+    {
+        return extension.ToLowerInvariant() is ".bnk" or ".pck";
+    }
+
+    private static AssetInspectionResult InspectStandaloneAudio(VirtualFileItem item, byte[] rawBytes, string hexPreview)
+    {
+        var ext = item.Extension.ToLowerInvariant();
+        var fmt = ext.TrimStart('.').ToUpperInvariant();
+        var track = new AudioTrackEntry
+        {
+            Id = Path.GetFileNameWithoutExtension(item.Name),
+            Name = item.Name,
+            SourceFormat = fmt,
+            RawBytes = rawBytes,
+            IsActive = true
+        };
+
+        AudioService.EnsureDecoded(track);
+        var audio = new AudioPreviewData
+        {
+            Title = item.Name,
+            ContainerKind = ext == ".wem" ? "Wwise Media (.wem)" : $"Audio File ({ext})",
+            Tracks = [track]
+        };
+
+        var metadata = new Dictionary<string, object?>
+        {
+            ["Path"] = item.Path,
+            ["Format"] = fmt,
+            ["Container"] = item.ArchiveName,
+            ["FileSize"] = VirtualFileItem.FormatBytes(rawBytes.Length),
+            ["SampleRate"] = track.SampleRate > 0 ? $"{track.SampleRate} Hz" : null,
+            ["Channels"] = track.Channels > 0 ? track.Channels : null,
+            ["Duration"] = track.DurationSeconds > 0 ? track.DurationLabel : null,
+            ["DecodeError"] = track.DecodeError
+        };
+
+        var badges = new List<string> { fmt };
+        if (track.DurationSeconds > 0) badges.Add(track.DurationLabel);
+
+        return new AssetInspectionResult
+        {
+            AssetPath = item.Path,
+            JsonText = JsonConvert.SerializeObject(metadata, Formatting.Indented),
+            HexPreview = hexPreview,
+            RawByteLength = rawBytes.Length,
+            ExportTypes = badges,
+            Audio = audio,
+            WarningMessage = track.DecodeError
+        };
+    }
+
+    private AssetInspectionResult InspectAudioBank(DefaultFileProvider provider, VirtualFileItem item, byte[] rawBytes, string hexPreview)
+    {
+        var ext = item.Extension.ToLowerInvariant();
+        var tracks = new List<AudioTrackEntry>();
+        string? warning = null;
+        string jsonText;
+
+        try
+        {
+            tracks = AudioService.ExtractWwiseBankTracks(rawBytes, ext);
+
+            // Build combined FNV-1 event name lookup (workspace + matching AkAudioBank .uasset IncludedEventNames)
+            var bankBaseName = Path.GetFileNameWithoutExtension(item.Name);
+            var eventHashLookup = BuildCombinedBankEventLookup(provider, bankBaseName, extraEventNames: null);
+
+            var mediaToEvent = ext == ".bnk"
+                ? WwiseEventResolver.MapBankMediaToEvents(rawBytes, eventHashLookup)
+                : new Dictionary<uint, string>();
+
+            // If this is a localized media-only .bnk (e.g. Cooked/en/KLR_42_Dialog.bnk) with no HIRC,
+            // also check the non-localized sibling .bnk one directory up (e.g. Cooked/KLR_42_Dialog.bnk)
+            if (ext == ".bnk" && mediaToEvent.Count == 0 && tracks.Count > 0)
+            {
+                var parentBnk = FindNonLocalizedSiblingBank(item.Path);
+                if (parentBnk != null && provider.TrySaveAsset(parentBnk, out var parentBytes) && parentBytes is { Length: > 16 })
+                    mediaToEvent = WwiseEventResolver.MapBankMediaToEvents(parentBytes, eventHashLookup);
+            }
+
+            foreach (var t in tracks)
+            {
+                if (uint.TryParse(t.Id, out var mediaId) && mediaToEvent.TryGetValue(mediaId, out var evName))
+                {
+                    t.EventName = evName;
+                    t.Category = WwiseEventResolver.ClassifyCategory(evName, item.Path);
+                }
+                else
+                {
+                    t.Category = WwiseEventResolver.ClassifyCategory(bankBaseName, item.Path);
+                }
+            }
+
+            if (tracks.Count > 0)
+            {
+                tracks[0].IsActive = true;
+                AudioService.EnsureDecoded(tracks[0]);
+            }
+
+            jsonText = JsonConvert.SerializeObject(new
+            {
+                Path = item.Path,
+                BankType = ext.ToUpperInvariant(),
+                Container = item.ArchiveName,
+                FileSize = VirtualFileItem.FormatBytes(rawBytes.Length),
+                EmbeddedTracks = tracks.Count,
+                ResolvedEvents = tracks.Count(t => t.HasEventName && !t.EventName!.StartsWith("Event_", StringComparison.Ordinal)),
+                Tracks = tracks.Select(t => new { t.Id, t.EventName, t.Category, Size = t.SizeFormatted }).ToList()
+            }, Formatting.Indented);
+        }
+        catch (Exception ex)
+        {
+            warning = $"Wwise bank parse error: {ex.Message}";
+            jsonText = $"// Failed to parse Wwise bank '{item.Path}'\n// Error: {ex.Message}";
+        }
+
+        AudioPreviewData? audio = tracks.Count > 0
+            ? new AudioPreviewData
+            {
+                Title = item.Name,
+                ContainerKind = ext == ".pck" ? "Wwise Package (.pck)" : "Wwise SoundBank (.bnk)",
+                Tracks = tracks
+            }
+            : null;
+
+        if (tracks.Count == 0 && warning == null)
+            warning = "This Wwise bank contains metadata/events only (no embedded .wem audio streams).";
+
+        return new AssetInspectionResult
+        {
+            AssetPath = item.Path,
+            JsonText = jsonText,
+            HexPreview = hexPreview,
+            RawByteLength = rawBytes.Length,
+            ExportTypes = [ext.TrimStart('.').ToUpperInvariant(), $"{tracks.Count} track{(tracks.Count == 1 ? "" : "s")}"],
+            Audio = audio,
+            WarningMessage = warning
+        };
+    }
+
+    private AudioPreviewData? TryDecodePackageAudio(DefaultFileProvider provider, IReadOnlyList<UObject> exports, string assetPath, string? serializedJson, out string? warning)
+    {
+        warning = null;
+        var assetName = Path.GetFileNameWithoutExtension(assetPath);
+
+        // 1. Standard UE4/UE5 USoundWave
+        var soundWave = exports.OfType<USoundWave>().FirstOrDefault();
+        if (soundWave != null)
+        {
+            try
+            {
+                soundWave.Decode(true, out var audioFormat, out var data);
+                if (data != null && data.Length > 0)
+                {
+                    var fmt = string.IsNullOrWhiteSpace(audioFormat) ? "OGG" : audioFormat.ToUpperInvariant();
+                    var track = new AudioTrackEntry
+                    {
+                        Id = soundWave.Name,
+                        Name = $"{soundWave.Name}.{fmt.ToLowerInvariant()}",
+                        SourceFormat = fmt,
+                        RawBytes = data,
+                        Category = WwiseEventResolver.ClassifyCategory(soundWave.Name, assetPath),
+                        IsActive = true
+                    };
+                    AudioService.EnsureDecoded(track);
+                    warning = track.DecodeError;
+                    return new AudioPreviewData
+                    {
+                        Title = soundWave.Name,
+                        ContainerKind = $"USoundWave ({fmt})",
+                        Tracks = [track]
+                    };
+                }
+                warning = "SoundWave decoded to empty audio stream (missing .ubulk or unsupported platform audio).";
+            }
+            catch (Exception ex)
+            {
+                warning = $"SoundWave decode error: {ex.Message}";
+            }
+        }
+
+        // 2. UE4/UE5 Wwise UAkMediaAssetData
+        var akMedia = exports.OfType<UAkMediaAssetData>().FirstOrDefault();
+        if (akMedia != null)
+        {
+            try
+            {
+                var wemBytes = ExtractAkMediaBytes(akMedia);
+                if (wemBytes.Length > 0)
+                {
+                    var track = new AudioTrackEntry
+                    {
+                        Id = akMedia.Name,
+                        Name = $"{akMedia.Name}.wem",
+                        SourceFormat = "WEM",
+                        RawBytes = wemBytes,
+                        Category = WwiseEventResolver.ClassifyCategory(assetName, assetPath),
+                        IsActive = true
+                    };
+                    AudioService.EnsureDecoded(track);
+                    warning = track.DecodeError;
+                    return new AudioPreviewData
+                    {
+                        Title = assetName,
+                        ContainerKind = "Wwise UAkMediaAssetData (.wem)",
+                        Tracks = [track]
+                    };
+                }
+            }
+            catch (Exception ex)
+            {
+                warning = $"AkMediaAssetData decode error: {ex.Message}";
+            }
+        }
+
+        // 3. UE4/UE5 Wwise AkAudioBank (.uasset) -> read IncludedEventNames + PackagedFile .bnk
+        bool isAkBank = exports.Any(e => e.ExportType.Contains("AkAudioBank", StringComparison.OrdinalIgnoreCase));
+        if (isAkBank && !string.IsNullOrEmpty(serializedJson))
+        {
+            var resolvedBank = TryResolveAkAudioBankAsset(provider, assetName, assetPath, serializedJson);
+            if (resolvedBank != null)
+                return resolvedBank;
+        }
+
+        // 4. UE4/UE5 Wwise AkAudioEvent (.uasset) -> resolve linked .wem / .bnk media streams
+        bool isAkEvent = exports.Any(e => e.ExportType.Contains("AkAudioEvent", StringComparison.OrdinalIgnoreCase));
+        if (isAkEvent && !string.IsNullOrEmpty(serializedJson))
+        {
+            var resolved = TryResolveAkAudioEventStreams(provider, assetName, assetPath, serializedJson);
+            if (resolved != null)
+                return resolved;
+        }
+
+        return null;
+    }
+
+    private Dictionary<uint, string> BuildCombinedBankEventLookup(DefaultFileProvider provider, string bankBaseName, IEnumerable<string>? extraEventNames)
+    {
+        Dictionary<uint, string> baseLookup;
+        string? companionUasset = null;
+        lock (_gate)
+        {
+            baseLookup = _wwiseEventHashLookup;
+            _akBankUassetByName.TryGetValue(bankBaseName, out companionUasset);
+        }
+
+        var combined = new Dictionary<uint, string>(baseLookup);
+
+        if (extraEventNames != null)
+        {
+            foreach (var name in extraEventNames)
+            {
+                if (!string.IsNullOrWhiteSpace(name))
+                    combined[WwiseEventResolver.ComputeFnv1Hash(name)] = name;
+            }
+        }
+        else if (!string.IsNullOrEmpty(companionUasset))
+        {
+            try
+            {
+                var pkg = provider.LoadPackage(companionUasset);
+                var json = JsonConvert.SerializeObject(pkg.GetExports());
+                var root = JToken.Parse(json);
+                var names = new List<string>();
+                CollectIncludedEventNames(root, names);
+                foreach (var name in names)
+                    combined[WwiseEventResolver.ComputeFnv1Hash(name)] = name;
+            }
+            catch
+            {
+                // Non-fatal: fall back to workspace hash map
+            }
+        }
+
+        return combined;
+    }
+
+    private string? FindNonLocalizedSiblingBank(string localizedBnkPath)
+    {
+        var norm = localizedBnkPath.Replace('\\', '/');
+        var fileName = Path.GetFileName(norm);
+        var dir = Path.GetDirectoryName(norm)?.Replace('\\', '/') ?? string.Empty;
+        var parentDir = Path.GetDirectoryName(dir)?.Replace('\\', '/') ?? string.Empty;
+        if (string.IsNullOrEmpty(parentDir)) return null;
+
+        var candidate = $"{parentDir}/{fileName}";
+        lock (_gate)
+        {
+            if (_bnkPathsBySuffix.TryGetValue(candidate, out var full)) return full;
+            var idx = candidate.IndexOf("WwiseAudio/", StringComparison.OrdinalIgnoreCase);
+            if (idx >= 0 && _bnkPathsBySuffix.TryGetValue(candidate[idx..], out full)) return full;
+        }
+        return null;
+    }
+
+    private AudioPreviewData? TryResolveAkAudioBankAsset(DefaultFileProvider provider, string bankName, string assetPath, string serializedJson)
+    {
+        try
+        {
+            var root = JToken.Parse(serializedJson);
+            var includedEvents = new List<string>();
+            var bankPaths = new List<string>();
+            CollectIncludedEventNames(root, includedEvents);
+            CollectBankPackagedPaths(root, bankPaths);
+
+            if (bankPaths.Count == 0)
+                bankPaths.Add($"{bankName}.bnk");
+
+            var eventHashLookup = BuildCombinedBankEventLookup(provider, bankName, includedEvents);
+
+            // Prefer SFX / English / largest bank among language variants
+            Dictionary<string, string> bnkSuffixMap;
+            Dictionary<string, string> bnkNameMap;
+            lock (_gate)
+            {
+                bnkSuffixMap = _bnkPathsBySuffix;
+                bnkNameMap = _bnkPathsByName;
+            }
+
+            var resolvedBnkPaths = new List<string>();
+            foreach (var rawPath in bankPaths)
+            {
+                var norm = rawPath.Replace('\\', '/');
+                if (bnkSuffixMap.TryGetValue(norm, out var full) ||
+                    bnkNameMap.TryGetValue(Path.GetFileName(norm), out full))
+                {
+                    if (!resolvedBnkPaths.Contains(full, StringComparer.OrdinalIgnoreCase))
+                        resolvedBnkPaths.Add(full);
+                }
+            }
+
+            if (resolvedBnkPaths.Count == 0)
+                return null;
+
+            // Prioritize "en/" or non-localized SFX bank first
+            resolvedBnkPaths.Sort((a, b) =>
+            {
+                int Score(string p) =>
+                    p.Contains("/en/", StringComparison.OrdinalIgnoreCase) ? 0 :
+                    !p.Contains("/Cooked/", StringComparison.OrdinalIgnoreCase) || p.Count(c => c == '/') <= 3 ? 1 : 2;
+                return Score(a).CompareTo(Score(b));
+            });
+
+            var tracks = new List<AudioTrackEntry>();
+            var mediaToEvent = new Dictionary<uint, string>();
+
+            // Collect HIRC event map from all linked .bnk variants (usually in the base or first bank)
+            foreach (var bnkPath in resolvedBnkPaths)
+            {
+                if (!provider.TrySaveAsset(bnkPath, out var bytes) || bytes is not { Length: > 16 })
+                    continue;
+
+                var hircMap = WwiseEventResolver.MapBankMediaToEvents(bytes, eventHashLookup);
+                foreach (var kvp in hircMap)
+                    mediaToEvent.TryAdd(kvp.Key, kvp.Value);
+
+                if (tracks.Count == 0)
+                {
+                    var extracted = AudioService.ExtractWwiseBankTracks(bytes, ".bnk");
+                    if (extracted.Count > 0)
+                        tracks = extracted;
+                }
+            }
+
+            if (tracks.Count == 0)
+                return null;
+
+            foreach (var t in tracks)
+            {
+                if (uint.TryParse(t.Id, out var mediaId) && mediaToEvent.TryGetValue(mediaId, out var evName))
+                {
+                    t.EventName = evName;
+                    t.Category = WwiseEventResolver.ClassifyCategory(evName, assetPath);
+                }
+                else
+                {
+                    t.Category = WwiseEventResolver.ClassifyCategory(bankName, assetPath);
+                }
+            }
+
+            tracks[0].IsActive = true;
+            AudioService.EnsureDecoded(tracks[0]);
+
+            return new AudioPreviewData
+            {
+                Title = bankName,
+                ContainerKind = $"Wwise AkAudioBank ({tracks.Count} tracks)",
+                Tracks = tracks
+            };
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static void CollectIncludedEventNames(JToken token, List<string> names)
+    {
+        switch (token)
+        {
+            case JObject obj:
+                foreach (var prop in obj.Properties())
+                {
+                    if (prop.Name.Equals("IncludedEventNames", StringComparison.OrdinalIgnoreCase) && prop.Value is JArray arr)
+                    {
+                        foreach (var item in arr)
+                        {
+                            var s = item.Value<string>();
+                            if (!string.IsNullOrWhiteSpace(s))
+                                names.Add(s);
+                        }
+                    }
+                    else
+                    {
+                        CollectIncludedEventNames(prop.Value, names);
+                    }
+                }
+                break;
+            case JArray arr:
+                foreach (var child in arr)
+                    CollectIncludedEventNames(child, names);
+                break;
+        }
+    }
+
+    private static void CollectBankPackagedPaths(JToken token, List<string> paths)
+    {
+        switch (token)
+        {
+            case JObject obj:
+                foreach (var prop in obj.Properties())
+                {
+                    if (prop.Name.Equals("PathName", StringComparison.OrdinalIgnoreCase) && prop.Value.Type == JTokenType.String)
+                    {
+                        var s = prop.Value.Value<string>();
+                        if (!string.IsNullOrWhiteSpace(s) && s.EndsWith(".bnk", StringComparison.OrdinalIgnoreCase))
+                            paths.Add(s);
+                    }
+                    else
+                    {
+                        CollectBankPackagedPaths(prop.Value, paths);
+                    }
+                }
+                break;
+            case JArray arr:
+                foreach (var child in arr)
+                    CollectBankPackagedPaths(child, paths);
+                break;
+        }
+    }
+
+    private AudioPreviewData? TryResolveAkAudioEventStreams(DefaultFileProvider provider, string eventName, string assetPath, string serializedJson)
+    {
+        try
+        {
+            var root = JToken.Parse(serializedJson);
+            var mediaIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var bankHints = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            CollectWwiseRefsFromJson(root, mediaIds, bankHints);
+            if (mediaIds.Count == 0 && bankHints.Count == 0)
+                return null;
+
+            Dictionary<string, string> wemMap;
+            Dictionary<string, string> bnkMap;
+            lock (_gate)
+            {
+                wemMap = _wemPathsById;
+                bnkMap = _bnkPathsByName;
+            }
+
+            var tracks = new List<AudioTrackEntry>();
+            var addedIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var category = WwiseEventResolver.ClassifyCategory(eventName, assetPath);
+
+            // A) Resolve loose .wem files directly from mounted archives
+            foreach (var id in mediaIds)
+            {
+                if (wemMap.TryGetValue(id, out var wemPath) &&
+                    provider.TrySaveAsset(wemPath, out var wemBytes) &&
+                    wemBytes != null && wemBytes.Length > 0 &&
+                    addedIds.Add(id))
+                {
+                    tracks.Add(new AudioTrackEntry
+                    {
+                        Id = id,
+                        Name = $"{id}.wem",
+                        SourceFormat = "WEM",
+                        RawBytes = wemBytes,
+                        EventName = eventName,
+                        Category = category
+                    });
+                }
+            }
+
+            // B) Resolve any remaining tracks from referenced .bnk SoundBanks
+            foreach (var hint in bankHints)
+            {
+                var bankName = Path.GetFileName(hint.Replace('\\', '/'));
+                if (!bnkMap.TryGetValue(bankName, out var bnkPath) &&
+                    !bnkMap.TryGetValue(Path.GetFileNameWithoutExtension(bankName), out bnkPath))
+                    continue;
+
+                if (!provider.TrySaveAsset(bnkPath, out var bnkBytes) || bnkBytes == null || bnkBytes.Length == 0)
+                    continue;
+
+                var bankTracks = AudioService.ExtractWwiseBankTracks(bnkBytes, ".bnk");
+                var singleEventHash = new Dictionary<uint, string>
+                {
+                    [WwiseEventResolver.ComputeFnv1Hash(eventName)] = eventName
+                };
+                var hircMap = WwiseEventResolver.MapBankMediaToEvents(bnkBytes, singleEventHash);
+                var matchedByEvent = new HashSet<string>(
+                    hircMap.Where(kv => string.Equals(kv.Value, eventName, StringComparison.OrdinalIgnoreCase))
+                           .Select(kv => kv.Key.ToString()),
+                    StringComparer.OrdinalIgnoreCase);
+
+                foreach (var bt in bankTracks)
+                {
+                    bool include = mediaIds.Count > 0
+                        ? mediaIds.Contains(bt.Id)
+                        : (matchedByEvent.Count > 0 ? matchedByEvent.Contains(bt.Id) : true);
+
+                    if (include && addedIds.Add(bt.Id))
+                    {
+                        bt.EventName = eventName;
+                        bt.Category = category;
+                        tracks.Add(bt);
+                    }
+                }
+            }
+
+            if (tracks.Count == 0)
+                return null;
+
+            tracks[0].IsActive = true;
+            AudioService.EnsureDecoded(tracks[0]);
+
+            return new AudioPreviewData
+            {
+                Title = eventName,
+                ContainerKind = $"Wwise AkAudioEvent ({category})",
+                Tracks = tracks
+            };
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static void CollectWwiseRefsFromJson(JToken token, HashSet<string> mediaIds, HashSet<string> bankHints)
+    {
+        switch (token)
+        {
+            case JObject obj:
+                foreach (var prop in obj.Properties())
+                {
+                    var name = prop.Name;
+                    if ((name.Equals("MediaId", StringComparison.OrdinalIgnoreCase) ||
+                         name.Equals("ShortId", StringComparison.OrdinalIgnoreCase) ||
+                         name.Equals("Id", StringComparison.OrdinalIgnoreCase)) &&
+                        prop.Value.Type == JTokenType.Integer)
+                    {
+                        var val = prop.Value.Value<long>();
+                        if (val > 0) mediaIds.Add(val.ToString());
+                    }
+                    else if (prop.Value.Type == JTokenType.String)
+                    {
+                        var s = prop.Value.Value<string>() ?? string.Empty;
+                        if (s.EndsWith(".wem", StringComparison.OrdinalIgnoreCase))
+                        {
+                            var id = Path.GetFileNameWithoutExtension(s.Replace('\\', '/'));
+                            if (!string.IsNullOrEmpty(id)) mediaIds.Add(id);
+                        }
+                        else if (s.EndsWith(".bnk", StringComparison.OrdinalIgnoreCase))
+                        {
+                            bankHints.Add(s);
+                        }
+                        else if (name.Equals("SoundBankPathName", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(s))
+                        {
+                            bankHints.Add(s);
+                        }
+                    }
+                    else
+                    {
+                        CollectWwiseRefsFromJson(prop.Value, mediaIds, bankHints);
+                    }
+                }
+                break;
+
+            case JArray arr:
+                foreach (var child in arr)
+                    CollectWwiseRefsFromJson(child, mediaIds, bankHints);
+                break;
+        }
+    }
+
+    private static byte[] ExtractAkMediaBytes(UAkMediaAssetData akMedia)
+    {
+        if (akMedia.DataChunks == null || akMedia.DataChunks.Length == 0)
+            return [];
+
+        using var ms = new MemoryStream();
+        foreach (var chunk in akMedia.DataChunks)
+        {
+            var bytes = chunk?.Data?.Data;
+            if (bytes != null && bytes.Length > 0)
+                ms.Write(bytes, 0, bytes.Length);
+        }
+        return ms.ToArray();
+    }
+
+    private static AssetInspectionResult InspectStandaloneImage(VirtualFileItem item, byte[] rawBytes, string hexPreview)
+    {
+        var ext = item.Extension.ToLowerInvariant();
+        var texture = TryDecodeStandaloneImage(Path.GetFileNameWithoutExtension(item.Name), ext, rawBytes, out var warning);
+
+        var metadata = new Dictionary<string, object?>
+        {
+            ["Path"] = item.Path,
+            ["Format"] = ext.TrimStart('.').ToUpperInvariant(),
+            ["Container"] = item.ArchiveName,
+            ["FileSizeBytes"] = rawBytes.Length,
+            ["FileSize"] = VirtualFileItem.FormatBytes(rawBytes.Length),
+            ["Width"] = texture?.Width,
+            ["Height"] = texture?.Height,
+            ["PixelFormat"] = texture?.PixelFormat
+        };
+
+        var exportTypes = texture != null
+            ? new List<string> { ext.TrimStart('.').ToUpperInvariant(), $"{texture.Width}×{texture.Height}" }
+            : new List<string> { item.KindBadge };
+
+        var jsonOrSvg = ext == ".svg"
+            ? Encoding.UTF8.GetString(rawBytes)
+            : JsonConvert.SerializeObject(metadata, Formatting.Indented);
+
+        return new AssetInspectionResult
+        {
+            AssetPath = item.Path,
+            JsonText = jsonOrSvg,
+            HexPreview = hexPreview,
+            RawByteLength = rawBytes.Length,
+            ExportTypes = exportTypes,
+            Texture = texture,
+            WarningMessage = warning
+        };
+    }
+
+    public static TexturePreviewData? TryDecodeStandaloneImage(string name, string extension, byte[] rawBytes, out string? warning)
+    {
+        warning = null;
+        if (rawBytes.Length == 0)
+        {
+            warning = "Image file is empty or could not be extracted.";
+            return null;
+        }
+
+        var ext = extension.ToLowerInvariant();
+        var fmtLabel = $"{ext.TrimStart('.').ToUpperInvariant()} (RGBA8)";
+
+        // Vector SVG path via Svg.Skia (renders crisp high-DPI RGBA8888 bitmap)
+        if (ext == ".svg")
+        {
+            return TryDecodeSvgImage(name, rawBytes, out warning);
+        }
+
+        // Primary path: SixLabors.ImageSharp (PNG, JPEG, WebP, BMP, GIF, TGA, TIFF)
+        if (ext != ".ico")
+        {
+            try
+            {
+                using var image = Image.Load<Rgba32>(rawBytes);
+                int w = image.Width;
+                int h = image.Height;
+                var rgba = new byte[w * h * 4];
+                image.CopyPixelDataTo(rgba);
+
+                byte[] pngBytes;
+                if (ext == ".png")
+                {
+                    pngBytes = rawBytes;
+                }
+                else
+                {
+                    using var pngMs = new MemoryStream();
+                    image.SaveAsPng(pngMs);
+                    pngBytes = pngMs.ToArray();
+                }
+
+                return new TexturePreviewData
+                {
+                    Name = name,
+                    Width = w,
+                    Height = h,
+                    PixelFormat = fmtLabel,
+                    MipCount = 1,
+                    IsSRgb = true,
+                    RgbaPixels = rgba,
+                    PngBytes = pngBytes,
+                    DdsBytes = BuildRgbaDds(w, h, rgba)
+                };
+            }
+            catch
+            {
+                // Fall through to SkiaSharp fallback
+            }
+        }
+
+        // Fallback path: SkiaSharp (handles .ico and edge-case encodings)
+        try
+        {
+            using var decoded = SKBitmap.Decode(rawBytes);
+            if (decoded == null || decoded.Width <= 0 || decoded.Height <= 0)
+            {
+                warning = $"Unsupported or corrupted {ext} image.";
+                return null;
+            }
+
+            using var rgbaBitmap = new SKBitmap(new SKImageInfo(decoded.Width, decoded.Height, SKColorType.Rgba8888, SKAlphaType.Unpremul));
+            if (!decoded.CopyTo(rgbaBitmap, SKColorType.Rgba8888))
+            {
+                using var canvas = new SKCanvas(rgbaBitmap);
+                canvas.DrawBitmap(decoded, 0, 0);
+            }
+
+            int w = rgbaBitmap.Width;
+            int h = rgbaBitmap.Height;
+            var rgba = new byte[w * h * 4];
+            Marshal.Copy(rgbaBitmap.GetPixels(), rgba, 0, rgba.Length);
+
+            byte[] pngBytes;
+            if (ext == ".png")
+            {
+                pngBytes = rawBytes;
+            }
+            else
+            {
+                using var skImg = SKImage.FromBitmap(rgbaBitmap);
+                using var encoded = skImg.Encode(SKEncodedImageFormat.Png, 100);
+                pngBytes = encoded.ToArray();
+            }
+
+            return new TexturePreviewData
+            {
+                Name = name,
+                Width = w,
+                Height = h,
+                PixelFormat = fmtLabel,
+                MipCount = 1,
+                IsSRgb = true,
+                RgbaPixels = rgba,
+                PngBytes = pngBytes,
+                DdsBytes = BuildRgbaDds(w, h, rgba)
+            };
+        }
+        catch (Exception ex)
+        {
+            warning = $"Image decode failed: {ex.Message}";
+            return null;
+        }
+    }
+
+    private AssetInspectionResult InspectPackage(DefaultFileProvider provider, VirtualFileItem item, byte[] rawBytes, string hexPreview, CancellationToken ct, Action<string>? onProgress = null)
     {
         string jsonText;
         var exportTypes = new List<string>();
@@ -477,7 +1374,9 @@ public sealed class UnrealWorkspaceService : IDisposable
         MeshPreviewData? meshPreview = null;
         List<SceneMeshEntry>? worldSceneMeshes = null;
         List<SceneLightData>? worldSceneLights = null;
+        ProceduralMapMetadata? proceduralMapMeta = null;
         AnimationClipData? animationClip = null;
+        AudioPreviewData? audioPreview = null;
         StructuredTableData? tableData = null;
         string? warning = null;
 
@@ -530,6 +1429,32 @@ public sealed class UnrealWorkspaceService : IDisposable
                 if (!string.IsNullOrEmpty(worldWarning))
                     warning = string.IsNullOrEmpty(warning) ? worldWarning : $"{warning} | {worldWarning}";
             }
+            else if (meshPreview == null && DbdProceduralMapService.IsDbdProceduralTileMap(exports, item.Path))
+            {
+                List<VirtualFileItem> loadedFiles;
+                lock (_gate) loadedFiles = _loadedFiles;
+
+                var (procMeshes, procLights, procMeta, procWarn) = DbdProceduralMapService.BuildProceduralMap(
+                    provider,
+                    loadedFiles,
+                    exports,
+                    item.Path,
+                    seed: 1,
+                    (sm, key, texCache, overrides) => TryDecodeStaticMesh(sm, key, out _, texCache, lod0Only: true, overrideMaterials: overrides),
+                    (sk, key, texCache, overrides) => TryDecodeSkeletalMesh(sk, key, out _, texCache, lod0Only: true, overrideMaterials: overrides),
+                    ExtractOverrideMaterials,
+                    BuildMeshCacheKey,
+                    ct,
+                    onProgress);
+
+                if (procMeshes.Count > 0)
+                    worldSceneMeshes = procMeshes;
+                if (procLights.Count > 0)
+                    worldSceneLights = procLights;
+                proceduralMapMeta = procMeta;
+                if (!string.IsNullOrEmpty(procWarn))
+                    warning = string.IsNullOrEmpty(warning) ? procWarn : $"{warning} | {procWarn}";
+            }
 
             // Check for AnimationAsset (AnimSequence / AnimMontage / AnimComposite)
             var animAsset = exports.OfType<UAnimationAsset>().FirstOrDefault();
@@ -539,6 +1464,11 @@ public sealed class UnrealWorkspaceService : IDisposable
                 if (!string.IsNullOrEmpty(animWarning))
                     warning = string.IsNullOrEmpty(warning) ? animWarning : $"{warning} | {animWarning}";
             }
+
+            // Check for SoundWave, Wwise AkMediaAssetData, or AkAudioEvent (resolving linked .wem/.bnk streams)
+            audioPreview = TryDecodePackageAudio(provider, exports, item.Path, jsonText, out var audioWarning);
+            if (!string.IsNullOrEmpty(audioWarning))
+                warning = string.IsNullOrEmpty(warning) ? audioWarning : $"{warning} | {audioWarning}";
 
             // Check for DataTable or StringTable
             var dataTable = exports.OfType<UDataTable>().FirstOrDefault();
@@ -572,10 +1502,58 @@ public sealed class UnrealWorkspaceService : IDisposable
             Mesh = meshPreview,
             WorldSceneMeshes = worldSceneMeshes,
             WorldSceneLights = worldSceneLights,
+            ProceduralMap = proceduralMapMeta,
             Animation = animationClip,
+            Audio = audioPreview,
             Table = tableData,
             WarningMessage = warning
         };
+    }
+
+    public Task<(List<SceneMeshEntry> Entries, List<SceneLightData> Lights, ProceduralMapMetadata Metadata, string? Warning)> RegenerateProceduralMapAsync(
+        string mapAssetPath,
+        int seed,
+        CancellationToken ct = default,
+        Action<string>? onProgress = null)
+    {
+        return Task.Run(() =>
+        {
+            DefaultFileProvider? provider;
+            List<VirtualFileItem> loadedFiles;
+            lock (_gate)
+            {
+                provider = _provider;
+                loadedFiles = _loadedFiles;
+            }
+
+            if (provider == null)
+            {
+                return (new List<SceneMeshEntry>(), new List<SceneLightData>(), new ProceduralMapMetadata
+                {
+                    MapName = Path.GetFileNameWithoutExtension(mapAssetPath),
+                    MapAssetPath = mapAssetPath,
+                    ThemeFolder = string.Empty,
+                    Seed = seed
+                }, "No workspace mounted.");
+            }
+
+            var pkg = provider.LoadPackage(mapAssetPath);
+            ct.ThrowIfCancellationRequested();
+            var exports = pkg.GetExports().ToList();
+
+            return DbdProceduralMapService.BuildProceduralMap(
+                provider,
+                loadedFiles,
+                exports,
+                mapAssetPath,
+                seed,
+                (sm, key, texCache, overrides) => TryDecodeStaticMesh(sm, key, out _, texCache, lod0Only: true, overrideMaterials: overrides),
+                (sk, key, texCache, overrides) => TryDecodeSkeletalMesh(sk, key, out _, texCache, lod0Only: true, overrideMaterials: overrides),
+                ExtractOverrideMaterials,
+                BuildMeshCacheKey,
+                ct,
+                onProgress);
+        }, ct);
     }
 
     private static TexturePreviewData? TryDecodeTexture(UTexture2D tex, out string? warning)
@@ -583,14 +1561,14 @@ public sealed class UnrealWorkspaceService : IDisposable
         warning = null;
         try
         {
-            var cTex = tex.Decode(ETexturePlatform.DesktopMobile);
+            var cTex = tex.Decode(new ExportOptions());
             if (cTex == null)
             {
                 warning = "Texture decoded to null (missing .ubulk or unsupported pixel format).";
                 return null;
             }
 
-            var pngData = cTex.Encode(ETextureFormat.Png, false, out _);
+            var pngData = cTex.Encode(new ExportOptions(textureFormat: ETextureFormat.Png), out _);
             var rgba = cTex.Data ?? [];
             byte[]? ddsData = rgba.Length >= cTex.Width * cTex.Height * 4
                 ? BuildRgbaDds(cTex.Width, cTex.Height, rgba)
@@ -971,7 +1949,7 @@ public sealed class UnrealWorkspaceService : IDisposable
         UStaticMesh staticMesh,
         string assetPath,
         out string? warning,
-        Dictionary<string, MeshTextureMap?>? sharedTextureCache = null,
+        IDictionary<string, MeshTextureMap?>? sharedTextureCache = null,
         bool lod0Only = false,
         FPackageIndex?[]? overrideMaterials = null)
     {
@@ -1029,7 +2007,7 @@ public sealed class UnrealWorkspaceService : IDisposable
         USkeletalMesh skeletalMesh,
         string assetPath,
         out string? warning,
-        Dictionary<string, MeshTextureMap?>? sharedTextureCache = null,
+        IDictionary<string, MeshTextureMap?>? sharedTextureCache = null,
         bool lod0Only = false,
         FPackageIndex?[]? overrideMaterials = null)
     {
@@ -1346,7 +2324,7 @@ public sealed class UnrealWorkspaceService : IDisposable
         {
             foreach (var sec in dtoSections)
             {
-                if (sec.bDisabled || sec.NumFaces <= 0) continue;
+                if (sec.NumFaces <= 0) continue;
                 int first = Math.Max(0, sec.FirstIndex);
                 int count = Math.Min(sec.NumFaces * 3, totalIndexCount - first);
                 if (count < 3) continue;
@@ -1382,13 +2360,13 @@ public sealed class UnrealWorkspaceService : IDisposable
 
     private static List<MeshMaterialData> ResolveMeshMaterials(
         MeshMaterialDto[]? dtoMaterials,
-        Dictionary<string, MeshTextureMap?>? sharedTextureCache = null)
+        IDictionary<string, MeshTextureMap?>? sharedTextureCache = null)
     {
         var list = new List<MeshMaterialData>();
         if (dtoMaterials == null || dtoMaterials.Length == 0)
             return list;
 
-        var decodedCache = sharedTextureCache ?? new Dictionary<string, MeshTextureMap?>(StringComparer.OrdinalIgnoreCase);
+        IDictionary<string, MeshTextureMap?> decodedCache = sharedTextureCache ?? new Dictionary<string, MeshTextureMap?>(StringComparer.OrdinalIgnoreCase);
 
         for (int i = 0; i < dtoMaterials.Length; i++)
         {
@@ -1457,19 +2435,35 @@ public sealed class UnrealWorkspaceService : IDisposable
                                 loadedTexDict[kvp.Key] = t2d;
                         }
 
-                        // Author-assigned primary diffuse parameter on the MIC itself takes precedence over CUE4Parse's
-                        // heuristic PM_Diffuse (prevents Light_Mask / overlay masks from hijacking Diffuse_Texture).
+                        // Author-assigned primary Diffuse / Normal / ORM parameters on the MIC (or inherited parent MIC)
+                        // take precedence over CUE4Parse's heuristic PM_* slots (which often grab secondary vertex-blend
+                        // layers like Green_Normal / Cyan_ORM / Moss / Snow in multi-layer shaders).
                         if (micTexDict.Count > 0)
+                        {
                             diffuseTex = PickExplicitPrimaryDiffuse(micTexDict);
+                            normalTex = PickExplicitPrimaryNormal(micTexDict);
+                            ormTex = PickExplicitPrimaryOrm(micTexDict);
+                            if (ormTex != null) ormParamHint = ormTex.Name;
+                        }
+                        if (loadedTexDict.Count > 0)
+                        {
+                            diffuseTex ??= PickExplicitPrimaryDiffuse(loadedTexDict);
+                            normalTex ??= PickExplicitPrimaryNormal(loadedTexDict);
+                            if (ormTex == null)
+                            {
+                                ormTex = PickExplicitPrimaryOrm(loadedTexDict);
+                                if (ormTex != null) ormParamHint = ormTex.Name;
+                            }
+                        }
 
                         // Prefer canonical CUE4Parse PM_* and standard primary Diffuse/Normal/ORM slots next
                         if (diffuseTex == null && loadedTexDict.TryGetValue("PM_Diffuse", out var pmDiff) && pmDiff is UTexture2D pmDiff2d && !IsPlaceholderTexture(pmDiff2d) && !IsNonColorDiffuseName(pmDiff2d.Name))
                             diffuseTex = pmDiff2d;
                         if (diffuseTex == null && matParams.TryGetTexture2d(out var standardDiff, CMaterialParams2.Diffuse[0]) && standardDiff is UTexture2D stdTex && !IsPlaceholderTexture(stdTex) && !IsNonColorDiffuseName(stdTex.Name))
                             diffuseTex = stdTex;
-                        if (loadedTexDict.TryGetValue("PM_Normals", out var pmNorm) && pmNorm is UTexture2D pmNorm2d && !IsPlaceholderTexture(pmNorm2d))
+                        if (normalTex == null && loadedTexDict.TryGetValue("PM_Normals", out var pmNorm) && pmNorm is UTexture2D pmNorm2d && !IsPlaceholderTexture(pmNorm2d))
                             normalTex = pmNorm2d;
-                        if (loadedTexDict.TryGetValue("PM_SpecularMasks", out var pmOrm) && pmOrm is UTexture2D pmOrm2d && !IsPlaceholderTexture(pmOrm2d))
+                        if (ormTex == null && loadedTexDict.TryGetValue("PM_SpecularMasks", out var pmOrm) && pmOrm is UTexture2D pmOrm2d && !IsPlaceholderTexture(pmOrm2d))
                         {
                             ormTex = pmOrm2d;
                             ormParamHint = pmOrm2d.Name;
@@ -1497,7 +2491,8 @@ public sealed class UnrealWorkspaceService : IDisposable
                             ormTex = stdOrm;
                             ormParamHint = stdOrm.Name;
                         }
-                        if (emissiveTex == null && matParams.TryGetTexture2d(out var standardEmi, CMaterialParams2.Emissive[0]) && standardEmi is UTexture2D stdEmi && !IsPlaceholderTexture(stdEmi))
+                        if (emissiveTex == null && matParams.TryGetTexture2d(out var standardEmi, CMaterialParams2.Emissive[0]) &&
+                            standardEmi is UTexture2D stdEmi && !IsPlaceholderTexture(stdEmi) && !IsNonEmissiveFallbackName(stdEmi.Name))
                             emissiveTex = stdEmi;
 
                         if (loadedTexDict.Count > 0)
@@ -1650,7 +2645,7 @@ public sealed class UnrealWorkspaceService : IDisposable
         return list;
     }
 
-    private static MeshTextureMap? DecodeTextureCached(UTexture2D? tex, Dictionary<string, MeshTextureMap?> cache)
+    private static MeshTextureMap? DecodeTextureCached(UTexture2D? tex, IDictionary<string, MeshTextureMap?> cache)
     {
         if (tex == null) return null;
         string key = tex.GetPathName();
@@ -1660,7 +2655,7 @@ public sealed class UnrealWorkspaceService : IDisposable
         MeshTextureMap? map = null;
         try
         {
-            var decoded = tex.Decode(ETexturePlatform.DesktopMobile);
+            var decoded = tex.Decode(new ExportOptions());
             if (decoded?.Data is { Length: > 0 } && decoded.Width > 0 && decoded.Height > 0 &&
                 decoded.Data.Length >= decoded.Width * decoded.Height * 4)
             {
@@ -1696,11 +2691,13 @@ public sealed class UnrealWorkspaceService : IDisposable
         if (tex == null) return true;
         string name = (tex.Name ?? string.Empty).ToLowerInvariant();
         if (name.EndsWith("_default") || name.Contains("colorbars") || name.Contains("rgbmask") ||
+            name.Contains("checker") || name.Contains("uvgrid") || name.Contains("uv_grid") || name.Contains("worldgrid") ||
+            name.Contains("muzzleglow") || name.Contains("emissivecurveatlas") || name.Contains("crackedscreen") || name.Contains("glitchscreen") ||
             name.StartsWith("aicon-") || name.StartsWith("aicon_"))
             return true;
 
         return name is "flatnormal" or "defaulttexture" or "defaultdiffuse" or "black" or "black_linear"
-            or "white" or "white_linear" or "green_linear" or "blue" or "none" or "t_deafult_black_mask"
+            or "white" or "white_linear" or "green_linear" or "yellow_linear" or "blue" or "none" or "t_deafult_black_mask"
             or "t_ev_blankwhite_01" or "t_base_n"
             or "t_black" or "t_white" or "t_black_01" or "t_white_01";
     }
@@ -1713,8 +2710,45 @@ public sealed class UnrealWorkspaceService : IDisposable
                 continue;
 
             string key = kvp.Key.Trim().ToLowerInvariant();
-            if (key is "diffuse_texture" or "diffuse" or "basecolor" or "base_color" or "basecolortexture"
-                or "base_color_texture" or "albedo" or "albedo_texture" or "maintex" or "main_tex")
+            if (key is "diffuse_texture" or "diffuse" or "diffusetexture" or "diffuse map"
+                or "basecolor" or "base_color" or "basecolor map" or "base color" or "base color map"
+                or "basecolortexture" or "base_color_texture" or "base color texture" or "00_basecolortexture"
+                or "main_basecolor" or "main_diffuse" or "main_albedo"
+                or "albedo" or "albedo_texture" or "albedo map" or "maintex" or "main_tex")
+            {
+                return tex;
+            }
+        }
+        return null;
+    }
+
+    private static UTexture2D? PickExplicitPrimaryNormal(IReadOnlyDictionary<string, UTexture> textures)
+    {
+        foreach (var kvp in textures)
+        {
+            if (kvp.Value is not UTexture2D tex || IsPlaceholderTexture(tex))
+                continue;
+
+            string key = kvp.Key.Trim().ToLowerInvariant();
+            if (key is "main_normal" or "normal map" or "normal" or "normal_texture" or "normalmap"
+                or "normalmap_texture" or "normalmap texture" or "00_normaltexture" or "normaltexture" or "normals")
+            {
+                return tex;
+            }
+        }
+        return null;
+    }
+
+    private static UTexture2D? PickExplicitPrimaryOrm(IReadOnlyDictionary<string, UTexture> textures)
+    {
+        foreach (var kvp in textures)
+        {
+            if (kvp.Value is not UTexture2D tex || IsPlaceholderTexture(tex))
+                continue;
+
+            string key = kvp.Key.Trim().ToLowerInvariant();
+            if (key is "main_orm" or "hrm\\orm map" or "orm map" or "orm" or "orm_texture" or "06_ormtexture"
+                or "aoroughnessmetallic" or "rma" or "mro" or "mra" or "specularmasks" or "specular_masks")
             {
                 return tex;
             }
@@ -1732,6 +2766,16 @@ public sealed class UnrealWorkspaceService : IDisposable
                name.Contains("decalproj") || name.Contains("ramp") || name.Contains("gradient") ||
                name.Contains("heatmap") || name.Contains("idgad") || name.EndsWith("_fe") ||
                name.EndsWith("_n") || name.EndsWith("_orm") || name.EndsWith("_m") || name.EndsWith("_a");
+    }
+
+    private static bool IsNonEmissiveFallbackName(string? texName)
+    {
+        if (string.IsNullOrEmpty(texName)) return true;
+        string name = texName.ToLowerInvariant();
+        return name.Contains("mask") || name.Contains("muzzle") || name.Contains("vein") ||
+               name.Contains("smoke") || name.Contains("cloud") || name.Contains("noise") ||
+               name.Contains("blood") || name.Contains("dirt") || name.Contains("vomit") ||
+               name.Contains("dissolve") || name.Contains("default");
     }
 
     private static Vector3 InferOrmChannelsFromName(string? texName)
@@ -1854,6 +2898,11 @@ public sealed class UnrealWorkspaceService : IDisposable
             if (kvp.Value is not UTexture2D tex || IsPlaceholderTexture(tex)) continue;
             string key = kvp.Key.ToLowerInvariant();
             string name = (tex.Name ?? string.Empty).ToLowerInvariant();
+            if (key.Contains("red_customopacity") || key.Contains("green_customopacity") ||
+                key.Contains("cyan_customopacity") || key.Contains("alpha_customopacity") ||
+                key.Contains("tint opacity") || key.Contains("snow opacity"))
+                continue;
+
             int score = 0;
 
             if (key.Contains("opacity") || key.Contains("alpha") || key == "a" || key.EndsWith("_a")) score += 100;
@@ -1890,7 +2939,9 @@ public sealed class UnrealWorkspaceService : IDisposable
 
             int score = 100;
             if (name.EndsWith("_e") || name.EndsWith("_em") || name.Contains("_emissive") || name.Contains("glow")) score += 90;
-            if (key.Contains("flow") || name.EndsWith("_fe") || name.Contains("vomit") || name.Contains("blood") || name.Contains("dirt") || name.Contains("tile") || name.Contains("noise")) score -= 150;
+            if (key.Contains("flow") || key.Contains("blood") || key.Contains("dirt") ||
+                name.EndsWith("_fe") || name.Contains("vomit") || name.Contains("blood") || name.Contains("dirt") ||
+                name.Contains("tile") || name.Contains("noise") || name.Contains("vein") || name.Contains("muzzle")) score -= 150;
 
             if (score > bestScore)
             {
@@ -2198,10 +3249,34 @@ public sealed class UnrealWorkspaceService : IDisposable
         }
     }
 
+    public static byte[] EncodeRgbaImage(int width, int height, byte[] rgba, string format)
+    {
+        var fmt = format.ToUpperInvariant();
+        if (fmt == "DDS")
+            return BuildRgbaDds(width, height, rgba);
+
+        using var image = Image.LoadPixelData<Rgba32>(rgba, width, height);
+        using var ms = new MemoryStream();
+        switch (fmt)
+        {
+            case "TGA":
+                image.SaveAsTga(ms);
+                break;
+            case "WEBP":
+                image.SaveAsWebp(ms);
+                break;
+            default:
+                image.SaveAsPng(ms);
+                break;
+        }
+        return ms.ToArray();
+    }
+
     public Task<(int Succeeded, int Failed)> BatchExportAsync(
         IEnumerable<VirtualFileItem> items,
         string outputRoot,
         string mode,
+        ExportSettings? settings = null,
         IProgress<(int Done, int Total, string Current)>? progress = null,
         CancellationToken ct = default)
     {
@@ -2212,6 +3287,7 @@ public sealed class UnrealWorkspaceService : IDisposable
             if (provider == null)
                 throw new InvalidOperationException("No game workspace is currently loaded.");
 
+            var effective = settings ?? new ExportSettings();
             Directory.CreateDirectory(outputRoot);
             var list = items.ToList();
             int done = 0, succeeded = 0, failed = 0;
@@ -2221,58 +3297,33 @@ public sealed class UnrealWorkspaceService : IDisposable
                 ct.ThrowIfCancellationRequested();
                 try
                 {
-                    var relPath = item.Path.TrimStart('/').Replace('/', Path.DirectorySeparatorChar);
-                    var targetBase = Path.Combine(outputRoot, relPath);
+                    var targetBase = effective.PreserveDirectoryStructure
+                        ? Path.Combine(outputRoot, item.Path.TrimStart('/').Replace('/', Path.DirectorySeparatorChar))
+                        : Path.Combine(outputRoot, item.Name);
+
                     var targetDir = Path.GetDirectoryName(targetBase);
                     if (!string.IsNullOrEmpty(targetDir))
                         Directory.CreateDirectory(targetDir);
 
-                    if (mode == "JSON" && item.Extension.Equals(".locres", StringComparison.OrdinalIgnoreCase))
+                    var ext = item.Extension.ToLowerInvariant();
+                    bool ok = mode switch
                     {
-                        if (provider.TrySaveAsset(item.Path, out var locBytes) && locBytes != null)
-                        {
-                            using var archive = new FByteArchive(item.Path, locBytes);
-                            var locres = new FTextLocalizationResource(archive);
-                            var json = JsonConvert.SerializeObject(locres, Formatting.Indented);
-                            File.WriteAllText(Path.ChangeExtension(targetBase, ".json"), json, Encoding.UTF8);
-                            succeeded++;
-                        }
-                        else failed++;
-                    }
-                    else if (mode == "JSON" && item.Extension.Equals(".uasset", StringComparison.OrdinalIgnoreCase) ||
-                        mode == "JSON" && item.Extension.Equals(".umap", StringComparison.OrdinalIgnoreCase))
-                    {
-                        var pkg = provider.LoadPackage(item.Path);
-                        var json = JsonConvert.SerializeObject(pkg.GetExports(), Formatting.Indented);
-                        File.WriteAllText(Path.ChangeExtension(targetBase, ".json"), json, Encoding.UTF8);
-                        succeeded++;
-                    }
-                    else if (mode == "PNG" && item.Extension.Equals(".uasset", StringComparison.OrdinalIgnoreCase))
-                    {
-                        var pkg = provider.LoadPackage(item.Path);
-                        var tex = pkg.GetExports().OfType<UTexture2D>().FirstOrDefault();
-                        if (tex != null)
-                        {
-                            var decoded = tex.Decode(ETexturePlatform.DesktopMobile);
-                            if (decoded != null)
-                            {
-                                var png = decoded.Encode(ETextureFormat.Png, false, out _);
-                                File.WriteAllBytes(Path.ChangeExtension(targetBase, ".png"), png);
-                                succeeded++;
-                            }
-                            else failed++;
-                        }
-                        else failed++;
-                    }
-                    else
-                    {
-                        if (provider.TrySaveAsset(item.Path, out var data) && data != null)
-                        {
-                            File.WriteAllBytes(targetBase, data);
-                            succeeded++;
-                        }
-                        else failed++;
-                    }
+                        "Smart" => ExportItemSmart(provider, item, ext, targetBase, effective, ct),
+                        "JSON" => ExportItemJson(provider, item, ext, targetBase),
+                        "Raw" => ExportItemRaw(provider, item, targetBase),
+                        "Texture" or "PNG" => ExportItemTexture(provider, item, ext, targetBase, effective),
+                        "Mesh" => ExportItemMesh(provider, item, ext, targetBase, effective, ct),
+                        "Animation" => ExportItemAnimation(provider, item, ext, targetBase, ct),
+                        "Audio" => ExportItemAudio(provider, item, ext, targetBase, effective),
+                        _ => ExportItemRaw(provider, item, targetBase)
+                    };
+
+                    if (ok) succeeded++;
+                    else failed++;
+                }
+                catch (OperationCanceledException)
+                {
+                    throw;
                 }
                 catch
                 {
@@ -2288,6 +3339,213 @@ public sealed class UnrealWorkspaceService : IDisposable
         }, ct);
     }
 
+    private static bool ExportItemRaw(DefaultFileProvider provider, VirtualFileItem item, string targetBase)
+    {
+        if (provider.TrySaveAsset(item.Path, out var data) && data != null)
+        {
+            File.WriteAllBytes(targetBase, data);
+            return true;
+        }
+        return false;
+    }
+
+    private static bool ExportItemJson(DefaultFileProvider provider, VirtualFileItem item, string ext, string targetBase)
+    {
+        if (ext == ".locres")
+        {
+            if (provider.TrySaveAsset(item.Path, out var locBytes) && locBytes != null)
+            {
+                using var archive = new FByteArchive(item.Path, locBytes);
+                var locres = new FTextLocalizationResource(archive);
+                var json = JsonConvert.SerializeObject(locres, Formatting.Indented);
+                File.WriteAllText(Path.ChangeExtension(targetBase, ".json"), json, Encoding.UTF8);
+                return true;
+            }
+            return false;
+        }
+
+        if (ext is ".uasset" or ".umap")
+        {
+            var pkg = provider.LoadPackage(item.Path);
+            var json = JsonConvert.SerializeObject(pkg.GetExports(), Formatting.Indented);
+            File.WriteAllText(Path.ChangeExtension(targetBase, ".json"), json, Encoding.UTF8);
+            return true;
+        }
+
+        return ExportItemRaw(provider, item, targetBase);
+    }
+
+    private static bool ExportItemTexture(DefaultFileProvider provider, VirtualFileItem item, string ext, string targetBase, ExportSettings settings)
+    {
+        var texExt = settings.GetTextureExtension();
+
+        if (ext == ".uasset")
+        {
+            var pkg = provider.LoadPackage(item.Path);
+            var tex = pkg.GetExports().OfType<UTexture2D>().FirstOrDefault();
+            if (tex == null) return false;
+            return WriteTextureExport(tex, Path.ChangeExtension(targetBase, texExt), settings.TextureFormat);
+        }
+
+        if (IsStandaloneImageExtension(ext))
+        {
+            if (!provider.TrySaveAsset(item.Path, out var rawBytes) || rawBytes == null || rawBytes.Length == 0)
+                return false;
+
+            if (ext.Equals(texExt, StringComparison.OrdinalIgnoreCase))
+            {
+                File.WriteAllBytes(targetBase, rawBytes);
+                return true;
+            }
+
+            var decoded = TryDecodeStandaloneImage(Path.GetFileNameWithoutExtension(item.Name), ext, rawBytes, out _);
+            if (decoded == null || decoded.RgbaPixels.Length < decoded.Width * decoded.Height * 4)
+                return false;
+
+            var encoded = EncodeRgbaImage(decoded.Width, decoded.Height, decoded.RgbaPixels, settings.TextureFormat);
+            File.WriteAllBytes(Path.ChangeExtension(targetBase, texExt), encoded);
+            return true;
+        }
+
+        return false;
+    }
+
+    private static bool WriteTextureExport(UTexture2D tex, string targetPath, string format)
+    {
+        var decoded = tex.Decode(new ExportOptions());
+        if (decoded == null) return false;
+
+        if (format.Equals("PNG", StringComparison.OrdinalIgnoreCase))
+        {
+            var png = decoded.Encode(new ExportOptions(textureFormat: ETextureFormat.Png), out _);
+            File.WriteAllBytes(targetPath, png);
+            return true;
+        }
+
+        var rgba = decoded.Data;
+        if (rgba == null || rgba.Length < decoded.Width * decoded.Height * 4)
+            return false;
+
+        var bytes = EncodeRgbaImage(decoded.Width, decoded.Height, rgba, format);
+        File.WriteAllBytes(targetPath, bytes);
+        return true;
+    }
+
+    private bool ExportItemMesh(DefaultFileProvider provider, VirtualFileItem item, string ext, string targetBase, ExportSettings settings, CancellationToken ct)
+    {
+        if (ext != ".uasset") return false;
+        var meshFormat = settings.MeshFormat.Contains("psk", StringComparison.OrdinalIgnoreCase)
+            ? EMeshFormat.ActorX
+            : EMeshFormat.Gltf2;
+        var outPath = Path.ChangeExtension(targetBase, settings.GetMeshExtension());
+        var written = ExportMeshAsync(item.Path, outPath, meshFormat, ct).GetAwaiter().GetResult();
+        return written.Count > 0;
+    }
+
+    private bool ExportItemAnimation(DefaultFileProvider provider, VirtualFileItem item, string ext, string targetBase, CancellationToken ct)
+    {
+        if (ext != ".uasset") return false;
+        var outPath = Path.ChangeExtension(targetBase, ".psa");
+        var written = ExportAnimationAsync(item.Path, outPath, ct).GetAwaiter().GetResult();
+        return written.Count > 0;
+    }
+
+    private bool ExportItemAudio(DefaultFileProvider provider, VirtualFileItem item, string ext, string targetBase, ExportSettings settings)
+    {
+        bool asWav = settings.AudioFormat.Equals("WAV", StringComparison.OrdinalIgnoreCase);
+
+        if (ext == ".uasset")
+        {
+            var pkg = provider.LoadPackage(item.Path);
+            var exports = pkg.GetExports().ToList();
+            var json = exports.Any(e => e.ExportType.Contains("AkAudioEvent", StringComparison.OrdinalIgnoreCase))
+                ? JsonConvert.SerializeObject(exports)
+                : null;
+            var audio = TryDecodePackageAudio(provider, exports, item.Path, json, out _);
+            var track = audio?.Tracks.FirstOrDefault();
+            if (track == null) return false;
+            return WriteAudioTrack(track, targetBase, asWav);
+        }
+
+        if (IsAudioBankExtension(ext))
+        {
+            if (!provider.TrySaveAsset(item.Path, out var bankBytes) || bankBytes == null || bankBytes.Length == 0)
+                return false;
+
+            var bankTracks = AudioService.ExtractWwiseBankTracks(bankBytes, ext);
+            if (bankTracks.Count == 0)
+                return false;
+
+            var bankFolder = Path.Combine(Path.GetDirectoryName(targetBase) ?? string.Empty, Path.GetFileNameWithoutExtension(targetBase));
+            Directory.CreateDirectory(bankFolder);
+            int exported = 0;
+            foreach (var track in bankTracks)
+            {
+                if (WriteAudioTrack(track, Path.Combine(bankFolder, track.Id), asWav))
+                    exported++;
+            }
+            return exported > 0;
+        }
+
+        if (IsStandaloneAudioExtension(ext))
+        {
+            if (!provider.TrySaveAsset(item.Path, out var rawBytes) || rawBytes == null || rawBytes.Length == 0)
+                return false;
+            var track = new AudioTrackEntry { Id = Path.GetFileNameWithoutExtension(item.Name), Name = item.Name, SourceFormat = ext.TrimStart('.').ToUpperInvariant(), RawBytes = rawBytes };
+            return WriteAudioTrack(track, targetBase, asWav);
+        }
+
+        return false;
+    }
+
+    private static bool WriteAudioTrack(AudioTrackEntry track, string targetBase, bool asWav)
+    {
+        if (asWav && AudioService.EnsureDecoded(track) && track.WavBytes != null)
+        {
+            File.WriteAllBytes(Path.ChangeExtension(targetBase, ".wav"), track.WavBytes);
+            return true;
+        }
+
+        var rawExt = "." + track.SourceFormat.TrimStart('.').ToLowerInvariant();
+        File.WriteAllBytes(Path.ChangeExtension(targetBase, rawExt), track.RawBytes);
+        return true;
+    }
+
+    private bool ExportItemSmart(DefaultFileProvider provider, VirtualFileItem item, string ext, string targetBase, ExportSettings settings, CancellationToken ct)
+    {
+        if (ext == ".uasset")
+        {
+            var pkg = provider.LoadPackage(item.Path);
+            var exports = pkg.GetExports().ToList();
+
+            var tex = exports.OfType<UTexture2D>().FirstOrDefault();
+            if (tex != null)
+                return WriteTextureExport(tex, Path.ChangeExtension(targetBase, settings.GetTextureExtension()), settings.TextureFormat);
+
+            if (exports.OfType<UStaticMesh>().Any() || exports.OfType<USkeletalMesh>().Any())
+                return ExportItemMesh(provider, item, ext, targetBase, settings, ct);
+
+            if (exports.OfType<UAnimationAsset>().Any())
+                return ExportItemAnimation(provider, item, ext, targetBase, ct);
+
+            if (exports.OfType<USoundWave>().Any() || exports.OfType<UAkMediaAssetData>().Any())
+                return ExportItemAudio(provider, item, ext, targetBase, settings);
+
+            var json = JsonConvert.SerializeObject(exports, Formatting.Indented);
+            File.WriteAllText(Path.ChangeExtension(targetBase, ".json"), json, Encoding.UTF8);
+            return true;
+        }
+
+        if (IsStandaloneAudioExtension(ext) || IsAudioBankExtension(ext))
+            return ExportItemAudio(provider, item, ext, targetBase, settings);
+
+        if (ext is ".umap" or ".locres")
+            return ExportItemJson(provider, item, ext, targetBase);
+
+        // Loose files (.ini, .json, .cfg, .png, .txt, binary, etc.) export directly in their original format
+        return ExportItemRaw(provider, item, targetBase);
+    }
+
     public bool TryReadRawBytes(string path, out byte[] bytes)
     {
         bytes = [];
@@ -2300,6 +3558,166 @@ public sealed class UnrealWorkspaceService : IDisposable
             return true;
         }
         return false;
+    }
+
+    private static TexturePreviewData? TryDecodeSvgImage(string name, byte[] rawBytes, out string? warning)
+    {
+        warning = null;
+        try
+        {
+            using var svg = new Svg.Skia.SKSvg();
+            using var ms = new MemoryStream(rawBytes, writable: false);
+            var picture = svg.Load(ms);
+            if (picture == null)
+            {
+                warning = "Failed to parse SVG vector markup.";
+                return null;
+            }
+
+            var bounds = picture.CullRect;
+            float srcW = bounds.Width > 0 ? bounds.Width : 512f;
+            float srcH = bounds.Height > 0 ? bounds.Height : 512f;
+
+            // Upscale tiny vector icons (e.g. 24x24) to crisp 512px while capping huge canvases at 2048px
+            float maxSide = MathF.Max(srcW, srcH);
+            float scale = maxSide < 512f ? (512f / maxSide) : (maxSide > 2048f ? (2048f / maxSide) : 1f);
+            int w = Math.Clamp((int)MathF.Round(srcW * scale), 1, 2048);
+            int h = Math.Clamp((int)MathF.Round(srcH * scale), 1, 2048);
+
+            using var bitmap = new SKBitmap(new SKImageInfo(w, h, SKColorType.Rgba8888, SKAlphaType.Unpremul));
+            using (var canvas = new SKCanvas(bitmap))
+            {
+                canvas.Clear(SKColors.Transparent);
+                canvas.Scale(scale, scale);
+                if (bounds.Left != 0 || bounds.Top != 0)
+                    canvas.Translate(-bounds.Left, -bounds.Top);
+                canvas.DrawPicture(picture);
+            }
+
+            var rgba = new byte[w * h * 4];
+            Marshal.Copy(bitmap.GetPixels(), rgba, 0, rgba.Length);
+
+            using var skImg = SKImage.FromBitmap(bitmap);
+            using var encoded = skImg.Encode(SKEncodedImageFormat.Png, 100);
+            var pngBytes = encoded.ToArray();
+
+            return new TexturePreviewData
+            {
+                Name = name,
+                Width = w,
+                Height = h,
+                PixelFormat = "SVG (Vector → RGBA8)",
+                MipCount = 1,
+                IsSRgb = true,
+                RgbaPixels = rgba,
+                PngBytes = pngBytes,
+                DdsBytes = BuildRgbaDds(w, h, rgba)
+            };
+        }
+        catch (Exception ex)
+        {
+            warning = $"SVG render error: {ex.Message}";
+            return null;
+        }
+    }
+
+    public static bool IsTextContentExtension(string extension)
+    {
+        return extension.ToLowerInvariant() is
+            ".ini" or ".json" or ".txt" or ".cfg" or ".xml" or ".csv" or ".log" or
+            ".uproject" or ".uplugin" or ".locres" or ".md" or ".yaml" or ".yml" or ".svg";
+    }
+
+    public static bool MatchesContentBytes(byte[] rawBytes, string extension, string query, Regex? regex)
+    {
+        if (rawBytes.Length == 0 || string.IsNullOrEmpty(query))
+            return false;
+
+        // Check UTF-16LE BOM first
+        if (rawBytes.Length >= 2 && rawBytes[0] == 0xFF && rawBytes[1] == 0xFE)
+        {
+            var utf16Bom = Encoding.Unicode.GetString(rawBytes, 2, rawBytes.Length - 2);
+            return regex != null ? regex.IsMatch(utf16Bom) : utf16Bom.Contains(query, StringComparison.OrdinalIgnoreCase);
+        }
+
+        // UTF-8 / ASCII scan (covers .ini, .json, .txt, .cfg, .xml, .csv, UTF-8 .locres & .uasset FNames)
+        var utf8 = Encoding.UTF8.GetString(rawBytes);
+        if (regex != null ? regex.IsMatch(utf8) : utf8.Contains(query, StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        // For binary UE containers (.locres, .uasset, .umap, .uexp), also check UTF-16LE FStrings
+        var ext = extension.ToLowerInvariant();
+        if (ext is ".locres" or ".uasset" or ".umap" or ".uexp")
+        {
+            var utf16 = Encoding.Unicode.GetString(rawBytes);
+            if (regex != null ? regex.IsMatch(utf16) : utf16.Contains(query, StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+
+        return false;
+    }
+
+    public Task<List<VirtualFileItem>> SearchInFilesAsync(
+        IReadOnlyList<VirtualFileItem> candidates,
+        string query,
+        bool useRegex,
+        IProgress<(int Scanned, int Total, int Matches)>? progress = null,
+        CancellationToken ct = default)
+    {
+        return Task.Run(() =>
+        {
+            DefaultFileProvider? provider;
+            lock (_gate) provider = _provider;
+            if (provider == null || candidates.Count == 0 || string.IsNullOrWhiteSpace(query))
+                return new List<VirtualFileItem>();
+
+            Regex? regex = null;
+            if (useRegex)
+                regex = new Regex(query, RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+            var matches = new ConcurrentBag<VirtualFileItem>();
+            int total = candidates.Count;
+            int scanned = 0;
+            int matchCount = 0;
+            int step = Math.Max(1, Math.Min(25, total / 40));
+
+            Parallel.ForEach(
+                candidates,
+                new ParallelOptions
+                {
+                    MaxDegreeOfParallelism = Math.Max(2, Environment.ProcessorCount - 1),
+                    CancellationToken = ct
+                },
+                item =>
+                {
+                    ct.ThrowIfCancellationRequested();
+                    try
+                    {
+                        if (provider.TrySaveAsset(item.Path, out var rawBytes) && rawBytes != null && rawBytes.Length > 0)
+                        {
+                            if (MatchesContentBytes(rawBytes, item.Extension, query, regex))
+                            {
+                                matches.Add(item);
+                                Interlocked.Increment(ref matchCount);
+                            }
+                        }
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        throw;
+                    }
+                    catch
+                    {
+                        // Skip unreadable/encrypted entries
+                    }
+
+                    int done = Interlocked.Increment(ref scanned);
+                    if (done % step == 0 || done == total)
+                        progress?.Report((done, total, Volatile.Read(ref matchCount)));
+                });
+
+            return matches.OrderBy(f => f.Path, StringComparer.OrdinalIgnoreCase).ToList();
+        }, ct);
     }
 
     private static string BuildHexDump(byte[] data, int maxBytes)

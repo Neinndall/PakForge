@@ -21,10 +21,13 @@ namespace PakForge.Views.ViewModels;
 public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 {
     private readonly ProfileStore _profileStore = new();
+    private readonly SettingsStore _settingsStore = new();
     private readonly UnrealWorkspaceService _workspace = new();
     private readonly UnrealWorkspaceService _baselineWorkspace = new();
     private readonly SimpleDiffService _diffService = new();
     private readonly SnapshotService _snapshotService = new();
+    private readonly AudioService _audioPlayer = new();
+    private readonly DispatcherTimer _audioTimer;
 
     private List<VirtualFileItem> _allFiles = [];
     private List<VirtualFileItem> _removedFiles = [];
@@ -41,6 +44,14 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     private CancellationTokenSource? _loadCts;
     private CancellationTokenSource? _inspectCts;
     private CancellationTokenSource? _snapshotCts;
+    private CancellationTokenSource? _exportCts;
+    private CancellationTokenSource? _contentSearchCts;
+    private CancellationTokenSource? _searchDebounceCts;
+    private List<VirtualFileItem>? _lastContentSearchMatches;
+    private bool _isTreeSearchFiltered;
+    private string? _preSearchSelectedFolderPath;
+    private string? _localSearchScopePath;
+    public ExportSettings ExportSettings { get; private set; } = new();
     private TexturePreviewData? _currentTextureData;
     private StructuredTableData? _currentTableData;
     private string _baselineDiffText = string.Empty;
@@ -64,13 +75,24 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
     public ObservableCollection<string> ExtensionFilters { get; } =
     [
-        "All Types", ".uasset", ".umap", ".uexp", ".ubulk", ".locres", ".ini", ".json", ".png", ".wem"
+        "All Types", ".uasset", ".umap", ".uexp", ".ubulk", ".locres", ".ini", ".json", ".txt", ".csv", ".png", ".bnk", ".pck", ".wem", ".wav", ".ogg"
     ];
     [ObservableProperty] private string _selectedExtensionFilter = "All Types";
 
     [ObservableProperty] private string _searchQuery = string.Empty;
     [ObservableProperty] private bool _useRegexSearch;
     [ObservableProperty] private bool _searchGlobally = true;
+    [ObservableProperty] private bool _filterTreeOnSearch = true;
+    [ObservableProperty] private bool _searchInContent;
+    [ObservableProperty] private bool _includeUassetContent;
+    [ObservableProperty] private bool _isSearchingContent;
+    [ObservableProperty] private bool _isShowingSearchPaths;
+
+    public bool HasSearchQuery => !string.IsNullOrWhiteSpace(SearchQuery);
+
+    public string SearchWatermark => SearchInContent
+        ? "Search inside files (press Enter)..."
+        : "Search assets, paths, or regex...";
 
     // Snapshots & Comparison State
     [ObservableProperty] private bool _hasActiveComparison;
@@ -87,7 +109,22 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     public IReadOnlyList<string> MountModes { get; } = ["All", "New + Mod", "New", "Modified", "Removed"];
 
     public bool HasSelectedProfile => SelectedProfile != null;
-    partial void OnSelectedProfileChanged(GameProfile? value) => OnPropertyChanged(nameof(HasSelectedProfile));
+    partial void OnSelectedProfileChanged(GameProfile? value)
+    {
+        OnPropertyChanged(nameof(HasSelectedProfile));
+        RefreshFavoritesFromProfile();
+    }
+
+    // Profile Favorites (pinned folders & files)
+    public ObservableCollection<FavoriteDisplayItem> Favorites { get; } = [];
+    [ObservableProperty] private bool _isFavoritesExpanded = true;
+    public bool HasFavorites => Favorites.Count > 0;
+    public string FavoritesHeaderCount => Favorites.Count.ToString();
+    public string FavoritesChevron => IsFavoritesExpanded ? "▾" : "▸";
+    partial void OnIsFavoritesExpandedChanged(bool value) => OnPropertyChanged(nameof(FavoritesChevron));
+
+    [RelayCommand]
+    private void ToggleFavoritesSection() => IsFavoritesExpanded = !IsFavoritesExpanded;
 
     // Settings
     [ObservableProperty] private bool _autoSaveSnapshotOnMount;
@@ -112,7 +149,17 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     [ObservableProperty] private bool _hasSelectedAsset;
     public bool IsAssetListVisible => !HasSelectedAsset || ShowAssetListPanel;
     partial void OnHasSelectedAssetChanged(bool value) => OnPropertyChanged(nameof(IsAssetListVisible));
+    private readonly InspectorTabManager _tabManager = new();
+    public ObservableCollection<InspectorTabItem> InspectorTabs => _tabManager.Tabs;
+    public bool HasInspectorTabs => _tabManager.Tabs.Count > 0;
+    public bool HasPinnedTabs => _tabManager.Tabs.Any(t => t.IsPinned);
+
     [ObservableProperty] private int _selectedInspectorTab;
+    partial void OnSelectedInspectorTabChanged(int value)
+    {
+        if (_tabManager.ActiveTab != null)
+            _tabManager.ActiveTab.LastInspectorSubTab = value;
+    }
     [ObservableProperty] private string _currentAssetTitle = "No asset selected";
     [ObservableProperty] private string _currentAssetBreadcrumb = string.Empty;
     [ObservableProperty] private string _currentAssetSizeText = string.Empty;
@@ -172,6 +219,21 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     [ObservableProperty] private bool _isMeshAppendMode;
     [ObservableProperty] private bool _showScenePartsPanel;
     public string ScenePartsHeader => $"HIERARCHY ({SceneMeshes.Count})";
+
+    // Procedural Map (DBD PaperTileMap) Controls
+    [ObservableProperty] private bool _isInspectingAsset;
+    [ObservableProperty] private bool _hasProceduralMap;
+    [ObservableProperty] private bool _isProceduralMapPanelExpanded = true;
+
+    [RelayCommand]
+    private void ToggleProceduralMapPanel() => IsProceduralMapPanelExpanded = !IsProceduralMapPanelExpanded;
+
+    [RelayCommand]
+    private void CancelInspectAsset() => _inspectCts?.Cancel();
+    [ObservableProperty] private string _proceduralMapTitle = string.Empty;
+    [ObservableProperty] private string _proceduralMapTilesBadge = string.Empty;
+    [ObservableProperty] private decimal? _proceduralMapSeed = 1;
+    private string? _activeProceduralMapPath;
 
     partial void OnHierarchySearchQueryChanged(string value) => RefreshFilteredSceneMeshes();
     partial void OnMaterialSearchQueryChanged(string value) => RefreshSelectedMeshMaterials();
@@ -270,6 +332,35 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     [ObservableProperty] private string _tableInfo = "No DataTable or StringTable in selected asset.";
     [ObservableProperty] private string _tableSearchQuery = string.Empty;
 
+    // Audio Studio State
+    private AudioPreviewData? _currentAudioData;
+    [ObservableProperty] private bool _hasAudio;
+    [ObservableProperty] private bool _isAudioBank;
+    [ObservableProperty] private string _audioTitle = string.Empty;
+    [ObservableProperty] private string _audioContainerKind = string.Empty;
+    [ObservableProperty] private string _audioFormatBadge = string.Empty;
+    [ObservableProperty] private string _audioSampleRateBadge = string.Empty;
+    [ObservableProperty] private string _audioChannelsBadge = string.Empty;
+    [ObservableProperty] private string _audioDurationBadge = "00:00";
+    [ObservableProperty] private string? _audioDecodeError;
+    public bool HasAudioDecodeError => !string.IsNullOrEmpty(AudioDecodeError);
+    partial void OnAudioDecodeErrorChanged(string? value) => OnPropertyChanged(nameof(HasAudioDecodeError));
+
+    public ObservableCollection<AudioTrackEntry> AudioTracks { get; } = [];
+    public ObservableCollection<AudioTrackEntry> FilteredAudioTracks { get; } = [];
+    [ObservableProperty] private string _audioTrackSearchQuery = string.Empty;
+    [ObservableProperty] private AudioTrackEntry? _selectedAudioTrack;
+    [ObservableProperty] private float[]? _audioWaveformPeaks;
+    [ObservableProperty] private double _audioProgress;
+    [ObservableProperty] private string _audioTimecodeText = "00:00 / 00:00";
+    [ObservableProperty] private bool _isAudioPlaying;
+    [ObservableProperty] private bool _isAudioLooping;
+    [ObservableProperty] private double _audioVolume = 85;
+
+    partial void OnAudioVolumeChanged(double value) => _audioPlayer.Volume = (float)(Math.Clamp(value, 0, 100) / 100.0);
+    partial void OnIsAudioLoopingChanged(bool value) => _audioPlayer.IsLooping = value;
+    partial void OnAudioTrackSearchQueryChanged(string value) => RefreshFilteredAudioTracks();
+
     // Dual-View OLD vs NEW Diff State
     [ObservableProperty] private string _diffBaselineLabel = "No baseline loaded";
     [ObservableProperty] private string _diffTargetLabel = "Current";
@@ -338,6 +429,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     // Status & Logs
     [ObservableProperty] private bool _isBusy;
     [ObservableProperty] private bool _isSavingSnapshot;
+    [ObservableProperty] private bool _isBatchExporting;
     [ObservableProperty] private string _statusText = "Ready — Create or select a Game Profile to mount .pak / .utoc archives.";
     [ObservableProperty] private string _workspaceStats = "0 archives | 0 files";
     [ObservableProperty] private bool _showLogDrawer;
@@ -397,7 +489,18 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         _animTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(16) };
         _animTimer.Tick += OnAnimationTimerTick;
 
+        _audioTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(40) };
+        _audioTimer.Tick += OnAudioTimerTick;
+        _audioPlayer.PlaybackEnded += () => Dispatcher.UIThread.Post(() =>
+        {
+            IsAudioPlaying = false;
+            AudioProgress = 0;
+            _audioTimer.Stop();
+            UpdateAudioTimecode();
+        });
+
         var saved = _profileStore.LoadProfiles();
+        ExportSettings = _settingsStore.Load();
         foreach (var p in saved.OrderByDescending(x => x.LastOpenedUtc))
             Profiles.Add(p);
 
@@ -464,6 +567,15 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             var summary = await _workspace.LoadProfileAsync(SelectedProfile, ct);
             _allFiles = summary.Files;
             _fullRootFolder = summary.RootFolder;
+            _searchDebounceCts?.Cancel();
+            _lastContentSearchMatches = null;
+            _isTreeSearchFiltered = false;
+            _preSearchSelectedFolderPath = null;
+            _localSearchScopePath = null;
+            _tabManager.ClearAll();
+            NotifyTabsChanged();
+            HasSelectedAsset = false;
+            InspectedFilePath = null;
 
             _suppressFilterRefresh = true;
             try
@@ -492,6 +604,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             WorkspaceStats = $"{summary.MountedArchiveCount} mounted ({summary.UnloadedArchiveCount} locked) | {summary.TotalFiles:N0} files";
             StatusText = $"Loaded '{SelectedProfile.Name}' — {summary.TotalFiles:N0} files ready.";
             ClearActiveSnapshot();
+            RefreshFavoritesFromProfile();
 
             if (AutoSaveSnapshotOnMount && _allFiles.Count > 0)
             {
@@ -525,44 +638,165 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
     partial void OnSelectedFolderChanged(FolderNode? value)
     {
-        if (!_suppressFilterRefresh)
-            ApplyFilters();
+        if (_suppressFilterRefresh) return;
+        if (SearchInContent && _lastContentSearchMatches != null)
+        {
+            ApplyContentMatchesForSelectedFolder();
+            return;
+        }
+        ApplyFilters();
     }
 
     partial void OnSelectedArchiveFilterChanged(string value)
     {
         if (_suppressFilterRefresh) return;
+        if (IsSearchTreeActive())
+        {
+            _ = RefreshSearchAndTreeAsync(immediate: true);
+            return;
+        }
         RebuildExplorerTree();
         ApplyFilters();
     }
 
     partial void OnSelectedExtensionFilterChanged(string value)
     {
-        if (!_suppressFilterRefresh)
-            ApplyFilters();
+        if (_suppressFilterRefresh) return;
+        if (IsSearchTreeActive())
+        {
+            _ = RefreshSearchAndTreeAsync(immediate: true);
+            return;
+        }
+        ApplyFilters();
     }
 
     partial void OnSearchQueryChanged(string value)
     {
-        if (!_suppressFilterRefresh)
+        OnPropertyChanged(nameof(HasSearchQuery));
+        if (_suppressFilterRefresh) return;
+        _searchDebounceCts?.Cancel();
+
+        if (SearchInContent)
+        {
+            if (string.IsNullOrWhiteSpace(value))
+            {
+                _contentSearchCts?.Cancel();
+                _lastContentSearchMatches = null;
+                RestoreTreeAfterSearchIfNeeded();
+                ApplyFilters();
+            }
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            _localSearchScopePath = null;
+            RestoreTreeAfterSearchIfNeeded();
             ApplyFilters();
+            return;
+        }
+
+        _ = RefreshSearchAndTreeAsync(immediate: false);
     }
 
     partial void OnUseRegexSearchChanged(bool value)
     {
-        if (!_suppressFilterRefresh)
+        if (_suppressFilterRefresh) return;
+        if (SearchInContent)
+        {
+            if (!string.IsNullOrWhiteSpace(SearchQuery))
+                _ = ExecuteContentSearchAsync();
+            return;
+        }
+        if (HasSearchQuery)
+            _ = RefreshSearchAndTreeAsync(immediate: true);
+        else
             ApplyFilters();
     }
 
     partial void OnSearchGloballyChanged(bool value)
     {
-        if (!_suppressFilterRefresh)
+        if (_suppressFilterRefresh) return;
+        if (value)
+            _localSearchScopePath = null;
+        else if (HasSearchQuery && !_isTreeSearchFiltered)
+            _localSearchScopePath = SelectedFolder?.FullPath;
+
+        if (SearchInContent)
+        {
+            if (!string.IsNullOrWhiteSpace(SearchQuery))
+                _ = ExecuteContentSearchAsync();
+            return;
+        }
+
+        if (HasSearchQuery)
+            _ = RefreshSearchAndTreeAsync(immediate: true);
+        else
             ApplyFilters();
+    }
+
+    partial void OnFilterTreeOnSearchChanged(bool value)
+    {
+        if (_suppressFilterRefresh) return;
+        if (SearchInContent && _lastContentSearchMatches != null)
+        {
+            if (value)
+                ApplyContentSearchTree(_lastContentSearchMatches);
+            else
+                RestoreTreeAfterSearchIfNeeded();
+            ApplyContentMatchesForSelectedFolder();
+            return;
+        }
+
+        if (HasSearchQuery)
+        {
+            if (value)
+                _ = RefreshSearchAndTreeAsync(immediate: true);
+            else
+            {
+                RestoreTreeAfterSearchIfNeeded();
+                ApplyFilters();
+            }
+        }
+    }
+
+    partial void OnIncludeUassetContentChanged(bool value)
+    {
+        if (_suppressFilterRefresh) return;
+        if (SearchInContent && !string.IsNullOrWhiteSpace(SearchQuery))
+            _ = ExecuteContentSearchAsync();
+    }
+
+    partial void OnSearchInContentChanged(bool value)
+    {
+        OnPropertyChanged(nameof(SearchWatermark));
+        if (_suppressFilterRefresh) return;
+        if (!value)
+        {
+            _contentSearchCts?.Cancel();
+            _lastContentSearchMatches = null;
+            if (HasSearchQuery && FilterTreeOnSearch)
+                _ = RefreshSearchAndTreeAsync(immediate: true);
+            else
+            {
+                RestoreTreeAfterSearchIfNeeded();
+                ApplyFilters();
+            }
+        }
+        else if (!string.IsNullOrWhiteSpace(SearchQuery))
+        {
+            _ = ExecuteContentSearchAsync();
+        }
     }
 
     partial void OnSelectedDeltaModeChanged(string value)
     {
         if (_suppressFilterRefresh) return;
+        if (IsSearchTreeActive())
+        {
+            _ = RefreshSearchAndTreeAsync(immediate: true);
+            return;
+        }
         RebuildExplorerTree();
         ApplyFilters();
     }
@@ -639,6 +873,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         _suppressFilterRefresh = true;
         try
         {
+            SyncFavoriteFlagsOnTree(nextRoot);
             RootFolders.Clear();
             RootFolders.Add(nextRoot);
 
@@ -667,19 +902,423 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         return current;
     }
 
+    private bool IsSearchTreeActive() =>
+        FilterTreeOnSearch && !SearchInContent && HasSearchQuery && (_allFiles.Count > 0 || _removedFiles.Count > 0);
+
+    private void RestoreTreeAfterSearchIfNeeded()
+    {
+        if (!_isTreeSearchFiltered)
+            return;
+
+        _isTreeSearchFiltered = false;
+        string? restorePath = SelectedFolder?.FullPath;
+        if (string.IsNullOrEmpty(restorePath))
+            restorePath = _preSearchSelectedFolderPath;
+        _preSearchSelectedFolderPath = null;
+
+        RebuildExplorerTree();
+
+        if (!string.IsNullOrEmpty(restorePath) && RootFolders.Count > 0)
+        {
+            var found = FindFolderByPath(RootFolders[0], restorePath);
+            if (found != null)
+            {
+                _suppressFilterRefresh = true;
+                try { SelectedFolder = found; }
+                finally { _suppressFilterRefresh = false; }
+            }
+        }
+    }
+
+    public void ApplySearchImmediately()
+    {
+        if (SearchInContent)
+        {
+            _ = ExecuteContentSearchAsync();
+            return;
+        }
+        _ = RefreshSearchAndTreeAsync(immediate: true);
+    }
+
+    [RelayCommand]
+    private void ClearSearch()
+    {
+        SearchQuery = string.Empty;
+    }
+
+    private async Task RefreshSearchAndTreeAsync(bool immediate)
+    {
+        _searchDebounceCts?.Cancel();
+        var cts = new CancellationTokenSource();
+        _searchDebounceCts = cts;
+        var ct = cts.Token;
+
+        try
+        {
+            if (!immediate)
+                await Task.Delay(180, ct);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+
+        if (ct.IsCancellationRequested || SearchInContent)
+            return;
+
+        var sourceList = SelectedDeltaMode == "Removed" ? _removedFiles : _allFiles;
+        if (sourceList.Count == 0)
+        {
+            ApplyFilters();
+            return;
+        }
+
+        var query = SearchQuery?.Trim() ?? string.Empty;
+        if (string.IsNullOrEmpty(query))
+        {
+            _localSearchScopePath = null;
+            RestoreTreeAfterSearchIfNeeded();
+            ApplyFilters();
+            return;
+        }
+
+        var matcher = SearchQueryMatcher.TryParse(query, UseRegexSearch, out var parseError);
+        if (parseError != null)
+        {
+            FilteredFiles.Clear();
+            StatusText = $"Invalid regex: {parseError}";
+            return;
+        }
+
+        if (matcher == null)
+        {
+            RestoreTreeAfterSearchIfNeeded();
+            ApplyFilters();
+            return;
+        }
+
+        if (!FilterTreeOnSearch)
+        {
+            RestoreTreeAfterSearchIfNeeded();
+            ApplyFilters();
+            return;
+        }
+
+        if (!_isTreeSearchFiltered)
+        {
+            _preSearchSelectedFolderPath = SelectedFolder?.FullPath;
+            _localSearchScopePath = !SearchGlobally ? SelectedFolder?.FullPath : null;
+        }
+        else if (SearchGlobally)
+        {
+            _localSearchScopePath = null;
+        }
+
+        bool hasDelta = HasActiveComparison && SelectedDeltaMode != "All" && SelectedDeltaMode != "Removed";
+        string deltaMode = SelectedDeltaMode;
+        string? filterArchive = SelectedArchiveFilter != "All Archives" ? SelectedArchiveFilter : null;
+        string? filterExt = SelectedExtensionFilter != "All Types" ? SelectedExtensionFilter : null;
+        string? scopePrefix = !SearchGlobally && !string.IsNullOrEmpty(_localSearchScopePath)
+            ? _localSearchScopePath
+            : null;
+        int maxDisplay = Math.Max(500, MaxDisplayFiles);
+
+        var (searchRoot, displayItems, totalMatched) = await Task.Run(() =>
+        {
+            var allMatches = new List<VirtualFileItem>();
+            var firstPage = new List<VirtualFileItem>(Math.Min(maxDisplay, 256));
+
+            foreach (var f in sourceList)
+            {
+                if (ct.IsCancellationRequested)
+                    return (null as FolderNode, firstPage, 0);
+
+                if (hasDelta)
+                {
+                    bool passDelta = deltaMode switch
+                    {
+                        "New" => f.DeltaStatus == FileDeltaStatus.New,
+                        "Modified" => f.DeltaStatus == FileDeltaStatus.Modified,
+                        "New + Mod" => f.DeltaStatus is FileDeltaStatus.New or FileDeltaStatus.Modified,
+                        _ => true
+                    };
+                    if (!passDelta) continue;
+                }
+
+                if (scopePrefix != null &&
+                    !f.DirectoryPath.Equals(scopePrefix, StringComparison.OrdinalIgnoreCase) &&
+                    !f.DirectoryPath.StartsWith(scopePrefix + "/", StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                if (filterArchive != null && !f.ArchiveName.Equals(filterArchive, StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                if (filterExt != null && !f.Extension.Equals(filterExt, StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                if (!matcher.IsMatch(f.Path))
+                    continue;
+
+                allMatches.Add(f);
+                if (firstPage.Count < maxDisplay)
+                    firstPage.Add(f);
+            }
+
+            if (ct.IsCancellationRequested)
+                return (null as FolderNode, firstPage, 0);
+
+            var root = UnrealWorkspaceService.BuildFolderTree(allMatches, "Search Results");
+            UnrealWorkspaceService.AutoExpandSearchTree(root);
+            return (root, firstPage, allMatches.Count);
+        }, ct);
+
+        if (ct.IsCancellationRequested || searchRoot == null)
+            return;
+
+        _isTreeSearchFiltered = true;
+        ExplorerModeBadge = "SEARCH TREE";
+        ExplorerModeBadgeColor = "#A78BFA";
+
+        _suppressFilterRefresh = true;
+        try
+        {
+            SyncFavoriteFlagsOnTree(searchRoot);
+            RootFolders.Clear();
+            RootFolders.Add(searchRoot);
+            SelectedFolder = searchRoot;
+        }
+        finally
+        {
+            _suppressFilterRefresh = false;
+        }
+
+        IsShowingSearchPaths = SearchGlobally || SearchInContent;
+        FilteredFiles.Clear();
+        foreach (var item in displayItems)
+            FilteredFiles.Add(item);
+
+        StatusText = totalMatched > maxDisplay
+            ? $"Showing first {maxDisplay:N0} of {totalMatched:N0} matching files ({SelectedDeltaMode})."
+            : $"Showing {totalMatched:N0} of {sourceList.Count:N0} files ({SelectedDeltaMode}).";
+    }
+
+    private void ApplyContentSearchTree(List<VirtualFileItem> matches)
+    {
+        if (!_isTreeSearchFiltered)
+            _preSearchSelectedFolderPath = SelectedFolder?.FullPath;
+
+        var contentRoot = UnrealWorkspaceService.BuildFolderTree(matches, "Content Matches");
+        UnrealWorkspaceService.AutoExpandSearchTree(contentRoot);
+
+        _isTreeSearchFiltered = true;
+        ExplorerModeBadge = "CONTENT TREE";
+        ExplorerModeBadgeColor = "#C084FC";
+
+        _suppressFilterRefresh = true;
+        try
+        {
+            SyncFavoriteFlagsOnTree(contentRoot);
+            RootFolders.Clear();
+            RootFolders.Add(contentRoot);
+            SelectedFolder = contentRoot;
+        }
+        finally
+        {
+            _suppressFilterRefresh = false;
+        }
+    }
+
+    private void ApplyContentMatchesForSelectedFolder()
+    {
+        if (_lastContentSearchMatches == null) return;
+
+        var folderPrefix = SelectedFolder != null && !string.IsNullOrEmpty(SelectedFolder.FullPath)
+            ? SelectedFolder.FullPath
+            : null;
+
+        IsShowingSearchPaths = true;
+        FilteredFiles.Clear();
+        int shown = 0;
+        foreach (var m in _lastContentSearchMatches)
+        {
+            if (folderPrefix != null &&
+                !m.DirectoryPath.Equals(folderPrefix, StringComparison.OrdinalIgnoreCase) &&
+                !m.DirectoryPath.StartsWith(folderPrefix + "/", StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            FilteredFiles.Add(m);
+            shown++;
+        }
+
+        StatusText = folderPrefix != null
+            ? $"Content search: {shown:N0} of {_lastContentSearchMatches.Count:N0} matching files in {folderPrefix}."
+            : $"Content search: {_lastContentSearchMatches.Count:N0} matching file{(_lastContentSearchMatches.Count == 1 ? "" : "s")}.";
+    }
+
     [RelayCommand]
     private void SetDeltaMode(string mode) => SelectedDeltaMode = mode;
 
     [RelayCommand]
     private void ClearFilters()
     {
+        _searchDebounceCts?.Cancel();
+        _contentSearchCts?.Cancel();
+        _lastContentSearchMatches = null;
+        _localSearchScopePath = null;
+        _preSearchSelectedFolderPath = null;
         SearchQuery = string.Empty;
         UseRegexSearch = false;
+        SearchInContent = false;
+        IncludeUassetContent = false;
         SelectedArchiveFilter = "All Archives";
         SelectedExtensionFilter = "All Types";
         SelectedDeltaMode = "All";
+        if (_isTreeSearchFiltered)
+        {
+            _isTreeSearchFiltered = false;
+            RebuildExplorerTree();
+        }
         if (RootFolders.Count > 0)
             SelectedFolder = RootFolders[0];
+    }
+
+    [RelayCommand]
+    private void CancelContentSearch()
+    {
+        _contentSearchCts?.Cancel();
+        StatusText = "Cancelling content search...";
+    }
+
+    [RelayCommand]
+    public async Task ExecuteContentSearchAsync()
+    {
+        var query = SearchQuery?.Trim() ?? string.Empty;
+        if (string.IsNullOrEmpty(query))
+        {
+            ApplyFilters();
+            return;
+        }
+
+        if (_allFiles.Count == 0)
+        {
+            StatusText = "Mount a workspace before searching file contents.";
+            return;
+        }
+
+        if (UseRegexSearch)
+        {
+            try { _ = new Regex(query, RegexOptions.IgnoreCase); }
+            catch (Exception ex)
+            {
+                StatusText = $"Invalid Regex: {ex.Message}";
+                return;
+            }
+        }
+
+        _contentSearchCts?.Cancel();
+        _contentSearchCts = new CancellationTokenSource();
+        var ct = _contentSearchCts.Token;
+
+        var candidates = CollectContentSearchCandidates();
+        if (candidates.Count == 0)
+        {
+            FilteredFiles.Clear();
+            StatusText = "No readable files in current scope to scan.";
+            return;
+        }
+
+        IsBusy = true;
+        IsSearchingContent = true;
+        var scopeLabel = IncludeUassetContent ? "text, .locres & .uasset files" : "text & .locres files";
+        StatusText = $"Scanning {candidates.Count:N0} {scopeLabel} for \"{query}\"...";
+        AddLog($"Content search: scanning {candidates.Count:N0} {scopeLabel} for \"{query}\"...");
+
+        try
+        {
+            var progress = new Progress<(int Scanned, int Total, int Matches)>(p =>
+            {
+                StatusText = $"Scanning {p.Scanned:N0}/{p.Total:N0} files... ({p.Matches:N0} match{(p.Matches == 1 ? "" : "es")})";
+            });
+
+            var matches = await _workspace.SearchInFilesAsync(candidates, query, UseRegexSearch, progress, ct);
+            ct.ThrowIfCancellationRequested();
+
+            _lastContentSearchMatches = matches;
+            IsShowingSearchPaths = true;
+
+            if (FilterTreeOnSearch)
+                ApplyContentSearchTree(matches);
+
+            FilteredFiles.Clear();
+            foreach (var m in matches)
+                FilteredFiles.Add(m);
+
+            StatusText = $"Content search: {matches.Count:N0} file{(matches.Count == 1 ? "" : "s")} contain \"{query}\" (scanned {candidates.Count:N0} files).";
+            AddLog(StatusText);
+        }
+        catch (OperationCanceledException)
+        {
+            StatusText = "Content search cancelled.";
+            AddLog("[WARN] Content search cancelled by user.");
+        }
+        catch (Exception ex)
+        {
+            StatusText = $"Content search error: {ex.Message}";
+            AddLog($"[ERROR] Content search: {ex.Message}");
+        }
+        finally
+        {
+            IsSearchingContent = false;
+            IsBusy = false;
+        }
+    }
+
+    private List<VirtualFileItem> CollectContentSearchCandidates()
+    {
+        if (HasActiveComparison && SelectedDeltaMode == "Removed")
+            return [];
+
+        var folderPrefix = !SearchGlobally && SelectedFolder != null && !string.IsNullOrEmpty(SelectedFolder.FullPath)
+            ? SelectedFolder.FullPath
+            : null;
+        var filterArchive = SelectedArchiveFilter != "All Archives" ? SelectedArchiveFilter : null;
+        var filterExt = SelectedExtensionFilter != "All Types" ? SelectedExtensionFilter : null;
+
+        var result = new List<VirtualFileItem>();
+        foreach (var f in _allFiles)
+        {
+            if (HasActiveComparison && SelectedDeltaMode != "All")
+            {
+                bool passDelta = SelectedDeltaMode switch
+                {
+                    "New" => f.DeltaStatus == FileDeltaStatus.New,
+                    "Modified" => f.DeltaStatus == FileDeltaStatus.Modified,
+                    "New + Mod" => f.DeltaStatus is FileDeltaStatus.New or FileDeltaStatus.Modified,
+                    _ => true
+                };
+                if (!passDelta) continue;
+            }
+
+            if (folderPrefix != null &&
+                !f.DirectoryPath.Equals(folderPrefix, StringComparison.OrdinalIgnoreCase) &&
+                !f.DirectoryPath.StartsWith(folderPrefix + "/", StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            if (filterArchive != null && !f.ArchiveName.Equals(filterArchive, StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            bool isReadable = UnrealWorkspaceService.IsTextContentExtension(f.Extension)
+                || (IncludeUassetContent && (
+                    f.Extension.Equals(".uasset", StringComparison.OrdinalIgnoreCase) ||
+                    f.Extension.Equals(".umap", StringComparison.OrdinalIgnoreCase) ||
+                    f.Extension.Equals(".uexp", StringComparison.OrdinalIgnoreCase)));
+            if (!isReadable)
+                continue;
+
+            result.Add(f);
+        }
+
+        return result;
     }
 
     [RelayCommand]
@@ -775,16 +1414,12 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     private IEnumerable<VirtualFileItem> EnumerateAllMatchingFilteredFiles()
     {
         var sourceList = SelectedDeltaMode == "Removed" ? _removedFiles : _allFiles;
-        var query = SearchQuery?.Trim() ?? string.Empty;
-        var hasQuery = !string.IsNullOrEmpty(query);
-        Regex? regex = null;
-        if (hasQuery && UseRegexSearch)
-        {
-            try { regex = new Regex(query, RegexOptions.IgnoreCase | RegexOptions.Compiled); }
-            catch { yield break; }
-        }
+        var matcher = SearchQueryMatcher.TryParse(SearchQuery, UseRegexSearch, out var parseError);
+        if (parseError != null)
+            yield break;
 
-        var folderPrefix = (!SearchGlobally || !hasQuery) && SelectedFolder != null && !string.IsNullOrEmpty(SelectedFolder.FullPath)
+        var hasQuery = matcher != null;
+        var folderPrefix = (_isTreeSearchFiltered || !SearchGlobally || !hasQuery) && SelectedFolder != null && !string.IsNullOrEmpty(SelectedFolder.FullPath)
             ? SelectedFolder.FullPath
             : null;
         var filterArchive = SelectedArchiveFilter != "All Archives" ? SelectedArchiveFilter : null;
@@ -815,11 +1450,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             if (filterExt != null && !f.Extension.Equals(filterExt, StringComparison.OrdinalIgnoreCase))
                 continue;
 
-            if (hasQuery)
-            {
-                if (regex != null) { if (!regex.IsMatch(f.Path)) continue; }
-                else { if (!f.Path.Contains(query, StringComparison.OrdinalIgnoreCase)) continue; }
-            }
+            if (matcher != null && !matcher.IsMatch(f.Path))
+                continue;
 
             yield return f;
         }
@@ -1039,30 +1671,25 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         var sourceList = SelectedDeltaMode == "Removed" ? _removedFiles : _allFiles;
         if (sourceList.Count == 0)
         {
+            IsShowingSearchPaths = false;
             StatusText = SelectedDeltaMode == "Removed"
                 ? "No removed files in this snapshot comparison."
                 : "0 files loaded.";
             return;
         }
 
-        var query = SearchQuery?.Trim() ?? string.Empty;
-        var hasQuery = !string.IsNullOrEmpty(query);
-        Regex? regex = null;
-
-        if (hasQuery && UseRegexSearch)
+        var matcher = SearchQueryMatcher.TryParse(SearchQuery, UseRegexSearch, out var parseError);
+        if (parseError != null)
         {
-            try
-            {
-                regex = new Regex(query, RegexOptions.IgnoreCase | RegexOptions.Compiled);
-            }
-            catch (ArgumentException ex)
-            {
-                StatusText = $"Invalid regex: {ex.Message}";
-                return;
-            }
+            IsShowingSearchPaths = false;
+            StatusText = $"Invalid regex: {parseError}";
+            return;
         }
 
-        var folderPrefix = (!SearchGlobally || !hasQuery) && SelectedFolder != null && !string.IsNullOrEmpty(SelectedFolder.FullPath)
+        var hasQuery = matcher != null;
+        IsShowingSearchPaths = hasQuery && (SearchGlobally || SearchInContent);
+
+        var folderPrefix = (_isTreeSearchFiltered || !SearchGlobally || !hasQuery) && SelectedFolder != null && !string.IsNullOrEmpty(SelectedFolder.FullPath)
             ? SelectedFolder.FullPath
             : null;
 
@@ -1099,17 +1726,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             if (filterExt != null && !f.Extension.Equals(filterExt, StringComparison.OrdinalIgnoreCase))
                 continue;
 
-            if (hasQuery)
-            {
-                if (regex != null)
-                {
-                    if (!regex.IsMatch(f.Path)) continue;
-                }
-                else
-                {
-                    if (!f.Path.Contains(query, StringComparison.OrdinalIgnoreCase)) continue;
-                }
-            }
+            if (matcher != null && !matcher.IsMatch(f.Path))
+                continue;
 
             matched++;
             if (FilteredFiles.Count < maxDisplay)
@@ -1121,14 +1739,153 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             : $"Showing {matched:N0} of {sourceList.Count:N0} files ({SelectedDeltaMode}).";
     }
 
-    partial void OnSelectedFileChanged(VirtualFileItem? value)
+    public bool SuppressNextInspect { get; set; }
+    public string? InspectedFilePath { get; private set; }
+
+    public void InspectFile(VirtualFileItem item) => OpenFileInTab(item, asPreview: true);
+
+    public void OpenFileInTab(VirtualFileItem item, bool asPreview, bool pin = false)
     {
-        if (value != null)
-            _ = InspectSelectedFileAsync(value);
+        var tab = _tabManager.OpenOrActivate(item, asPreview, pin);
+        NotifyTabsChanged();
+        DisplayTab(tab);
     }
 
-    private async Task InspectSelectedFileAsync(VirtualFileItem item)
+    public void PromoteInspectorTab(InspectorTabItem tab)
     {
+        _tabManager.PromoteTab(tab);
+        NotifyTabsChanged();
+    }
+
+    [RelayCommand]
+    private void ActivateInspectorTab(InspectorTabItem? tab)
+    {
+        if (tab == null) return;
+        _tabManager.SetActive(tab);
+        NotifyTabsChanged();
+        DisplayTab(tab);
+    }
+
+    [RelayCommand]
+    private void TogglePinInspectorTab(InspectorTabItem? tab)
+    {
+        if (tab == null) return;
+        _tabManager.TogglePin(tab);
+        NotifyTabsChanged();
+    }
+
+    [RelayCommand]
+    private void CloseInspectorTab(InspectorTabItem? tab)
+    {
+        if (tab == null) return;
+        var next = _tabManager.CloseTab(tab);
+        NotifyTabsChanged();
+        if (next != null)
+            DisplayTab(next);
+        else
+            ClearInspectorViewportState();
+    }
+
+    [RelayCommand]
+    private void CloseOtherInspectorTabs(InspectorTabItem? tab)
+    {
+        if (tab == null) return;
+        var next = _tabManager.CloseOtherTabs(tab);
+        NotifyTabsChanged();
+        if (next != null)
+            DisplayTab(next);
+        else
+            ClearInspectorViewportState();
+    }
+
+    [RelayCommand]
+    private void CloseUnpinnedInspectorTabs()
+    {
+        var next = _tabManager.CloseUnpinnedTabs();
+        NotifyTabsChanged();
+        if (next != null)
+            DisplayTab(next);
+        else
+            ClearInspectorViewportState();
+    }
+
+    [RelayCommand]
+    private void CloseAllInspectorTabs()
+    {
+        _tabManager.ClearAll();
+        NotifyTabsChanged();
+        ClearInspectorViewportState();
+    }
+
+    private void NotifyTabsChanged()
+    {
+        OnPropertyChanged(nameof(HasInspectorTabs));
+        OnPropertyChanged(nameof(HasPinnedTabs));
+    }
+
+    private void DisplayTab(InspectorTabItem tab)
+    {
+        if (!ReferenceEquals(SelectedFile, tab.File))
+        {
+            SuppressNextInspect = true;
+            SelectedFile = tab.File;
+        }
+
+        if (tab.CachedResult != null)
+        {
+            _inspectCts?.Cancel();
+            InspectedFilePath = tab.File.Path;
+            _ = ApplyInspectionResultAsync(tab.File, tab.CachedResult, tab.LastInspectorSubTab, CancellationToken.None);
+            return;
+        }
+
+        _ = InspectSelectedFileAsync(tab.File, tab);
+    }
+
+    private void ClearInspectorViewportState()
+    {
+        if (IsInspectorExpanded)
+            IsInspectorExpanded = false;
+        SuppressNextInspect = true;
+        SelectedFile = null;
+        InspectedFilePath = null;
+        HasSelectedAsset = false;
+        HasProceduralMap = false;
+        _activeProceduralMapPath = null;
+    }
+
+    private void TrimTabResultCache()
+    {
+        const int maxCachedTabs = 16;
+        int cachedCount = _tabManager.Tabs.Count(t => t.CachedResult != null);
+        if (cachedCount <= maxCachedTabs)
+            return;
+
+        foreach (var t in _tabManager.Tabs)
+        {
+            if (cachedCount <= maxCachedTabs) break;
+            if (t.CachedResult != null && !t.IsActive && !t.IsPinned)
+            {
+                t.CachedResult = null;
+                cachedCount--;
+            }
+        }
+    }
+
+    partial void OnSelectedFileChanged(VirtualFileItem? value)
+    {
+        if (SuppressNextInspect)
+        {
+            SuppressNextInspect = false;
+            return;
+        }
+        if (value != null)
+            OpenFileInTab(value, asPreview: true);
+    }
+
+    private async Task InspectSelectedFileAsync(VirtualFileItem item, InspectorTabItem? targetTab = null)
+    {
+        InspectedFilePath = item.Path;
         _inspectCts?.Cancel();
         _inspectCts = new CancellationTokenSource();
         var ct = _inspectCts.Token;
@@ -1154,141 +1911,199 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
         bool isWorldAsset = item.Path.EndsWith(".umap", StringComparison.OrdinalIgnoreCase);
         StatusText = isWorldAsset ? $"Loading 3D World {item.Name}..." : $"Inspecting {item.Name}...";
+        IsInspectingAsset = true;
+        IsBusy = true;
 
         try
         {
-            var result = await _workspace.InspectAssetAsync(item, ct);
+            var result = await _workspace.InspectAssetAsync(item, ct, msg =>
+            {
+                if (!ct.IsCancellationRequested)
+                    Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+                    {
+                        if (IsInspectingAsset && !ct.IsCancellationRequested)
+                            StatusText = msg;
+                    });
+            });
             ct.ThrowIfCancellationRequested();
 
-            ApplyInspectorHeader(item);
-            HasSelectedAsset = true;
-
-            JsonText = result.JsonText;
-            JsonDocumentUpdated?.Invoke(result.JsonText);
-
-            HexText = result.HexPreview;
-
-            CurrentAssetSizeText = VirtualFileItem.FormatBytes(result.RawByteLength);
-            CurrentExportBadges.Clear();
-            if (result.ExportTypes.Count > 0)
+            if (targetTab != null && result.WorldSceneMeshes == null && result.ProceduralMap == null)
             {
-                foreach (var t in result.ExportTypes.Take(4))
-                    CurrentExportBadges.Add(t);
-            }
-            else
-            {
-                CurrentExportBadges.Add(item.KindBadge);
+                targetTab.CachedResult = result;
+                TrimTabResultCache();
             }
 
-            var typesText = string.Join(", ", CurrentExportBadges);
-
-            // Texture
-            _currentTextureData = result.Texture;
-            if (result.Texture != null)
-            {
-                HasTexture = true;
-                TextureInfo = $"{result.Texture.Name}  •  {result.Texture.Width} × {result.Texture.Height}  •  {result.Texture.PixelFormat}";
-                TextureResolutionBadge = $"{result.Texture.Width} × {result.Texture.Height}";
-                TextureFormatBadge = result.Texture.PixelFormat;
-                TextureMipsBadge = $"Mips: {result.Texture.MipCount}";
-                TextureSrgbBadge = result.Texture.IsSRgb ? "sRGB" : "Linear";
-                TextureZoom = 1.0;
-                RefreshTextureBitmap();
-            }
-            else
-            {
-                HasTexture = false;
-                TextureBitmap = null;
-                TextureInfo = "No Texture2D export found in this asset.";
-            }
-
-            // 3D Mesh (StaticMesh / SkeletalMesh), World Map (.umap) & 3D Animation
-            if (result.Mesh != null && result.Mesh.Lods.Count > 0)
-            {
-                if (IsMeshAppendMode && SceneMeshes.Count > 0)
-                {
-                    AddMeshToSceneInternal(result.Mesh, autoOpenPartsPanel: true);
-                }
-                else
-                {
-                    SceneLights = null;
-                    SetSingleMeshSceneInternal(result.Mesh);
-                }
-            }
-            else if (result.WorldSceneMeshes is { Count: > 0 } worldMeshes)
-            {
-                SceneLights = result.WorldSceneLights;
-                SetWorldMapSceneInternal(worldMeshes);
-            }
-            else if (result.Animation != null)
-            {
-                // Keep existing 3D scene intact when selecting an animation so it plays right on the loaded character
-                AddAndPlayAnimationInternal(result.Animation, autoOpenPartsPanel: SceneMeshes.Count > 0);
-            }
-            else if (!IsMeshAppendMode || SceneMeshes.Count == 0)
-            {
-                SceneLights = null;
-                ClearSceneInternal();
-            }
-
-            // DataTable / StringTable / LocRes
-            _currentTableData = result.Table;
-            if (result.Table != null)
-            {
-                HasTable = true;
-                TableInfo = $"{result.Table.TableKind}: {result.Table.TableName}  •  {result.Table.Rows.Count:N0} rows × {result.Table.Columns.Count} columns";
-                TableDataUpdated?.Invoke(result.Table);
-            }
-            else
-            {
-                HasTable = false;
-                TableInfo = "No DataTable or StringTable export found in this asset.";
-                TableDataUpdated?.Invoke(null);
-            }
-
-            if (!string.IsNullOrEmpty(result.WarningMessage))
-            {
-                AddLog($"[WARN] {item.Name}: {result.WarningMessage}");
-                StatusText = result.WarningMessage;
-            }
-            else
-            {
-                StatusText = $"Inspected {item.Name} ({typesText}).";
-            }
-
-            // Automatically populate OLD vs NEW Dual-View Diff when a comparison is active
-            await UpdateAutomaticOldVsNewDiffAsync(item, result, ct);
-
-            // Smart Auto-Switch: open OLD vs NEW for modified diffs, Texture2D for textures, 3D Mesh for meshes, and JSON by default
-            if (HasActiveComparison && item.DeltaStatus == FileDeltaStatus.Modified && (HasSideBySideTextDiff || HasImageDiff))
-            {
-                SelectedInspectorTab = 5; // OLD vs NEW
-            }
-            else if (HasTexture)
-            {
-                SelectedInspectorTab = 1; // Texture2D Studio
-            }
-            else if (HasMesh && (result.Mesh != null || result.Animation != null))
-            {
-                SelectedInspectorTab = 2; // 3D Mesh Studio
-            }
-            else if (HasMesh)
-            {
-                SelectedInspectorTab = 2; // 3D Mesh Studio
-            }
-            else
-            {
-                SelectedInspectorTab = 0; // JSON default
-            }
+            await ApplyInspectionResultAsync(item, result, preferredSubTab: null, ct);
         }
         catch (OperationCanceledException)
         {
-            // Superseded by newer selection
+            if (ct.IsCancellationRequested && _inspectCts?.Token == ct)
+                StatusText = "Inspection cancelled.";
         }
         catch (Exception ex)
         {
             StatusText = $"Inspect error: {ex.Message}";
             AddLog($"[ERROR] Inspecting {item.Path}: {ex.Message}");
+        }
+        finally
+        {
+            // Only clear busy flags if this inspection wasn't superseded by a newer one
+            if (_inspectCts == null || _inspectCts.Token == ct)
+            {
+                IsInspectingAsset = false;
+                IsBusy = false;
+            }
+        }
+    }
+
+    private async Task ApplyInspectionResultAsync(VirtualFileItem item, AssetInspectionResult result, int? preferredSubTab, CancellationToken ct)
+    {
+        ApplyInspectorHeader(item);
+        HasSelectedAsset = true;
+
+        JsonText = result.JsonText;
+        JsonDocumentUpdated?.Invoke(result.JsonText);
+
+        HexText = result.HexPreview;
+
+        CurrentAssetSizeText = VirtualFileItem.FormatBytes(result.RawByteLength);
+        CurrentExportBadges.Clear();
+        if (result.ExportTypes.Count > 0)
+        {
+            foreach (var t in result.ExportTypes.Take(4))
+                CurrentExportBadges.Add(t);
+        }
+        else
+        {
+            CurrentExportBadges.Add(item.KindBadge);
+        }
+
+        var typesText = string.Join(", ", CurrentExportBadges);
+
+        // Texture
+        _currentTextureData = result.Texture;
+        if (result.Texture != null)
+        {
+            HasTexture = true;
+            TextureInfo = $"{result.Texture.Name}  •  {result.Texture.Width} × {result.Texture.Height}  •  {result.Texture.PixelFormat}";
+            TextureResolutionBadge = $"{result.Texture.Width} × {result.Texture.Height}";
+            TextureFormatBadge = result.Texture.PixelFormat;
+            TextureMipsBadge = $"Mips: {result.Texture.MipCount}";
+            TextureSrgbBadge = result.Texture.IsSRgb ? "sRGB" : "Linear";
+            TextureZoom = 1.0;
+            RefreshTextureBitmap();
+        }
+        else
+        {
+            HasTexture = false;
+            TextureBitmap = null;
+            TextureInfo = "No Texture2D export found in this asset.";
+        }
+
+        // 3D Mesh (StaticMesh / SkeletalMesh), World Map (.umap) & 3D Animation
+        if (result.Mesh != null && result.Mesh.Lods.Count > 0)
+        {
+            if (IsMeshAppendMode && SceneMeshes.Count > 0)
+            {
+                AddMeshToSceneInternal(result.Mesh, autoOpenPartsPanel: true);
+            }
+            else
+            {
+                SceneLights = null;
+                HasProceduralMap = false;
+                _activeProceduralMapPath = null;
+                SetSingleMeshSceneInternal(result.Mesh);
+            }
+        }
+        else if (result.WorldSceneMeshes is { Count: > 0 } worldMeshes)
+        {
+            SceneLights = result.WorldSceneLights;
+            if (result.ProceduralMap != null)
+            {
+                HasProceduralMap = true;
+                _activeProceduralMapPath = result.ProceduralMap.MapAssetPath;
+                ProceduralMapTitle = result.ProceduralMap.MapName;
+                ProceduralMapTilesBadge = $"{result.ProceduralMap.PlacedTileCount} tiles ({result.ProceduralMap.GridWidth}×{result.ProceduralMap.GridHeight})";
+                ProceduralMapSeed = result.ProceduralMap.Seed;
+            }
+            else
+            {
+                HasProceduralMap = false;
+                _activeProceduralMapPath = null;
+            }
+            SetWorldMapSceneInternal(worldMeshes);
+        }
+        else if (result.Animation != null)
+        {
+            // Keep existing 3D scene intact when selecting an animation so it plays right on the loaded character
+            AddAndPlayAnimationInternal(result.Animation, autoOpenPartsPanel: SceneMeshes.Count > 0);
+        }
+        else if (!IsMeshAppendMode || SceneMeshes.Count == 0)
+        {
+            SceneLights = null;
+            HasProceduralMap = false;
+            _activeProceduralMapPath = null;
+            ClearSceneInternal();
+        }
+
+        // Audio (USoundWave, UAkMediaAssetData, .wem, .bnk, .pck, .wav, .ogg, .mp3)
+        LoadAudioPreview(result.Audio);
+
+        // DataTable / StringTable / LocRes
+        _currentTableData = result.Table;
+        if (result.Table != null)
+        {
+            HasTable = true;
+            TableInfo = $"{result.Table.TableKind}: {result.Table.TableName}  •  {result.Table.Rows.Count:N0} rows × {result.Table.Columns.Count} columns";
+            TableDataUpdated?.Invoke(result.Table);
+        }
+        else
+        {
+            HasTable = false;
+            TableInfo = "No DataTable or StringTable export found in this asset.";
+            TableDataUpdated?.Invoke(null);
+        }
+
+        if (!string.IsNullOrEmpty(result.WarningMessage))
+        {
+            AddLog($"[WARN] {item.Name}: {result.WarningMessage}");
+            StatusText = result.WarningMessage;
+        }
+        else
+        {
+            StatusText = $"Inspected {item.Name} ({typesText}).";
+        }
+
+        // Automatically populate OLD vs NEW Dual-View Diff when a comparison is active
+        await UpdateAutomaticOldVsNewDiffAsync(item, result, ct);
+
+        if (preferredSubTab.HasValue)
+        {
+            SelectedInspectorTab = preferredSubTab.Value;
+        }
+        else if (HasActiveComparison && item.DeltaStatus == FileDeltaStatus.Modified && (HasSideBySideTextDiff || HasImageDiff))
+        {
+            SelectedInspectorTab = 5; // OLD vs NEW
+        }
+        else if (HasAudio)
+        {
+            SelectedInspectorTab = 6; // Audio Studio
+        }
+        else if (HasTexture)
+        {
+            SelectedInspectorTab = 1; // Texture2D Studio
+        }
+        else if (HasMesh && (result.Mesh != null || result.Animation != null))
+        {
+            SelectedInspectorTab = 2; // 3D Mesh Studio
+        }
+        else if (HasMesh)
+        {
+            SelectedInspectorTab = 2; // 3D Mesh Studio
+        }
+        else
+        {
+            SelectedInspectorTab = 0; // JSON default
         }
     }
 
@@ -1357,8 +2172,9 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         ShowExplorerPanel = true;
         ShowAssetListPanel = true;
 
-        // Exit global search so sibling files in the target folder are listed
+        // Exit global/content search so sibling files in the target folder are listed
         SearchGlobally = false;
+        SearchInContent = false;
         SearchQuery = string.Empty;
         SelectedExtensionFilter = "All Types";
 
@@ -1372,13 +2188,359 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         StatusText = $"Navigated to folder: {(string.IsNullOrEmpty(current.FullPath) ? "All Files" : current.FullPath)}";
     }
 
+    // ── Profile Favorites (Folders & Files) ──
+
+    public static string NormalizeFavoritePath(string? path)
+        => string.IsNullOrWhiteSpace(path) ? string.Empty : path.Replace('\\', '/').Trim('/');
+
+    public void RefreshFavoritesFromProfile()
+    {
+        Favorites.Clear();
+        if (SelectedProfile != null)
+        {
+            foreach (var entry in SelectedProfile.Favorites)
+            {
+                var norm = NormalizeFavoritePath(entry.Path);
+                if (string.IsNullOrEmpty(norm)) continue;
+                Favorites.Add(new FavoriteDisplayItem
+                {
+                    Path = norm,
+                    IsFolder = entry.IsFolder,
+                    Alias = entry.Alias ?? string.Empty
+                });
+            }
+        }
+
+        OnPropertyChanged(nameof(HasFavorites));
+        OnPropertyChanged(nameof(FavoritesHeaderCount));
+        RefreshFavoritesAvailability();
+        SyncFavoriteFlags();
+    }
+
+    private void RefreshFavoritesAvailability()
+    {
+        if (Favorites.Count == 0) return;
+
+        if (_allFiles.Count == 0)
+        {
+            foreach (var fav in Favorites)
+                fav.IsAvailable = true;
+            return;
+        }
+
+        var fileSet = new HashSet<string>(_allFiles.Select(f => NormalizeFavoritePath(f.Path)), StringComparer.OrdinalIgnoreCase);
+        var root = _fullRootFolder ?? RootFolders.FirstOrDefault();
+
+        foreach (var fav in Favorites)
+        {
+            fav.IsAvailable = fav.IsFolder
+                ? root != null && FindFolderByPath(root, fav.Path) != null
+                : fileSet.Contains(fav.Path);
+        }
+    }
+
+    private void SyncFavoriteFlags()
+    {
+        var favFolders = new HashSet<string>(
+            Favorites.Where(f => f.IsFolder).Select(f => f.Path),
+            StringComparer.OrdinalIgnoreCase);
+        var favFiles = new HashSet<string>(
+            Favorites.Where(f => !f.IsFolder).Select(f => f.Path),
+            StringComparer.OrdinalIgnoreCase);
+
+        foreach (var file in _allFiles)
+            file.IsFavorite = favFiles.Contains(NormalizeFavoritePath(file.Path));
+
+        if (_fullRootFolder != null)
+            ApplyFavoriteFlagsRecursive(_fullRootFolder, favFolders);
+
+        foreach (var root in RootFolders)
+        {
+            if (!ReferenceEquals(root, _fullRootFolder))
+                ApplyFavoriteFlagsRecursive(root, favFolders);
+        }
+    }
+
+    private void SyncFavoriteFlagsOnTree(FolderNode root)
+    {
+        var favFolders = new HashSet<string>(
+            Favorites.Where(f => f.IsFolder).Select(f => f.Path),
+            StringComparer.OrdinalIgnoreCase);
+        ApplyFavoriteFlagsRecursive(root, favFolders);
+    }
+
+    private static void ApplyFavoriteFlagsRecursive(FolderNode node, HashSet<string> favFolders)
+    {
+        node.IsFavorite = !node.IsRoot && favFolders.Contains(NormalizeFavoritePath(node.FullPath));
+        foreach (var child in node.Children)
+            ApplyFavoriteFlagsRecursive(child, favFolders);
+    }
+
+    public bool IsFolderFavorited(FolderNode? folder)
+    {
+        if (folder == null || folder.IsRoot) return false;
+        var norm = NormalizeFavoritePath(folder.FullPath);
+        return Favorites.Any(f => f.IsFolder && f.Path.Equals(norm, StringComparison.OrdinalIgnoreCase));
+    }
+
+    public bool IsFileFavorited(VirtualFileItem? file)
+    {
+        if (file == null) return false;
+        var norm = NormalizeFavoritePath(file.Path);
+        return Favorites.Any(f => !f.IsFolder && f.Path.Equals(norm, StringComparison.OrdinalIgnoreCase));
+    }
+
+    public void ToggleFolderFavorite(FolderNode? folder)
+    {
+        if (SelectedProfile == null || folder == null || folder.IsRoot) return;
+        var norm = NormalizeFavoritePath(folder.FullPath);
+        if (string.IsNullOrEmpty(norm)) return;
+
+        int existingIdx = SelectedProfile.Favorites.FindIndex(f =>
+            f.IsFolder && NormalizeFavoritePath(f.Path).Equals(norm, StringComparison.OrdinalIgnoreCase));
+
+        if (existingIdx >= 0)
+        {
+            SelectedProfile.Favorites.RemoveAt(existingIdx);
+            StatusText = $"Removed folder from favorites: {folder.Name}";
+        }
+        else
+        {
+            SelectedProfile.Favorites.Add(new FavoriteEntry { Path = norm, IsFolder = true });
+            IsFavoritesExpanded = true;
+            StatusText = $"Added folder to favorites: {folder.Name}";
+        }
+
+        SaveProfiles();
+        RefreshFavoritesFromProfile();
+    }
+
+    public void ToggleFilesFavorite(IReadOnlyList<VirtualFileItem> items)
+    {
+        if (SelectedProfile == null || items.Count == 0) return;
+
+        bool allFavorited = items.All(IsFileFavorited);
+        if (allFavorited)
+        {
+            var targets = new HashSet<string>(items.Select(i => NormalizeFavoritePath(i.Path)), StringComparer.OrdinalIgnoreCase);
+            SelectedProfile.Favorites.RemoveAll(f => !f.IsFolder && targets.Contains(NormalizeFavoritePath(f.Path)));
+            StatusText = items.Count == 1
+                ? $"Removed from favorites: {items[0].Name}"
+                : $"Removed {items.Count:N0} files from favorites.";
+        }
+        else
+        {
+            int added = 0;
+            foreach (var item in items)
+            {
+                var norm = NormalizeFavoritePath(item.Path);
+                if (string.IsNullOrEmpty(norm)) continue;
+                bool exists = SelectedProfile.Favorites.Any(f =>
+                    !f.IsFolder && NormalizeFavoritePath(f.Path).Equals(norm, StringComparison.OrdinalIgnoreCase));
+                if (!exists)
+                {
+                    SelectedProfile.Favorites.Add(new FavoriteEntry { Path = norm, IsFolder = false });
+                    added++;
+                }
+            }
+            if (added > 0) IsFavoritesExpanded = true;
+            StatusText = added == 1
+                ? $"Added to favorites: {items[0].Name}"
+                : $"Added {added:N0} files to favorites.";
+        }
+
+        SaveProfiles();
+        RefreshFavoritesFromProfile();
+    }
+
+    [RelayCommand]
+    public void RemoveFavorite(FavoriteDisplayItem? item)
+    {
+        if (SelectedProfile == null || item == null) return;
+        int idx = SelectedProfile.Favorites.FindIndex(f =>
+            f.IsFolder == item.IsFolder &&
+            NormalizeFavoritePath(f.Path).Equals(item.Path, StringComparison.OrdinalIgnoreCase));
+        if (idx < 0) return;
+
+        SelectedProfile.Favorites.RemoveAt(idx);
+        SaveProfiles();
+        RefreshFavoritesFromProfile();
+        StatusText = $"Removed favorite: {item.DisplayName}";
+    }
+
+    public void RenameFavorite(FavoriteDisplayItem? item, string? newAlias)
+    {
+        if (SelectedProfile == null || item == null) return;
+        var entry = SelectedProfile.Favorites.FirstOrDefault(f =>
+            f.IsFolder == item.IsFolder &&
+            NormalizeFavoritePath(f.Path).Equals(item.Path, StringComparison.OrdinalIgnoreCase));
+        if (entry == null) return;
+
+        var trimmed = (newAlias ?? string.Empty).Trim();
+        entry.Alias = trimmed;
+        item.Alias = trimmed;
+        SaveProfiles();
+        StatusText = string.IsNullOrEmpty(trimmed)
+            ? $"Restored default name for favorite: {item.BaseName}"
+            : $"Renamed favorite to: {trimmed}";
+    }
+
+    public void MoveFavorite(FavoriteDisplayItem? item, int delta)
+    {
+        if (SelectedProfile == null || item == null || delta == 0) return;
+        int idx = SelectedProfile.Favorites.FindIndex(f =>
+            f.IsFolder == item.IsFolder &&
+            NormalizeFavoritePath(f.Path).Equals(item.Path, StringComparison.OrdinalIgnoreCase));
+        int targetIdx = idx + delta;
+        if (idx < 0 || targetIdx < 0 || targetIdx >= SelectedProfile.Favorites.Count) return;
+
+        var entry = SelectedProfile.Favorites[idx];
+        SelectedProfile.Favorites.RemoveAt(idx);
+        SelectedProfile.Favorites.Insert(targetIdx, entry);
+        SaveProfiles();
+        RefreshFavoritesFromProfile();
+    }
+
+    public void NavigateToFavorite(FavoriteDisplayItem? item)
+    {
+        if (item == null) return;
+        if (RootFolders.Count == 0 || _allFiles.Count == 0)
+        {
+            StatusText = "Mount the profile first to jump to favorites.";
+            return;
+        }
+
+        if (!item.IsFolder)
+        {
+            var targetFile = _allFiles.FirstOrDefault(f =>
+                NormalizeFavoritePath(f.Path).Equals(item.Path, StringComparison.OrdinalIgnoreCase));
+            if (targetFile == null)
+            {
+                StatusText = $"Favorite file not found in current mount: {item.Path}";
+                return;
+            }
+
+            if (SelectedArchiveFilter != "All Archives" &&
+                !targetFile.ArchiveName.Equals(SelectedArchiveFilter, StringComparison.OrdinalIgnoreCase))
+            {
+                SelectedArchiveFilter = "All Archives";
+            }
+
+            GoToFolderInExplorer(targetFile);
+            StatusText = $"Opened favorite: {item.DisplayName}";
+            return;
+        }
+
+        // Folder favorite: ensure it's reachable even if an archive filter was active
+        var root = RootFolders[0];
+        if (FindFolderByPath(root, item.Path) == null)
+        {
+            if (SelectedArchiveFilter != "All Archives" && _fullRootFolder != null && FindFolderByPath(_fullRootFolder, item.Path) != null)
+            {
+                SelectedArchiveFilter = "All Archives";
+                root = RootFolders[0];
+            }
+            else
+            {
+                StatusText = $"Favorite folder not found in current mount: {item.Path}";
+                return;
+            }
+        }
+
+        root.IsExpanded = true;
+        var current = root;
+        var segments = item.Path.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        foreach (var seg in segments)
+        {
+            var next = current.Children.FirstOrDefault(c => c.Name.Equals(seg, StringComparison.OrdinalIgnoreCase));
+            if (next == null) break;
+            current.IsExpanded = true;
+            current = next;
+        }
+
+        if (IsInspectorExpanded)
+            IsInspectorExpanded = false;
+        ShowExplorerPanel = true;
+        ShowAssetListPanel = true;
+
+        SearchGlobally = false;
+        SearchInContent = false;
+        SearchQuery = string.Empty;
+        SelectedExtensionFilter = "All Types";
+
+        SelectedFolder = current;
+        RevealInExplorerRequested?.Invoke(current, null);
+        StatusText = $"Jumped to favorite folder: {item.DisplayName}";
+    }
+
     [RelayCommand]
     private void CloseInspector()
     {
-        if (IsInspectorExpanded)
-            IsInspectorExpanded = false;
-        SelectedFile = null;
-        HasSelectedAsset = false;
+        CloseAllInspectorTabs();
+    }
+
+    [RelayCommand]
+    private async Task RegenerateProceduralMapAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_activeProceduralMapPath) || IsBusy)
+            return;
+
+        int seed = (int)Math.Clamp((long)(ProceduralMapSeed ?? 1), 0, int.MaxValue);
+        _inspectCts?.Cancel();
+        _inspectCts = new CancellationTokenSource();
+        var ct = _inspectCts.Token;
+
+        IsInspectingAsset = true;
+        IsBusy = true;
+        StatusText = $"Generating '{ProceduralMapTitle}' (Seed {seed})...";
+        try
+        {
+            var (entries, lights, meta, warn) = await _workspace.RegenerateProceduralMapAsync(_activeProceduralMapPath, seed, ct, msg =>
+            {
+                if (!ct.IsCancellationRequested)
+                    Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+                    {
+                        if (IsInspectingAsset && !ct.IsCancellationRequested)
+                            StatusText = msg;
+                    });
+            });
+            ct.ThrowIfCancellationRequested();
+
+            if (entries.Count > 0)
+            {
+                SetWorldMapSceneInternal(entries);
+                SceneLights = lights.Count > 0 ? lights : null;
+                ProceduralMapTilesBadge = $"{meta.PlacedTileCount} tiles ({meta.GridWidth}×{meta.GridHeight})";
+                StatusText = $"Generated '{meta.MapName}' (Seed {meta.Seed}) — {meta.PlacedTileCount} tiles, {meta.MeshEntryCount:N0} mesh components.";
+                AddLog($"[OK] Procedural map '{meta.MapName}' regenerated with Seed {meta.Seed} ({meta.PlacedTileCount} tiles, {meta.MeshEntryCount:N0} meshes).");
+            }
+            else if (!string.IsNullOrEmpty(warn))
+            {
+                StatusText = warn;
+                AddLog($"[WARN] {warn}");
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            StatusText = "Map generation cancelled.";
+        }
+        catch (Exception ex)
+        {
+            StatusText = $"Procedural map generation failed: {ex.Message}";
+            AddLog($"[ERROR] Procedural map generation failed: {ex.Message}");
+        }
+        finally
+        {
+            IsInspectingAsset = false;
+            IsBusy = false;
+        }
+    }
+
+    [RelayCommand]
+    private async Task RandomizeProceduralMapAsync()
+    {
+        ProceduralMapSeed = Random.Shared.Next(1, 100000);
+        await RegenerateProceduralMapAsync();
     }
 
     [RelayCommand]
@@ -2276,25 +3438,91 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         return val;
     }
 
-    [RelayCommand]
-    public async Task BatchExportFilteredAsync()
+    public void SaveExportSettings(ExportSettings updated)
     {
-        if (FilteredFiles.Count == 0)
+        ExportSettings = updated.Clone();
+        _settingsStore.Save(ExportSettings);
+        StatusText = $"Export settings saved (Textures: {ExportSettings.TextureFormat}, Meshes: {ExportSettings.MeshFormat}, Layout: {ExportSettings.DirectoryLayoutLabel}).";
+        AddLog(StatusText);
+    }
+
+    public void AssignGeneratedUsmapToSelectedProfile(string usmapPath)
+    {
+        if (SelectedProfile == null || string.IsNullOrWhiteSpace(usmapPath))
+            return;
+
+        SelectedProfile.UsmapPath = usmapPath;
+        SaveProfiles();
+        StatusText = $"Assigned static mappings '{Path.GetFileName(usmapPath)}' to profile '{SelectedProfile.Name}'. Remount to apply.";
+        AddLog(StatusText);
+    }
+
+    public string GetExportDirectory()
+    {
+        var outputDir = SelectedProfile?.ExportDirectory;
+        if (string.IsNullOrWhiteSpace(outputDir))
+            outputDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "PakForge_Exports");
+        Directory.CreateDirectory(outputDir);
+        return outputDir;
+    }
+
+    public List<VirtualFileItem> GetFilesInFolder(FolderNode folder)
+    {
+        bool isDeltaFiltered = HasActiveComparison && SelectedDeltaMode != "All";
+        bool isArchiveFiltered = !string.IsNullOrEmpty(SelectedArchiveFilter) && SelectedArchiveFilter != "All Archives";
+
+        if (isDeltaFiltered && SelectedDeltaMode == "Removed")
+            return [];
+
+        IEnumerable<VirtualFileItem> matching = _allFiles;
+        if (isDeltaFiltered)
         {
-            StatusText = "No files in current filter to export.";
+            matching = SelectedDeltaMode switch
+            {
+                "New" => matching.Where(f => f.DeltaStatus == FileDeltaStatus.New),
+                "Modified" => matching.Where(f => f.DeltaStatus == FileDeltaStatus.Modified),
+                "New + Mod" => matching.Where(f => f.DeltaStatus is FileDeltaStatus.New or FileDeltaStatus.Modified),
+                _ => matching
+            };
+        }
+
+        if (isArchiveFiltered)
+            matching = matching.Where(f => f.ArchiveName.Equals(SelectedArchiveFilter, StringComparison.OrdinalIgnoreCase));
+
+        if (!folder.IsRoot && !string.IsNullOrEmpty(folder.FullPath))
+        {
+            var prefix = folder.FullPath + "/";
+            matching = matching.Where(f =>
+                f.DirectoryPath.Equals(folder.FullPath, StringComparison.OrdinalIgnoreCase) ||
+                f.DirectoryPath.StartsWith(prefix, StringComparison.OrdinalIgnoreCase));
+        }
+
+        return matching.ToList();
+    }
+
+    public Task ExportFolderAsync(FolderNode folder, string mode)
+    {
+        var items = GetFilesInFolder(folder);
+        var label = folder.IsRoot ? "All Files" : folder.FullPath;
+        return ExportItemsAsync(items, mode, label);
+    }
+
+    public async Task ExportItemsAsync(IReadOnlyList<VirtualFileItem> items, string mode, string scopeLabel)
+    {
+        if (items.Count == 0)
+        {
+            StatusText = $"No exportable files in {scopeLabel}.";
             return;
         }
 
-        var outputDir = SelectedProfile?.ExportDirectory;
-        if (string.IsNullOrWhiteSpace(outputDir))
-        {
-            outputDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "PakForge_Exports");
-        }
+        var outputDir = GetExportDirectory();
+        _exportCts?.Cancel();
+        _exportCts = new CancellationTokenSource();
+        var ct = _exportCts.Token;
 
         IsBusy = true;
-        var mode = SelectedExportMode;
-        var items = FilteredFiles.ToList();
-        AddLog($"Starting batch export ({mode}) of {items.Count:N0} file(s) to {outputDir}...");
+        IsBatchExporting = true;
+        AddLog($"Exporting {items.Count:N0} file(s) from '{scopeLabel}' ({mode}) to {outputDir}...");
 
         try
         {
@@ -2303,19 +3531,82 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
                 StatusText = $"Exporting ({mode}) {p.Done:N0}/{p.Total:N0}: {p.Current}";
             });
 
-            var (succeeded, failed) = await _workspace.BatchExportAsync(items, outputDir, mode, progress);
-            StatusText = $"Batch export finished: {succeeded:N0} succeeded, {failed:N0} failed → {outputDir}";
+            var (succeeded, failed) = await _workspace.BatchExportAsync(items, outputDir, mode, ExportSettings, progress, ct);
+            StatusText = $"Export finished: {succeeded:N0} succeeded, {failed:N0} failed → {outputDir}";
             AddLog(StatusText);
+
+            if (ExportSettings.OpenFolderAfterExport && succeeded > 0)
+            {
+                try
+                {
+                    Process.Start(new ProcessStartInfo { FileName = outputDir, UseShellExecute = true });
+                }
+                catch { }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            StatusText = "Export cancelled.";
+            AddLog("[WARN] Export cancelled by user.");
         }
         catch (Exception ex)
         {
-            StatusText = $"Batch export error: {ex.Message}";
-            AddLog($"[ERROR] Batch export: {ex.Message}");
+            StatusText = $"Export error: {ex.Message}";
+            AddLog($"[ERROR] Export: {ex.Message}");
         }
         finally
         {
+            IsBatchExporting = false;
             IsBusy = false;
         }
+    }
+
+    [RelayCommand]
+    private void CancelBatchExport()
+    {
+        _exportCts?.Cancel();
+        StatusText = "Cancelling export...";
+    }
+
+    public async Task ExportSingleFileSaveAsAsync(VirtualFileItem item, string targetFilePath)
+    {
+        try
+        {
+            var targetExt = Path.GetExtension(targetFilePath).ToLowerInvariant();
+            if (targetExt == ".json" && item.Extension.ToLowerInvariant() is ".uasset" or ".umap" or ".locres")
+            {
+                if (_workspace.TryExportJsonFast(item, out var json))
+                {
+                    await File.WriteAllTextAsync(targetFilePath, json, Encoding.UTF8);
+                    StatusText = $"Saved JSON → {targetFilePath}";
+                    AddLog(StatusText);
+                    return;
+                }
+            }
+
+            if (_workspace.TryReadRawBytes(item.Path, out var rawBytes))
+            {
+                await File.WriteAllBytesAsync(targetFilePath, rawBytes);
+                StatusText = $"Saved file → {targetFilePath}";
+                AddLog(StatusText);
+            }
+            else
+            {
+                StatusText = $"Could not extract raw bytes for {item.Name}.";
+                AddLog($"[ERROR] {StatusText}");
+            }
+        }
+        catch (Exception ex)
+        {
+            StatusText = $"Save As failed: {ex.Message}";
+            AddLog($"[ERROR] {StatusText}");
+        }
+    }
+
+    [RelayCommand]
+    public Task BatchExportFilteredAsync()
+    {
+        return ExportItemsAsync(FilteredFiles.ToList(), "Smart", "Filtered List");
     }
 
     [RelayCommand]
@@ -2367,6 +3658,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         }
         else if (raw.StartsWith("Saved ", StringComparison.OrdinalIgnoreCase) ||
                  raw.StartsWith("Exported ", StringComparison.OrdinalIgnoreCase) ||
+                 raw.StartsWith("Export finished", StringComparison.OrdinalIgnoreCase) ||
+                 raw.StartsWith("Export settings saved", StringComparison.OrdinalIgnoreCase) ||
                  raw.StartsWith("Mounted ", StringComparison.OrdinalIgnoreCase) ||
                  raw.StartsWith("Indexed ", StringComparison.OrdinalIgnoreCase) ||
                  raw.StartsWith("Applied ", StringComparison.OrdinalIgnoreCase) ||
@@ -2394,7 +3687,265 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         _loadCts?.Cancel();
         _inspectCts?.Cancel();
         _snapshotCts?.Cancel();
+        _exportCts?.Cancel();
+        _contentSearchCts?.Cancel();
+        _searchDebounceCts?.Cancel();
+        _audioTimer.Stop();
+        _audioPlayer.Dispose();
         _workspace.Dispose();
         _baselineWorkspace.Dispose();
+    }
+
+    // ─── Audio Studio Playback & Bank Track Management ───
+
+    private void LoadAudioPreview(AudioPreviewData? audio)
+    {
+        _audioTimer.Stop();
+        _audioPlayer.Stop();
+        IsAudioPlaying = false;
+        AudioProgress = 0;
+        _currentAudioData = audio;
+        AudioTracks.Clear();
+        FilteredAudioTracks.Clear();
+        AudioTrackSearchQuery = string.Empty;
+
+        if (audio == null || audio.Tracks.Count == 0)
+        {
+            HasAudio = false;
+            IsAudioBank = false;
+            SelectedAudioTrack = null;
+            AudioWaveformPeaks = null;
+            AudioDecodeError = null;
+            return;
+        }
+
+        HasAudio = true;
+        IsAudioBank = audio.IsBank;
+        AudioTitle = audio.Title;
+        AudioContainerKind = audio.ContainerKind;
+
+        foreach (var t in audio.Tracks)
+            AudioTracks.Add(t);
+
+        RefreshFilteredAudioTracks();
+        ApplyActiveAudioTrack(audio.Tracks[0], autoPlay: false);
+    }
+
+    private void RefreshFilteredAudioTracks()
+    {
+        FilteredAudioTracks.Clear();
+        var q = AudioTrackSearchQuery?.Trim() ?? string.Empty;
+        foreach (var t in AudioTracks)
+        {
+            if (string.IsNullOrEmpty(q)
+                || t.Name.Contains(q, StringComparison.OrdinalIgnoreCase)
+                || t.Id.Contains(q, StringComparison.OrdinalIgnoreCase)
+                || (t.EventName != null && t.EventName.Contains(q, StringComparison.OrdinalIgnoreCase))
+                || (t.Category != null && t.Category.Equals(q, StringComparison.OrdinalIgnoreCase)))
+                FilteredAudioTracks.Add(t);
+        }
+    }
+
+    public async Task SelectAudioTrackAsync(AudioTrackEntry track, bool autoPlay = true)
+    {
+        if (!track.IsDecoded && string.IsNullOrEmpty(track.DecodeError))
+        {
+            StatusText = $"Decoding audio track {track.Name}...";
+            await Task.Run(() => AudioService.EnsureDecoded(track));
+        }
+
+        ApplyActiveAudioTrack(track, autoPlay);
+    }
+
+    private void ApplyActiveAudioTrack(AudioTrackEntry track, bool autoPlay)
+    {
+        _audioTimer.Stop();
+        _audioPlayer.Stop();
+        IsAudioPlaying = false;
+        AudioProgress = 0;
+
+        foreach (var t in AudioTracks)
+            t.IsActive = ReferenceEquals(t, track);
+
+        SelectedAudioTrack = track;
+        AudioTitle = IsAudioBank ? $"{_currentAudioData?.Title}  —  {track.DisplayTitle}" : track.DisplayTitle;
+        AudioFormatBadge = track.FormatBadge;
+        AudioDecodeError = track.DecodeError;
+
+        if (track.IsDecoded && track.WavBytes != null)
+        {
+            AudioSampleRateBadge = $"{track.SampleRate:N0} Hz";
+            AudioChannelsBadge = track.Channels == 1 ? "Mono" : track.Channels == 2 ? "Stereo" : $"{track.Channels} ch";
+            AudioDurationBadge = track.DurationLabel;
+            AudioWaveformPeaks = track.WaveformPeaks;
+
+            _audioPlayer.LoadWav(track.WavBytes);
+            _audioPlayer.Volume = (float)(Math.Clamp(AudioVolume, 0, 100) / 100.0);
+            _audioPlayer.IsLooping = IsAudioLooping;
+            UpdateAudioTimecode();
+
+            if (autoPlay)
+            {
+                _audioPlayer.Play();
+                IsAudioPlaying = true;
+                _audioTimer.Start();
+            }
+        }
+        else
+        {
+            AudioSampleRateBadge = "-- Hz";
+            AudioChannelsBadge = "--";
+            AudioDurationBadge = "--:--";
+            AudioWaveformPeaks = null;
+            AudioTimecodeText = "00:00 / 00:00";
+        }
+    }
+
+    [RelayCommand]
+    private void ToggleAudioPlayPause()
+    {
+        if (!HasAudio || !_audioPlayer.IsLoaded) return;
+        if (_audioPlayer.IsPlaying)
+        {
+            _audioPlayer.Pause();
+            IsAudioPlaying = false;
+            _audioTimer.Stop();
+        }
+        else
+        {
+            _audioPlayer.Play();
+            IsAudioPlaying = true;
+            _audioTimer.Start();
+        }
+    }
+
+    [RelayCommand]
+    private void StopAudio()
+    {
+        _audioTimer.Stop();
+        _audioPlayer.Stop();
+        IsAudioPlaying = false;
+        AudioProgress = 0;
+        UpdateAudioTimecode();
+    }
+
+    [RelayCommand]
+    private void ToggleAudioLoop() => IsAudioLooping = !IsAudioLooping;
+
+    public void SeekAudio(double normalized01)
+    {
+        if (!_audioPlayer.IsLoaded) return;
+        _audioPlayer.Seek(normalized01);
+        AudioProgress = Math.Clamp(normalized01, 0.0, 1.0);
+        UpdateAudioTimecode();
+    }
+
+    private void OnAudioTimerTick(object? sender, EventArgs e)
+    {
+        if (!_audioPlayer.IsLoaded) return;
+        var total = _audioPlayer.TotalTime.TotalSeconds;
+        var cur = _audioPlayer.CurrentTime.TotalSeconds;
+        AudioProgress = total > 0 ? Math.Clamp(cur / total, 0.0, 1.0) : 0.0;
+        UpdateAudioTimecode();
+    }
+
+    private void UpdateAudioTimecode()
+    {
+        var cur = _audioPlayer.CurrentTime;
+        var tot = _audioPlayer.TotalTime;
+        var fmt = tot.TotalHours >= 1 ? @"hh\:mm\:ss" : @"mm\:ss";
+        AudioTimecodeText = $"{cur.ToString(fmt)} / {tot.ToString(fmt)}";
+    }
+
+    public async Task ExportCurrentAudioTrackAsync(string targetPath, bool asWav)
+    {
+        var track = SelectedAudioTrack;
+        if (track == null) return;
+
+        try
+        {
+            if (asWav)
+            {
+                if (!track.IsDecoded)
+                    await Task.Run(() => AudioService.EnsureDecoded(track));
+                if (track.WavBytes == null)
+                {
+                    StatusText = $"Could not decode {track.Name} to WAV.";
+                    return;
+                }
+                await File.WriteAllBytesAsync(targetPath, track.WavBytes);
+            }
+            else
+            {
+                await File.WriteAllBytesAsync(targetPath, track.RawBytes);
+            }
+
+            StatusText = $"Exported audio → {targetPath}";
+            AddLog(StatusText);
+        }
+        catch (Exception ex)
+        {
+            StatusText = $"Audio export failed: {ex.Message}";
+            AddLog($"[ERROR] {StatusText}");
+        }
+    }
+
+    [RelayCommand]
+    public async Task ExportAllBankTracksAsync()
+    {
+        if (_currentAudioData == null || _currentAudioData.Tracks.Count == 0) return;
+
+        var outDir = Path.Combine(GetExportDirectory(), Path.GetFileNameWithoutExtension(_currentAudioData.Title));
+        Directory.CreateDirectory(outDir);
+        bool asWav = ExportSettings.AudioFormat.Equals("WAV", StringComparison.OrdinalIgnoreCase);
+
+        IsBusy = true;
+        int ok = 0, fail = 0;
+        var tracks = _currentAudioData.Tracks.ToList();
+        AddLog($"Exporting {tracks.Count:N0} track(s) from {_currentAudioData.Title} ({ExportSettings.AudioFormat}) to {outDir}...");
+
+        try
+        {
+            await Task.Run(() =>
+            {
+                for (int i = 0; i < tracks.Count; i++)
+                {
+                    var t = tracks[i];
+                    try
+                    {
+                        var safeName = t.HasEventName && !t.EventName!.StartsWith("Event_", StringComparison.Ordinal)
+                            ? $"{t.Id}_{t.EventName}"
+                            : t.Id;
+                        if (asWav && AudioService.EnsureDecoded(t) && t.WavBytes != null)
+                        {
+                            File.WriteAllBytes(Path.Combine(outDir, $"{safeName}.wav"), t.WavBytes);
+                            ok++;
+                        }
+                        else
+                        {
+                            var ext = "." + t.SourceFormat.TrimStart('.').ToLowerInvariant();
+                            File.WriteAllBytes(Path.Combine(outDir, $"{safeName}{ext}"), t.RawBytes);
+                            ok++;
+                        }
+                    }
+                    catch
+                    {
+                        fail++;
+                    }
+                }
+            });
+
+            StatusText = $"Exported {ok:N0} bank track(s) ({fail} failed) → {outDir}";
+            AddLog(StatusText);
+
+            if (ExportSettings.OpenFolderAfterExport && ok > 0)
+            {
+                try { Process.Start(new ProcessStartInfo { FileName = outDir, UseShellExecute = true }); } catch { }
+            }
+        }
+        finally
+        {
+            IsBusy = false;
+        }
     }
 }

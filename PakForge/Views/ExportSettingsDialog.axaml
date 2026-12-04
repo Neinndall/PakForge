@@ -1,0 +1,61 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="PakForge.Views.ExportSettingsDialog"
+        Title="Export Settings"
+        Icon="avares://PakForge/Resources/Icon/PakForge.ico"
+        Width="440"
+        Height="415"
+        CanResize="False"
+        WindowStartupLocation="CenterOwner"
+        Background="#090C11">
+  <Grid RowDefinitions="Auto,*,Auto" Margin="20">
+    <!-- Header -->
+    <StackPanel Grid.Row="0" Spacing="4" Margin="0,0,0,14">
+      <TextBlock Text="Export Settings" FontSize="16" FontWeight="Bold" Foreground="#F8FAFC" />
+      <TextBlock Text="Choose the default output formats used when exporting files or folders."
+                 FontSize="12" Foreground="#94A3B8" TextWrapping="Wrap" />
+    </StackPanel>
+
+    <!-- Compact Form -->
+    <Border Grid.Row="1" Classes="panel" Padding="16,14">
+      <StackPanel Spacing="12">
+        <Grid ColumnDefinitions="140,*">
+          <TextBlock Grid.Column="0" Text="Textures" FontSize="12.5" Foreground="#CBD5E1" VerticalAlignment="Center" />
+          <ComboBox Grid.Column="1" x:Name="TextureFormatBox" HorizontalAlignment="Stretch" />
+        </Grid>
+
+        <Grid ColumnDefinitions="140,*">
+          <TextBlock Grid.Column="0" Text="3D Meshes" FontSize="12.5" Foreground="#CBD5E1" VerticalAlignment="Center" />
+          <ComboBox Grid.Column="1" x:Name="MeshFormatBox" HorizontalAlignment="Stretch" />
+        </Grid>
+
+        <Grid ColumnDefinitions="140,*">
+          <TextBlock Grid.Column="0" Text="Animations" FontSize="12.5" Foreground="#CBD5E1" VerticalAlignment="Center" />
+          <ComboBox Grid.Column="1" x:Name="AnimationFormatBox" HorizontalAlignment="Stretch" />
+        </Grid>
+
+        <Grid ColumnDefinitions="140,*">
+          <TextBlock Grid.Column="0" Text="Audio" FontSize="12.5" Foreground="#CBD5E1" VerticalAlignment="Center" />
+          <ComboBox Grid.Column="1" x:Name="AudioFormatBox" HorizontalAlignment="Stretch" />
+        </Grid>
+
+        <Grid ColumnDefinitions="140,*">
+          <TextBlock Grid.Column="0" Text="Directory Layout" FontSize="12.5" Foreground="#CBD5E1" VerticalAlignment="Center" />
+          <ComboBox Grid.Column="1" x:Name="DirectoryLayoutBox" HorizontalAlignment="Stretch" />
+        </Grid>
+
+        <CheckBox x:Name="OpenAfterExportCheck"
+                  Margin="0,4,0,0"
+                  Content="Open export folder when finished"
+                  Foreground="#CBD5E1"
+                  FontSize="12.5" />
+      </StackPanel>
+    </Border>
+
+    <!-- Actions -->
+    <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8" Margin="0,16,0,0">
+      <Button Classes="subtle" Content="Cancel" Click="OnCancel" Padding="14,6" />
+      <Button Classes="accent" Content="Save Settings" Click="OnSave" Padding="14,6" />
+    </StackPanel>
+  </Grid>
+</Window>

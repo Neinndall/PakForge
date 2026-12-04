@@ -1,0 +1,94 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="PakForge.Views.StaticMappingDialog"
+        Title="Generate Static Mappings (.usmap)"
+        Icon="avares://PakForge/Resources/Icon/PakForge.ico"
+        Width="560"
+        Height="470"
+        MinWidth="500"
+        MinHeight="430"
+        CanResize="False"
+        WindowStartupLocation="CenterOwner"
+        Background="#090C11">
+  <Grid RowDefinitions="Auto,*,Auto" Margin="20">
+    <!-- Header -->
+    <StackPanel Grid.Row="0" Spacing="4" Margin="0,0,0,14">
+      <TextBlock Text="Static Mapping Generator (.usmap)" FontSize="16" FontWeight="Bold" Foreground="#F8FAFC" />
+      <TextBlock Text="Extract Unreal Engine 4.18+ / UE5 reflection mappings directly from a Win64 Shipping executable without launching the game."
+                 FontSize="12" Foreground="#94A3B8" TextWrapping="Wrap" />
+    </StackPanel>
+
+    <!-- Main Form -->
+    <Border Grid.Row="1" Classes="panel" Padding="16,14">
+      <Grid RowDefinitions="Auto,Auto,Auto,Auto,*">
+        <!-- Executable -->
+        <StackPanel Grid.Row="0" Spacing="5" Margin="0,0,0,12">
+          <TextBlock Text="Game Executable (*-Win64-Shipping.exe)" FontWeight="SemiBold" FontSize="12" Foreground="#CBD5E1" />
+          <Grid ColumnDefinitions="*,Auto,Auto">
+            <TextBox Grid.Column="0" x:Name="ExecutablePathBox" Watermark="Path to Game-Win64-Shipping.exe" Margin="0,0,8,0" />
+            <Button Grid.Column="1" x:Name="AutoDetectBtn" Classes="subtle" Content="Auto-Detect" Click="OnAutoDetectExe" Margin="0,0,6,0" ToolTip.Tip="Search Binaries/Win64 near the profile's Paks folder" />
+            <Button Grid.Column="2" Classes="subtle" Content="Browse..." Click="OnBrowseExecutable" />
+          </Grid>
+        </StackPanel>
+
+        <!-- Output Directory -->
+        <StackPanel Grid.Row="1" Spacing="5" Margin="0,0,0,12">
+          <TextBlock Text="Output Directory" FontWeight="SemiBold" FontSize="12" Foreground="#CBD5E1" />
+          <Grid ColumnDefinitions="*,Auto">
+            <TextBox Grid.Column="0" x:Name="OutputDirBox" Watermark="Folder to save generated .usmap" Margin="0,0,8,0" />
+            <Button Grid.Column="1" Classes="subtle" Content="Browse..." Click="OnBrowseOutputDir" />
+          </Grid>
+        </StackPanel>
+
+        <!-- Compression -->
+        <Grid Grid.Row="2" ColumnDefinitions="130,*" Margin="0,0,0,12">
+          <TextBlock Grid.Column="0" Text="Compression" FontWeight="SemiBold" FontSize="12" Foreground="#CBD5E1" VerticalAlignment="Center" />
+          <ComboBox Grid.Column="1" x:Name="CompressionBox" HorizontalAlignment="Stretch" />
+        </Grid>
+
+        <!-- Assign to Profile -->
+        <CheckBox Grid.Row="3"
+                  x:Name="AssignToProfileCheck"
+                  Content="Assign generated .usmap to active profile"
+                  Foreground="#CBD5E1"
+                  FontSize="12"
+                  Margin="0,0,0,12" />
+
+        <!-- Live Output / Status -->
+        <Border Grid.Row="4"
+                Background="#0B0F17"
+                BorderBrush="#1E293B"
+                BorderThickness="1"
+                CornerRadius="6"
+                Padding="10,8">
+          <Grid RowDefinitions="Auto,*">
+            <TextBlock Grid.Row="0" x:Name="StatusHeaderText" Text="Ready" FontSize="11.5" FontWeight="SemiBold" Foreground="#38BDF8" Margin="0,0,0,4" />
+            <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+              <TextBlock x:Name="LogText"
+                         Text="Select a Win64 Shipping executable and click Generate."
+                         FontFamily="Cascadia Code, Consolas, monospace"
+                         FontSize="11"
+                         Foreground="#94A3B8"
+                         TextWrapping="Wrap" />
+            </ScrollViewer>
+          </Grid>
+        </Border>
+      </Grid>
+    </Border>
+
+    <!-- Footer Buttons -->
+    <Grid Grid.Row="2" ColumnDefinitions="Auto,*,Auto" Margin="0,16,0,0">
+      <Button Grid.Column="0"
+              x:Name="OpenFolderBtn"
+              Classes="subtle"
+              Content="Open Folder"
+              Click="OnOpenFolder"
+              IsVisible="False"
+              Padding="12,6" />
+      <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8">
+        <Button x:Name="CloseBtn" Classes="subtle" Content="Close" Click="OnClose" Padding="14,6" />
+        <Button x:Name="GenerateBtn" Classes="accent" Content="Generate .usmap" Click="OnGenerate" Padding="14,6" />
+      </StackPanel>
+    </Grid>
+  </Grid>
+</Window>

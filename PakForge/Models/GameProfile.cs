@@ -9,6 +9,13 @@ public sealed class AesKeyEntry
     public string Key { get; set; } = string.Empty;
 }
 
+public sealed class FavoriteEntry
+{
+    public string Path { get; set; } = string.Empty;
+    public bool IsFolder { get; set; }
+    public string Alias { get; set; } = string.Empty;
+}
+
 public sealed class GameProfile
 {
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
@@ -19,6 +26,7 @@ public sealed class GameProfile
     public List<AesKeyEntry> DynamicAesKeys { get; set; } = [];
     public string UsmapPath { get; set; } = string.Empty;
     public string ExportDirectory { get; set; } = string.Empty;
+    public List<FavoriteEntry> Favorites { get; set; } = [];
     public DateTime LastOpenedUtc { get; set; } = DateTime.UtcNow;
 
     public GameProfile Clone() => new()
@@ -31,6 +39,7 @@ public sealed class GameProfile
         DynamicAesKeys = DynamicAesKeys.ConvertAll(k => new AesKeyEntry { Guid = k.Guid, Key = k.Key }),
         UsmapPath = UsmapPath,
         ExportDirectory = ExportDirectory,
+        Favorites = Favorites.ConvertAll(f => new FavoriteEntry { Path = f.Path, IsFolder = f.IsFolder, Alias = f.Alias }),
         LastOpenedUtc = LastOpenedUtc
     };
 

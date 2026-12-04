@@ -16,6 +16,7 @@ public static class IconCatalog
     public static readonly Geometry File = Geometry.Parse("M6,2 H14 L20,8 V22 H6 Z M14,2 V8 H20");
     public static readonly Geometry Folder = Geometry.Parse("M3,6 C3,4.9 3.9,4 5,4 H10 L12,6 H19 C20.1,6 21,6.9 21,8 V18 C21,19.1 20.1,20 19,20 H5 C3.9,20 3,19.1 3,18 Z");
     public static readonly Geometry Lock = Geometry.Parse("M7,11 V7 A5,5 0 0,1 17,7 V11 M5,11 H19 V21 H5 Z");
+    public static readonly Geometry Star = Geometry.Parse("M12,2 L15.09,8.26 L22,9.27 L17,14.14 L18.18,21.02 L12,17.77 L5.82,21.02 L7,14.14 L2,9.27 L8.91,8.26 Z");
 
     // Rich multi-layer filled vector icons for the directory tree (cached once, zero per-row allocation)
     private static readonly Lazy<IImage> RootPackageIcon = new(BuildRootPackageIcon);

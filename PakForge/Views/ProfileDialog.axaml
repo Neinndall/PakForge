@@ -81,9 +81,10 @@
         <!-- Usmap Path -->
         <StackPanel Spacing="5">
           <TextBlock Text="Mappings File (.usmap, optional — recommended for UE5)" FontWeight="SemiBold" FontSize="12" Foreground="#CBD5E1" />
-          <Grid ColumnDefinitions="*,Auto">
+          <Grid ColumnDefinitions="*,Auto,Auto">
             <TextBox Grid.Column="0" Text="{Binding UsmapPath}" Watermark="Path to Mappings.usmap" Margin="0,0,8,0" />
-            <Button Grid.Column="1" Classes="subtle" Content="Browse..." Click="OnBrowseUsmap" />
+            <Button Grid.Column="1" Classes="subtle" Content="Generate..." Click="OnGenerateUsmap" Margin="0,0,6,0" ToolTip.Tip="Generate .usmap statically from the game's Win64 Shipping executable" />
+            <Button Grid.Column="2" Classes="subtle" Content="Browse..." Click="OnBrowseUsmap" />
           </Grid>
         </StackPanel>
 

@@ -199,6 +199,12 @@
   <Style Selector="DataGridRow:selected /template/ Rectangle#BackgroundRectangle">
     <Setter Property="Fill" Value="#16324F" />
   </Style>
+  <Style Selector="DataGridCell:current /template/ Grid#FocusVisual">
+    <Setter Property="IsVisible" Value="False" />
+  </Style>
+  <Style Selector="DataGridCell:focus /template/ Grid#FocusVisual">
+    <Setter Property="IsVisible" Value="False" />
+  </Style>
 
   <!-- Crisp Self-Contained TreeView (no FluentTheme chevron padding or rotation conflicts) -->
   <Style Selector="TreeViewItem">
@@ -282,5 +288,30 @@
   </Style>
   <Style Selector="TreeViewItem:selected /template/ Border#PART_LayoutRoot:pointerover">
     <Setter Property="Background" Value="#1C3F63" />
+  </Style>
+
+  <!-- Favorites Rows -->
+  <Style Selector="Border.fav-row">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+  <Style Selector="Border.fav-row:pointerover">
+    <Setter Property="Background" Value="#172030" />
+  </Style>
+  <Style Selector="Button.fav-remove">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Foreground" Value="#64748B" />
+    <Setter Property="Opacity" Value="0" />
+    <Setter Property="MinHeight" Value="18" />
+    <Setter Property="MinWidth" Value="18" />
+    <Setter Property="CornerRadius" Value="3" />
+  </Style>
+  <Style Selector="Border.fav-row:pointerover Button.fav-remove">
+    <Setter Property="Opacity" Value="1" />
+  </Style>
+  <Style Selector="Button.fav-remove:pointerover">
+    <Setter Property="Background" Value="#2A1620" />
+    <Setter Property="Foreground" Value="#F87171" />
   </Style>
 </Styles>
