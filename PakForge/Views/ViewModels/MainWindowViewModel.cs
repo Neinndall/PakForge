@@ -46,6 +46,11 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     private CancellationTokenSource? _snapshotCts;
     private CancellationTokenSource? _exportCts;
     private CancellationTokenSource? _contentSearchCts;
+    private CancellationTokenSource? _searchDebounceCts;
+    private List<VirtualFileItem>? _lastContentSearchMatches;
+    private bool _isTreeSearchFiltered;
+    private string? _preSearchSelectedFolderPath;
+    private string? _localSearchScopePath;
     public ExportSettings ExportSettings { get; private set; } = new();
     private TexturePreviewData? _currentTextureData;
     private StructuredTableData? _currentTableData;
@@ -77,13 +82,17 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     [ObservableProperty] private string _searchQuery = string.Empty;
     [ObservableProperty] private bool _useRegexSearch;
     [ObservableProperty] private bool _searchGlobally = true;
+    [ObservableProperty] private bool _filterTreeOnSearch = true;
     [ObservableProperty] private bool _searchInContent;
     [ObservableProperty] private bool _includeUassetContent;
     [ObservableProperty] private bool _isSearchingContent;
+    [ObservableProperty] private bool _isShowingSearchPaths;
+
+    public bool HasSearchQuery => !string.IsNullOrWhiteSpace(SearchQuery);
 
     public string SearchWatermark => SearchInContent
         ? "Search inside files (press Enter)..."
-        : "Search assets, paths, or regex...";
+        : "Search assets or paths (e.g. tunable k36 -test)...";
 
     // Snapshots & Comparison State
     [ObservableProperty] private bool _hasActiveComparison;
@@ -548,6 +557,11 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             var summary = await _workspace.LoadProfileAsync(SelectedProfile, ct);
             _allFiles = summary.Files;
             _fullRootFolder = summary.RootFolder;
+            _searchDebounceCts?.Cancel();
+            _lastContentSearchMatches = null;
+            _isTreeSearchFiltered = false;
+            _preSearchSelectedFolderPath = null;
+            _localSearchScopePath = null;
 
             _suppressFilterRefresh = true;
             try
@@ -610,36 +624,65 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
     partial void OnSelectedFolderChanged(FolderNode? value)
     {
-        if (!_suppressFilterRefresh)
-            ApplyFilters();
+        if (_suppressFilterRefresh) return;
+        if (SearchInContent && _lastContentSearchMatches != null)
+        {
+            ApplyContentMatchesForSelectedFolder();
+            return;
+        }
+        ApplyFilters();
     }
 
     partial void OnSelectedArchiveFilterChanged(string value)
     {
         if (_suppressFilterRefresh) return;
+        if (IsSearchTreeActive())
+        {
+            _ = RefreshSearchAndTreeAsync(immediate: true);
+            return;
+        }
         RebuildExplorerTree();
         ApplyFilters();
     }
 
     partial void OnSelectedExtensionFilterChanged(string value)
     {
-        if (!_suppressFilterRefresh)
-            ApplyFilters();
+        if (_suppressFilterRefresh) return;
+        if (IsSearchTreeActive())
+        {
+            _ = RefreshSearchAndTreeAsync(immediate: true);
+            return;
+        }
+        ApplyFilters();
     }
 
     partial void OnSearchQueryChanged(string value)
     {
+        OnPropertyChanged(nameof(HasSearchQuery));
         if (_suppressFilterRefresh) return;
+        _searchDebounceCts?.Cancel();
+
         if (SearchInContent)
         {
             if (string.IsNullOrWhiteSpace(value))
             {
                 _contentSearchCts?.Cancel();
+                _lastContentSearchMatches = null;
+                RestoreTreeAfterSearchIfNeeded();
                 ApplyFilters();
             }
             return;
         }
-        ApplyFilters();
+
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            _localSearchScopePath = null;
+            RestoreTreeAfterSearchIfNeeded();
+            ApplyFilters();
+            return;
+        }
+
+        _ = RefreshSearchAndTreeAsync(immediate: false);
     }
 
     partial void OnUseRegexSearchChanged(bool value)
@@ -651,19 +694,56 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
                 _ = ExecuteContentSearchAsync();
             return;
         }
-        ApplyFilters();
+        if (HasSearchQuery)
+            _ = RefreshSearchAndTreeAsync(immediate: true);
+        else
+            ApplyFilters();
     }
 
     partial void OnSearchGloballyChanged(bool value)
     {
         if (_suppressFilterRefresh) return;
+        if (value)
+            _localSearchScopePath = null;
+        else if (HasSearchQuery && !_isTreeSearchFiltered)
+            _localSearchScopePath = SelectedFolder?.FullPath;
+
         if (SearchInContent)
         {
             if (!string.IsNullOrWhiteSpace(SearchQuery))
                 _ = ExecuteContentSearchAsync();
             return;
         }
-        ApplyFilters();
+
+        if (HasSearchQuery)
+            _ = RefreshSearchAndTreeAsync(immediate: true);
+        else
+            ApplyFilters();
+    }
+
+    partial void OnFilterTreeOnSearchChanged(bool value)
+    {
+        if (_suppressFilterRefresh) return;
+        if (SearchInContent && _lastContentSearchMatches != null)
+        {
+            if (value)
+                ApplyContentSearchTree(_lastContentSearchMatches);
+            else
+                RestoreTreeAfterSearchIfNeeded();
+            ApplyContentMatchesForSelectedFolder();
+            return;
+        }
+
+        if (HasSearchQuery)
+        {
+            if (value)
+                _ = RefreshSearchAndTreeAsync(immediate: true);
+            else
+            {
+                RestoreTreeAfterSearchIfNeeded();
+                ApplyFilters();
+            }
+        }
     }
 
     partial void OnIncludeUassetContentChanged(bool value)
@@ -680,7 +760,14 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         if (!value)
         {
             _contentSearchCts?.Cancel();
-            ApplyFilters();
+            _lastContentSearchMatches = null;
+            if (HasSearchQuery && FilterTreeOnSearch)
+                _ = RefreshSearchAndTreeAsync(immediate: true);
+            else
+            {
+                RestoreTreeAfterSearchIfNeeded();
+                ApplyFilters();
+            }
         }
         else if (!string.IsNullOrWhiteSpace(SearchQuery))
         {
@@ -691,6 +778,11 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     partial void OnSelectedDeltaModeChanged(string value)
     {
         if (_suppressFilterRefresh) return;
+        if (IsSearchTreeActive())
+        {
+            _ = RefreshSearchAndTreeAsync(immediate: true);
+            return;
+        }
         RebuildExplorerTree();
         ApplyFilters();
     }
@@ -796,13 +888,270 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         return current;
     }
 
+    private bool IsSearchTreeActive() =>
+        FilterTreeOnSearch && !SearchInContent && HasSearchQuery && (_allFiles.Count > 0 || _removedFiles.Count > 0);
+
+    private void RestoreTreeAfterSearchIfNeeded()
+    {
+        if (!_isTreeSearchFiltered)
+            return;
+
+        _isTreeSearchFiltered = false;
+        string? restorePath = SelectedFolder?.FullPath;
+        if (string.IsNullOrEmpty(restorePath))
+            restorePath = _preSearchSelectedFolderPath;
+        _preSearchSelectedFolderPath = null;
+
+        RebuildExplorerTree();
+
+        if (!string.IsNullOrEmpty(restorePath) && RootFolders.Count > 0)
+        {
+            var found = FindFolderByPath(RootFolders[0], restorePath);
+            if (found != null)
+            {
+                _suppressFilterRefresh = true;
+                try { SelectedFolder = found; }
+                finally { _suppressFilterRefresh = false; }
+            }
+        }
+    }
+
+    public void ApplySearchImmediately()
+    {
+        if (SearchInContent)
+        {
+            _ = ExecuteContentSearchAsync();
+            return;
+        }
+        _ = RefreshSearchAndTreeAsync(immediate: true);
+    }
+
+    [RelayCommand]
+    private void ClearSearch()
+    {
+        SearchQuery = string.Empty;
+    }
+
+    private async Task RefreshSearchAndTreeAsync(bool immediate)
+    {
+        _searchDebounceCts?.Cancel();
+        var cts = new CancellationTokenSource();
+        _searchDebounceCts = cts;
+        var ct = cts.Token;
+
+        try
+        {
+            if (!immediate)
+                await Task.Delay(180, ct);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+
+        if (ct.IsCancellationRequested || SearchInContent)
+            return;
+
+        var sourceList = SelectedDeltaMode == "Removed" ? _removedFiles : _allFiles;
+        if (sourceList.Count == 0)
+        {
+            ApplyFilters();
+            return;
+        }
+
+        var query = SearchQuery?.Trim() ?? string.Empty;
+        if (string.IsNullOrEmpty(query))
+        {
+            _localSearchScopePath = null;
+            RestoreTreeAfterSearchIfNeeded();
+            ApplyFilters();
+            return;
+        }
+
+        var matcher = SearchQueryMatcher.TryParse(query, UseRegexSearch, out var parseError);
+        if (parseError != null)
+        {
+            FilteredFiles.Clear();
+            StatusText = $"Invalid regex: {parseError}";
+            return;
+        }
+
+        if (matcher == null)
+        {
+            RestoreTreeAfterSearchIfNeeded();
+            ApplyFilters();
+            return;
+        }
+
+        if (!FilterTreeOnSearch)
+        {
+            RestoreTreeAfterSearchIfNeeded();
+            ApplyFilters();
+            return;
+        }
+
+        if (!_isTreeSearchFiltered)
+        {
+            _preSearchSelectedFolderPath = SelectedFolder?.FullPath;
+            _localSearchScopePath = !SearchGlobally ? SelectedFolder?.FullPath : null;
+        }
+        else if (SearchGlobally)
+        {
+            _localSearchScopePath = null;
+        }
+
+        bool hasDelta = HasActiveComparison && SelectedDeltaMode != "All" && SelectedDeltaMode != "Removed";
+        string deltaMode = SelectedDeltaMode;
+        string? filterArchive = SelectedArchiveFilter != "All Archives" ? SelectedArchiveFilter : null;
+        string? filterExt = SelectedExtensionFilter != "All Types" ? SelectedExtensionFilter : null;
+        string? scopePrefix = !SearchGlobally && !string.IsNullOrEmpty(_localSearchScopePath)
+            ? _localSearchScopePath
+            : null;
+        int maxDisplay = Math.Max(500, MaxDisplayFiles);
+
+        var (searchRoot, displayItems, totalMatched) = await Task.Run(() =>
+        {
+            var allMatches = new List<VirtualFileItem>();
+            var firstPage = new List<VirtualFileItem>(Math.Min(maxDisplay, 256));
+
+            foreach (var f in sourceList)
+            {
+                if (ct.IsCancellationRequested)
+                    return (null as FolderNode, firstPage, 0);
+
+                if (hasDelta)
+                {
+                    bool passDelta = deltaMode switch
+                    {
+                        "New" => f.DeltaStatus == FileDeltaStatus.New,
+                        "Modified" => f.DeltaStatus == FileDeltaStatus.Modified,
+                        "New + Mod" => f.DeltaStatus is FileDeltaStatus.New or FileDeltaStatus.Modified,
+                        _ => true
+                    };
+                    if (!passDelta) continue;
+                }
+
+                if (scopePrefix != null &&
+                    !f.DirectoryPath.Equals(scopePrefix, StringComparison.OrdinalIgnoreCase) &&
+                    !f.DirectoryPath.StartsWith(scopePrefix + "/", StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                if (filterArchive != null && !f.ArchiveName.Equals(filterArchive, StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                if (filterExt != null && !f.Extension.Equals(filterExt, StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                if (!matcher.IsMatch(f.Path))
+                    continue;
+
+                allMatches.Add(f);
+                if (firstPage.Count < maxDisplay)
+                    firstPage.Add(f);
+            }
+
+            if (ct.IsCancellationRequested)
+                return (null as FolderNode, firstPage, 0);
+
+            var root = UnrealWorkspaceService.BuildFolderTree(allMatches, "Search Results");
+            UnrealWorkspaceService.AutoExpandSearchTree(root);
+            return (root, firstPage, allMatches.Count);
+        }, ct);
+
+        if (ct.IsCancellationRequested || searchRoot == null)
+            return;
+
+        _isTreeSearchFiltered = true;
+        ExplorerModeBadge = "SEARCH TREE";
+        ExplorerModeBadgeColor = "#A78BFA";
+
+        _suppressFilterRefresh = true;
+        try
+        {
+            SyncFavoriteFlagsOnTree(searchRoot);
+            RootFolders.Clear();
+            RootFolders.Add(searchRoot);
+            SelectedFolder = searchRoot;
+        }
+        finally
+        {
+            _suppressFilterRefresh = false;
+        }
+
+        IsShowingSearchPaths = SearchGlobally || SearchInContent;
+        FilteredFiles.Clear();
+        foreach (var item in displayItems)
+            FilteredFiles.Add(item);
+
+        StatusText = totalMatched > maxDisplay
+            ? $"Showing first {maxDisplay:N0} of {totalMatched:N0} matching files ({SelectedDeltaMode})."
+            : $"Showing {totalMatched:N0} of {sourceList.Count:N0} files ({SelectedDeltaMode}).";
+    }
+
+    private void ApplyContentSearchTree(List<VirtualFileItem> matches)
+    {
+        if (!_isTreeSearchFiltered)
+            _preSearchSelectedFolderPath = SelectedFolder?.FullPath;
+
+        var contentRoot = UnrealWorkspaceService.BuildFolderTree(matches, "Content Matches");
+        UnrealWorkspaceService.AutoExpandSearchTree(contentRoot);
+
+        _isTreeSearchFiltered = true;
+        ExplorerModeBadge = "CONTENT TREE";
+        ExplorerModeBadgeColor = "#C084FC";
+
+        _suppressFilterRefresh = true;
+        try
+        {
+            SyncFavoriteFlagsOnTree(contentRoot);
+            RootFolders.Clear();
+            RootFolders.Add(contentRoot);
+            SelectedFolder = contentRoot;
+        }
+        finally
+        {
+            _suppressFilterRefresh = false;
+        }
+    }
+
+    private void ApplyContentMatchesForSelectedFolder()
+    {
+        if (_lastContentSearchMatches == null) return;
+
+        var folderPrefix = SelectedFolder != null && !string.IsNullOrEmpty(SelectedFolder.FullPath)
+            ? SelectedFolder.FullPath
+            : null;
+
+        IsShowingSearchPaths = true;
+        FilteredFiles.Clear();
+        int shown = 0;
+        foreach (var m in _lastContentSearchMatches)
+        {
+            if (folderPrefix != null &&
+                !m.DirectoryPath.Equals(folderPrefix, StringComparison.OrdinalIgnoreCase) &&
+                !m.DirectoryPath.StartsWith(folderPrefix + "/", StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            FilteredFiles.Add(m);
+            shown++;
+        }
+
+        StatusText = folderPrefix != null
+            ? $"Content search: {shown:N0} of {_lastContentSearchMatches.Count:N0} matching files in {folderPrefix}."
+            : $"Content search: {_lastContentSearchMatches.Count:N0} matching file{(_lastContentSearchMatches.Count == 1 ? "" : "s")}.";
+    }
+
     [RelayCommand]
     private void SetDeltaMode(string mode) => SelectedDeltaMode = mode;
 
     [RelayCommand]
     private void ClearFilters()
     {
+        _searchDebounceCts?.Cancel();
         _contentSearchCts?.Cancel();
+        _lastContentSearchMatches = null;
+        _localSearchScopePath = null;
+        _preSearchSelectedFolderPath = null;
         SearchQuery = string.Empty;
         UseRegexSearch = false;
         SearchInContent = false;
@@ -810,6 +1159,11 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         SelectedArchiveFilter = "All Archives";
         SelectedExtensionFilter = "All Types";
         SelectedDeltaMode = "All";
+        if (_isTreeSearchFiltered)
+        {
+            _isTreeSearchFiltered = false;
+            RebuildExplorerTree();
+        }
         if (RootFolders.Count > 0)
             SelectedFolder = RootFolders[0];
     }
@@ -874,6 +1228,12 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
             var matches = await _workspace.SearchInFilesAsync(candidates, query, UseRegexSearch, progress, ct);
             ct.ThrowIfCancellationRequested();
+
+            _lastContentSearchMatches = matches;
+            IsShowingSearchPaths = true;
+
+            if (FilterTreeOnSearch)
+                ApplyContentSearchTree(matches);
 
             FilteredFiles.Clear();
             foreach (var m in matches)
@@ -1040,16 +1400,12 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     private IEnumerable<VirtualFileItem> EnumerateAllMatchingFilteredFiles()
     {
         var sourceList = SelectedDeltaMode == "Removed" ? _removedFiles : _allFiles;
-        var query = SearchQuery?.Trim() ?? string.Empty;
-        var hasQuery = !string.IsNullOrEmpty(query);
-        Regex? regex = null;
-        if (hasQuery && UseRegexSearch)
-        {
-            try { regex = new Regex(query, RegexOptions.IgnoreCase | RegexOptions.Compiled); }
-            catch { yield break; }
-        }
+        var matcher = SearchQueryMatcher.TryParse(SearchQuery, UseRegexSearch, out var parseError);
+        if (parseError != null)
+            yield break;
 
-        var folderPrefix = (!SearchGlobally || !hasQuery) && SelectedFolder != null && !string.IsNullOrEmpty(SelectedFolder.FullPath)
+        var hasQuery = matcher != null;
+        var folderPrefix = (_isTreeSearchFiltered || !SearchGlobally || !hasQuery) && SelectedFolder != null && !string.IsNullOrEmpty(SelectedFolder.FullPath)
             ? SelectedFolder.FullPath
             : null;
         var filterArchive = SelectedArchiveFilter != "All Archives" ? SelectedArchiveFilter : null;
@@ -1080,11 +1436,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             if (filterExt != null && !f.Extension.Equals(filterExt, StringComparison.OrdinalIgnoreCase))
                 continue;
 
-            if (hasQuery)
-            {
-                if (regex != null) { if (!regex.IsMatch(f.Path)) continue; }
-                else { if (!f.Path.Contains(query, StringComparison.OrdinalIgnoreCase)) continue; }
-            }
+            if (matcher != null && !matcher.IsMatch(f.Path))
+                continue;
 
             yield return f;
         }
@@ -1304,30 +1657,25 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         var sourceList = SelectedDeltaMode == "Removed" ? _removedFiles : _allFiles;
         if (sourceList.Count == 0)
         {
+            IsShowingSearchPaths = false;
             StatusText = SelectedDeltaMode == "Removed"
                 ? "No removed files in this snapshot comparison."
                 : "0 files loaded.";
             return;
         }
 
-        var query = SearchQuery?.Trim() ?? string.Empty;
-        var hasQuery = !string.IsNullOrEmpty(query);
-        Regex? regex = null;
-
-        if (hasQuery && UseRegexSearch)
+        var matcher = SearchQueryMatcher.TryParse(SearchQuery, UseRegexSearch, out var parseError);
+        if (parseError != null)
         {
-            try
-            {
-                regex = new Regex(query, RegexOptions.IgnoreCase | RegexOptions.Compiled);
-            }
-            catch (ArgumentException ex)
-            {
-                StatusText = $"Invalid regex: {ex.Message}";
-                return;
-            }
+            IsShowingSearchPaths = false;
+            StatusText = $"Invalid regex: {parseError}";
+            return;
         }
 
-        var folderPrefix = (!SearchGlobally || !hasQuery) && SelectedFolder != null && !string.IsNullOrEmpty(SelectedFolder.FullPath)
+        var hasQuery = matcher != null;
+        IsShowingSearchPaths = hasQuery && (SearchGlobally || SearchInContent);
+
+        var folderPrefix = (_isTreeSearchFiltered || !SearchGlobally || !hasQuery) && SelectedFolder != null && !string.IsNullOrEmpty(SelectedFolder.FullPath)
             ? SelectedFolder.FullPath
             : null;
 
@@ -1364,17 +1712,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             if (filterExt != null && !f.Extension.Equals(filterExt, StringComparison.OrdinalIgnoreCase))
                 continue;
 
-            if (hasQuery)
-            {
-                if (regex != null)
-                {
-                    if (!regex.IsMatch(f.Path)) continue;
-                }
-                else
-                {
-                    if (!f.Path.Contains(query, StringComparison.OrdinalIgnoreCase)) continue;
-                }
-            }
+            if (matcher != null && !matcher.IsMatch(f.Path))
+                continue;
 
             matched++;
             if (FilteredFiles.Count < maxDisplay)
@@ -3188,6 +3527,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         _snapshotCts?.Cancel();
         _exportCts?.Cancel();
         _contentSearchCts?.Cancel();
+        _searchDebounceCts?.Cancel();
         _audioTimer.Stop();
         _audioPlayer.Dispose();
         _workspace.Dispose();

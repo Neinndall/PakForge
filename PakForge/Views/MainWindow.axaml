@@ -409,6 +409,11 @@
                         FontSize="11.5"
                         Foreground="#94A3B8"
                         ToolTip.Tip="Search across all folders instead of the selected folder" />
+              <CheckBox Content="Filter Tree"
+                        IsChecked="{Binding FilterTreeOnSearch}"
+                        FontSize="11.5"
+                        Foreground="#94A3B8"
+                        ToolTip.Tip="Simplify the Explorer folder tree to show only folders with search matches" />
               <CheckBox Content="Regex"
                         IsChecked="{Binding UseRegexSearch}"
                         FontSize="11.5"
@@ -466,7 +471,7 @@
               <DataGridTemplateColumn Header="ASSET" Width="*" SortMemberPath="Name">
                 <DataGridTemplateColumn.CellTemplate>
                   <DataTemplate DataType="models:VirtualFileItem">
-                    <Grid ColumnDefinitions="Auto,*,Auto,Auto,Auto" Margin="8,0,4,0">
+                    <Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto,Auto" Margin="8,0,4,0" ToolTip.Tip="{Binding Path}">
                       <Viewbox Grid.Column="0" Width="14" Height="14" Margin="0,0,8,0" VerticalAlignment="Center">
                         <Canvas Width="24" Height="24">
                           <Path Data="{Binding IconGeometry}"
@@ -477,15 +482,23 @@
                         </Canvas>
                       </Viewbox>
                       <TextBlock Grid.Column="1" Text="{Binding Name}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Foreground="#E2E8F0" />
-                      <Viewbox Grid.Column="2" Width="10" Height="10" Margin="5,0,0,0" VerticalAlignment="Center" IsVisible="{Binding IsFavorite}" ToolTip.Tip="Pinned Favorite">
+                      <TextBlock Grid.Column="2"
+                                 Text="{Binding DirectoryPath}"
+                                 FontSize="11"
+                                 Foreground="#64748B"
+                                 Margin="10,0,4,0"
+                                 VerticalAlignment="Center"
+                                 TextTrimming="CharacterEllipsis"
+                                 IsVisible="{Binding $parent[Window].DataContext.IsShowingSearchPaths}" />
+                      <Viewbox Grid.Column="3" Width="10" Height="10" Margin="5,0,0,0" VerticalAlignment="Center" IsVisible="{Binding IsFavorite}" ToolTip.Tip="Pinned Favorite">
                         <Canvas Width="24" Height="24">
                           <Path Data="{Binding StarGeometry}" Fill="#F59E0B" />
                         </Canvas>
                       </Viewbox>
-                      <Border Grid.Column="3" Background="{Binding DeltaBackground}" CornerRadius="3" Padding="4,1" Margin="6,0,0,0" VerticalAlignment="Center" IsVisible="{Binding HasDeltaBadge}">
+                      <Border Grid.Column="4" Background="{Binding DeltaBackground}" CornerRadius="3" Padding="4,1" Margin="6,0,0,0" VerticalAlignment="Center" IsVisible="{Binding HasDeltaBadge}">
                         <TextBlock Text="{Binding DeltaBadge}" FontSize="9" FontWeight="Bold" Foreground="{Binding DeltaForeground}" />
                       </Border>
-                      <Viewbox Grid.Column="4" Width="11" Height="11" Margin="5,0,0,0" VerticalAlignment="Center" IsVisible="{Binding IsEncrypted}" ToolTip.Tip="Encrypted entry">
+                      <Viewbox Grid.Column="5" Width="11" Height="11" Margin="5,0,0,0" VerticalAlignment="Center" IsVisible="{Binding IsEncrypted}" ToolTip.Tip="Encrypted entry">
                         <Canvas Width="24" Height="24">
                           <Path Data="{Binding LockGeometry}" Stroke="#F59E0B" StrokeThickness="2" StrokeJoin="Round" />
                         </Canvas>

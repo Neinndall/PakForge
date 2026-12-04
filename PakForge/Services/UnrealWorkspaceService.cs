@@ -345,13 +345,67 @@ public sealed class UnrealWorkspaceService : IDisposable
 
     private static void SortTree(FolderNode node)
     {
-        if (node.Children.Count <= 1) return;
+        if (node.Children.Count == 0) return;
+        if (node.Children.Count == 1)
+        {
+            SortTree(node.Children[0]);
+            return;
+        }
         var sorted = node.Children.OrderBy(c => c.Name, StringComparer.OrdinalIgnoreCase).ToList();
         node.Children.Clear();
         foreach (var child in sorted)
         {
             node.Children.Add(child);
             SortTree(child);
+        }
+    }
+
+    public static void AutoExpandSearchTree(FolderNode root, int maxFullExpandFolders = 40)
+    {
+        root.IsExpanded = true;
+        int totalFolders = CountFolders(root);
+        if (totalFolders <= maxFullExpandFolders)
+        {
+            ExpandAllNonLeaves(root);
+            return;
+        }
+
+        // For larger match trees, expand single-child chains and shallow low-branching levels
+        ExpandSmartBranches(root, depth: 0);
+    }
+
+    private static int CountFolders(FolderNode node)
+    {
+        int count = 1;
+        for (int i = 0; i < node.Children.Count; i++)
+            count += CountFolders(node.Children[i]);
+        return count;
+    }
+
+    private static void ExpandAllNonLeaves(FolderNode node)
+    {
+        if (node.Children.Count == 0) return;
+        node.IsExpanded = true;
+        for (int i = 0; i < node.Children.Count; i++)
+            ExpandAllNonLeaves(node.Children[i]);
+    }
+
+    private static void ExpandSmartBranches(FolderNode node, int depth)
+    {
+        if (node.Children.Count == 0) return;
+
+        if (node.Children.Count == 1)
+        {
+            node.IsExpanded = true;
+            ExpandSmartBranches(node.Children[0], depth + 1);
+            return;
+        }
+
+        if (depth <= 2 && node.Children.Count <= 4)
+        {
+            node.IsExpanded = true;
+            for (int i = 0; i < node.Children.Count; i++)
+                ExpandSmartBranches(node.Children[i], depth + 1);
         }
     }
 

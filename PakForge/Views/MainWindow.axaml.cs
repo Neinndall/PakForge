@@ -983,10 +983,22 @@ public partial class MainWindow : Window
 
     private async void OnSearchBoxKeyDown(object? sender, Avalonia.Input.KeyEventArgs e)
     {
-        if (e.Key == Avalonia.Input.Key.Enter && Vm is { SearchInContent: true })
+        if (Vm == null) return;
+
+        if (e.Key == Avalonia.Input.Key.Escape && Vm.HasSearchQuery)
         {
             e.Handled = true;
-            await Vm.ExecuteContentSearchAsync();
+            Vm.SearchQuery = string.Empty;
+            return;
+        }
+
+        if (e.Key == Avalonia.Input.Key.Enter)
+        {
+            e.Handled = true;
+            if (Vm.SearchInContent)
+                await Vm.ExecuteContentSearchAsync();
+            else
+                Vm.ApplySearchImmediately();
         }
     }
 
