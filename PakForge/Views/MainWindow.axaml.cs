@@ -632,6 +632,67 @@ public partial class MainWindow : Window
         }
     }
 
+    private void OnAssetGridDoubleTapped(object? sender, TappedEventArgs e)
+    {
+        if (Vm == null) return;
+        var row = (e.Source as Visual)?.FindAncestorOfType<DataGridRow>();
+        if (row?.DataContext is VirtualFileItem item)
+        {
+            Vm.OpenFileInTab(item, asPreview: false);
+        }
+    }
+
+    private void OnOpenInNewTabClick(object? sender, RoutedEventArgs e)
+    {
+        if (Vm == null) return;
+        var items = GetSelectedAssetItems();
+        foreach (var item in items.Take(8))
+            Vm.OpenFileInTab(item, asPreview: false);
+    }
+
+    private void OnInspectorTabPointerPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (Vm == null || sender is not Control { DataContext: InspectorTabItem tab }) return;
+        var props = e.GetCurrentPoint(sender as Visual).Properties;
+
+        if (props.IsMiddleButtonPressed)
+        {
+            e.Handled = true;
+            Vm.CloseInspectorTabCommand.Execute(tab);
+            return;
+        }
+
+        if (props.IsLeftButtonPressed)
+        {
+            // Don't hijack clicks on the inline Pin or Close buttons
+            if ((e.Source as Visual)?.FindAncestorOfType<Button>() != null)
+                return;
+
+            Vm.ActivateInspectorTabCommand.Execute(tab);
+        }
+    }
+
+    private void OnInspectorTabDoubleTapped(object? sender, TappedEventArgs e)
+    {
+        if (Vm == null || sender is not Control { DataContext: InspectorTabItem tab }) return;
+        if ((e.Source as Visual)?.FindAncestorOfType<Button>() != null)
+            return;
+        Vm.PromoteInspectorTab(tab);
+    }
+
+    private void OnInspectorTabGoToFolderClick(object? sender, RoutedEventArgs e)
+    {
+        if (Vm == null || (sender as Control)?.DataContext is not InspectorTabItem tab) return;
+        Vm.GoToFolderInExplorer(tab.File);
+    }
+
+    private async void OnInspectorTabCopyPathClick(object? sender, RoutedEventArgs e)
+    {
+        if (Vm == null || Clipboard == null || (sender as Control)?.DataContext is not InspectorTabItem tab) return;
+        await Clipboard.SetTextAsync(tab.FullPath);
+        Vm.StatusText = $"Copied path: {tab.FullPath}";
+    }
+
     private List<VirtualFileItem> GetSelectedAssetItems()
     {
         var items = AssetDataGrid?.SelectedItems?.OfType<VirtualFileItem>().ToList() ?? [];

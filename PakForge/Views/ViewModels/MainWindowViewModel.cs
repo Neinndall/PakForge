@@ -149,7 +149,17 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     [ObservableProperty] private bool _hasSelectedAsset;
     public bool IsAssetListVisible => !HasSelectedAsset || ShowAssetListPanel;
     partial void OnHasSelectedAssetChanged(bool value) => OnPropertyChanged(nameof(IsAssetListVisible));
+    private readonly InspectorTabManager _tabManager = new();
+    public ObservableCollection<InspectorTabItem> InspectorTabs => _tabManager.Tabs;
+    public bool HasInspectorTabs => _tabManager.Tabs.Count > 0;
+    public bool HasPinnedTabs => _tabManager.Tabs.Any(t => t.IsPinned);
+
     [ObservableProperty] private int _selectedInspectorTab;
+    partial void OnSelectedInspectorTabChanged(int value)
+    {
+        if (_tabManager.ActiveTab != null)
+            _tabManager.ActiveTab.LastInspectorSubTab = value;
+    }
     [ObservableProperty] private string _currentAssetTitle = "No asset selected";
     [ObservableProperty] private string _currentAssetBreadcrumb = string.Empty;
     [ObservableProperty] private string _currentAssetSizeText = string.Empty;
@@ -562,6 +572,10 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             _isTreeSearchFiltered = false;
             _preSearchSelectedFolderPath = null;
             _localSearchScopePath = null;
+            _tabManager.ClearAll();
+            NotifyTabsChanged();
+            HasSelectedAsset = false;
+            InspectedFilePath = null;
 
             _suppressFilterRefresh = true;
             try
@@ -1728,7 +1742,135 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     public bool SuppressNextInspect { get; set; }
     public string? InspectedFilePath { get; private set; }
 
-    public void InspectFile(VirtualFileItem item) => _ = InspectSelectedFileAsync(item);
+    public void InspectFile(VirtualFileItem item) => OpenFileInTab(item, asPreview: true);
+
+    public void OpenFileInTab(VirtualFileItem item, bool asPreview, bool pin = false)
+    {
+        var tab = _tabManager.OpenOrActivate(item, asPreview, pin);
+        NotifyTabsChanged();
+        DisplayTab(tab);
+    }
+
+    public void PromoteInspectorTab(InspectorTabItem tab)
+    {
+        _tabManager.PromoteTab(tab);
+        NotifyTabsChanged();
+    }
+
+    [RelayCommand]
+    private void ActivateInspectorTab(InspectorTabItem? tab)
+    {
+        if (tab == null) return;
+        _tabManager.SetActive(tab);
+        NotifyTabsChanged();
+        DisplayTab(tab);
+    }
+
+    [RelayCommand]
+    private void TogglePinInspectorTab(InspectorTabItem? tab)
+    {
+        if (tab == null) return;
+        _tabManager.TogglePin(tab);
+        NotifyTabsChanged();
+    }
+
+    [RelayCommand]
+    private void CloseInspectorTab(InspectorTabItem? tab)
+    {
+        if (tab == null) return;
+        var next = _tabManager.CloseTab(tab);
+        NotifyTabsChanged();
+        if (next != null)
+            DisplayTab(next);
+        else
+            ClearInspectorViewportState();
+    }
+
+    [RelayCommand]
+    private void CloseOtherInspectorTabs(InspectorTabItem? tab)
+    {
+        if (tab == null) return;
+        var next = _tabManager.CloseOtherTabs(tab);
+        NotifyTabsChanged();
+        if (next != null)
+            DisplayTab(next);
+        else
+            ClearInspectorViewportState();
+    }
+
+    [RelayCommand]
+    private void CloseUnpinnedInspectorTabs()
+    {
+        var next = _tabManager.CloseUnpinnedTabs();
+        NotifyTabsChanged();
+        if (next != null)
+            DisplayTab(next);
+        else
+            ClearInspectorViewportState();
+    }
+
+    [RelayCommand]
+    private void CloseAllInspectorTabs()
+    {
+        _tabManager.ClearAll();
+        NotifyTabsChanged();
+        ClearInspectorViewportState();
+    }
+
+    private void NotifyTabsChanged()
+    {
+        OnPropertyChanged(nameof(HasInspectorTabs));
+        OnPropertyChanged(nameof(HasPinnedTabs));
+    }
+
+    private void DisplayTab(InspectorTabItem tab)
+    {
+        if (!ReferenceEquals(SelectedFile, tab.File))
+        {
+            SuppressNextInspect = true;
+            SelectedFile = tab.File;
+        }
+
+        if (tab.CachedResult != null)
+        {
+            _inspectCts?.Cancel();
+            InspectedFilePath = tab.File.Path;
+            _ = ApplyInspectionResultAsync(tab.File, tab.CachedResult, tab.LastInspectorSubTab, CancellationToken.None);
+            return;
+        }
+
+        _ = InspectSelectedFileAsync(tab.File, tab);
+    }
+
+    private void ClearInspectorViewportState()
+    {
+        if (IsInspectorExpanded)
+            IsInspectorExpanded = false;
+        SuppressNextInspect = true;
+        SelectedFile = null;
+        InspectedFilePath = null;
+        HasSelectedAsset = false;
+        HasProceduralMap = false;
+        _activeProceduralMapPath = null;
+    }
+
+    private void TrimTabResultCache()
+    {
+        const int maxCachedTabs = 16;
+        int cachedCount = _tabManager.Tabs.Count(t => t.CachedResult != null);
+        if (cachedCount <= maxCachedTabs)
+            return;
+
+        foreach (var t in _tabManager.Tabs)
+        {
+            if (cachedCount <= maxCachedTabs) break;
+            if (t.CachedResult != null && !t.IsActive && !t.IsPinned)
+            {
+                t.CachedResult = null;
+                cachedCount--;
+            }
+        }
+    }
 
     partial void OnSelectedFileChanged(VirtualFileItem? value)
     {
@@ -1738,10 +1880,10 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             return;
         }
         if (value != null)
-            _ = InspectSelectedFileAsync(value);
+            OpenFileInTab(value, asPreview: true);
     }
 
-    private async Task InspectSelectedFileAsync(VirtualFileItem item)
+    private async Task InspectSelectedFileAsync(VirtualFileItem item, InspectorTabItem? targetTab = null)
     {
         InspectedFilePath = item.Path;
         _inspectCts?.Cancel();
@@ -1785,150 +1927,13 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             });
             ct.ThrowIfCancellationRequested();
 
-            ApplyInspectorHeader(item);
-            HasSelectedAsset = true;
-
-            JsonText = result.JsonText;
-            JsonDocumentUpdated?.Invoke(result.JsonText);
-
-            HexText = result.HexPreview;
-
-            CurrentAssetSizeText = VirtualFileItem.FormatBytes(result.RawByteLength);
-            CurrentExportBadges.Clear();
-            if (result.ExportTypes.Count > 0)
+            if (targetTab != null && result.WorldSceneMeshes == null && result.ProceduralMap == null)
             {
-                foreach (var t in result.ExportTypes.Take(4))
-                    CurrentExportBadges.Add(t);
-            }
-            else
-            {
-                CurrentExportBadges.Add(item.KindBadge);
+                targetTab.CachedResult = result;
+                TrimTabResultCache();
             }
 
-            var typesText = string.Join(", ", CurrentExportBadges);
-
-            // Texture
-            _currentTextureData = result.Texture;
-            if (result.Texture != null)
-            {
-                HasTexture = true;
-                TextureInfo = $"{result.Texture.Name}  •  {result.Texture.Width} × {result.Texture.Height}  •  {result.Texture.PixelFormat}";
-                TextureResolutionBadge = $"{result.Texture.Width} × {result.Texture.Height}";
-                TextureFormatBadge = result.Texture.PixelFormat;
-                TextureMipsBadge = $"Mips: {result.Texture.MipCount}";
-                TextureSrgbBadge = result.Texture.IsSRgb ? "sRGB" : "Linear";
-                TextureZoom = 1.0;
-                RefreshTextureBitmap();
-            }
-            else
-            {
-                HasTexture = false;
-                TextureBitmap = null;
-                TextureInfo = "No Texture2D export found in this asset.";
-            }
-
-            // 3D Mesh (StaticMesh / SkeletalMesh), World Map (.umap) & 3D Animation
-            if (result.Mesh != null && result.Mesh.Lods.Count > 0)
-            {
-                if (IsMeshAppendMode && SceneMeshes.Count > 0)
-                {
-                    AddMeshToSceneInternal(result.Mesh, autoOpenPartsPanel: true);
-                }
-                else
-                {
-                    SceneLights = null;
-                    HasProceduralMap = false;
-                    _activeProceduralMapPath = null;
-                    SetSingleMeshSceneInternal(result.Mesh);
-                }
-            }
-            else if (result.WorldSceneMeshes is { Count: > 0 } worldMeshes)
-            {
-                SceneLights = result.WorldSceneLights;
-                if (result.ProceduralMap != null)
-                {
-                    HasProceduralMap = true;
-                    _activeProceduralMapPath = result.ProceduralMap.MapAssetPath;
-                    ProceduralMapTitle = result.ProceduralMap.MapName;
-                    ProceduralMapTilesBadge = $"{result.ProceduralMap.PlacedTileCount} tiles ({result.ProceduralMap.GridWidth}×{result.ProceduralMap.GridHeight})";
-                    ProceduralMapSeed = result.ProceduralMap.Seed;
-                }
-                else
-                {
-                    HasProceduralMap = false;
-                    _activeProceduralMapPath = null;
-                }
-                SetWorldMapSceneInternal(worldMeshes);
-            }
-            else if (result.Animation != null)
-            {
-                // Keep existing 3D scene intact when selecting an animation so it plays right on the loaded character
-                AddAndPlayAnimationInternal(result.Animation, autoOpenPartsPanel: SceneMeshes.Count > 0);
-            }
-            else if (!IsMeshAppendMode || SceneMeshes.Count == 0)
-            {
-                SceneLights = null;
-                HasProceduralMap = false;
-                _activeProceduralMapPath = null;
-                ClearSceneInternal();
-            }
-
-            // Audio (USoundWave, UAkMediaAssetData, .wem, .bnk, .pck, .wav, .ogg, .mp3)
-            LoadAudioPreview(result.Audio);
-
-            // DataTable / StringTable / LocRes
-            _currentTableData = result.Table;
-            if (result.Table != null)
-            {
-                HasTable = true;
-                TableInfo = $"{result.Table.TableKind}: {result.Table.TableName}  •  {result.Table.Rows.Count:N0} rows × {result.Table.Columns.Count} columns";
-                TableDataUpdated?.Invoke(result.Table);
-            }
-            else
-            {
-                HasTable = false;
-                TableInfo = "No DataTable or StringTable export found in this asset.";
-                TableDataUpdated?.Invoke(null);
-            }
-
-            if (!string.IsNullOrEmpty(result.WarningMessage))
-            {
-                AddLog($"[WARN] {item.Name}: {result.WarningMessage}");
-                StatusText = result.WarningMessage;
-            }
-            else
-            {
-                StatusText = $"Inspected {item.Name} ({typesText}).";
-            }
-
-            // Automatically populate OLD vs NEW Dual-View Diff when a comparison is active
-            await UpdateAutomaticOldVsNewDiffAsync(item, result, ct);
-
-            // Smart Auto-Switch: open OLD vs NEW for modified diffs, Texture2D for textures, 3D Mesh for meshes, and JSON by default
-            if (HasActiveComparison && item.DeltaStatus == FileDeltaStatus.Modified && (HasSideBySideTextDiff || HasImageDiff))
-            {
-                SelectedInspectorTab = 5; // OLD vs NEW
-            }
-            else if (HasAudio)
-            {
-                SelectedInspectorTab = 6; // Audio Studio
-            }
-            else if (HasTexture)
-            {
-                SelectedInspectorTab = 1; // Texture2D Studio
-            }
-            else if (HasMesh && (result.Mesh != null || result.Animation != null))
-            {
-                SelectedInspectorTab = 2; // 3D Mesh Studio
-            }
-            else if (HasMesh)
-            {
-                SelectedInspectorTab = 2; // 3D Mesh Studio
-            }
-            else
-            {
-                SelectedInspectorTab = 0; // JSON default
-            }
+            await ApplyInspectionResultAsync(item, result, preferredSubTab: null, ct);
         }
         catch (OperationCanceledException)
         {
@@ -1948,6 +1953,157 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
                 IsInspectingAsset = false;
                 IsBusy = false;
             }
+        }
+    }
+
+    private async Task ApplyInspectionResultAsync(VirtualFileItem item, AssetInspectionResult result, int? preferredSubTab, CancellationToken ct)
+    {
+        ApplyInspectorHeader(item);
+        HasSelectedAsset = true;
+
+        JsonText = result.JsonText;
+        JsonDocumentUpdated?.Invoke(result.JsonText);
+
+        HexText = result.HexPreview;
+
+        CurrentAssetSizeText = VirtualFileItem.FormatBytes(result.RawByteLength);
+        CurrentExportBadges.Clear();
+        if (result.ExportTypes.Count > 0)
+        {
+            foreach (var t in result.ExportTypes.Take(4))
+                CurrentExportBadges.Add(t);
+        }
+        else
+        {
+            CurrentExportBadges.Add(item.KindBadge);
+        }
+
+        var typesText = string.Join(", ", CurrentExportBadges);
+
+        // Texture
+        _currentTextureData = result.Texture;
+        if (result.Texture != null)
+        {
+            HasTexture = true;
+            TextureInfo = $"{result.Texture.Name}  •  {result.Texture.Width} × {result.Texture.Height}  •  {result.Texture.PixelFormat}";
+            TextureResolutionBadge = $"{result.Texture.Width} × {result.Texture.Height}";
+            TextureFormatBadge = result.Texture.PixelFormat;
+            TextureMipsBadge = $"Mips: {result.Texture.MipCount}";
+            TextureSrgbBadge = result.Texture.IsSRgb ? "sRGB" : "Linear";
+            TextureZoom = 1.0;
+            RefreshTextureBitmap();
+        }
+        else
+        {
+            HasTexture = false;
+            TextureBitmap = null;
+            TextureInfo = "No Texture2D export found in this asset.";
+        }
+
+        // 3D Mesh (StaticMesh / SkeletalMesh), World Map (.umap) & 3D Animation
+        if (result.Mesh != null && result.Mesh.Lods.Count > 0)
+        {
+            if (IsMeshAppendMode && SceneMeshes.Count > 0)
+            {
+                AddMeshToSceneInternal(result.Mesh, autoOpenPartsPanel: true);
+            }
+            else
+            {
+                SceneLights = null;
+                HasProceduralMap = false;
+                _activeProceduralMapPath = null;
+                SetSingleMeshSceneInternal(result.Mesh);
+            }
+        }
+        else if (result.WorldSceneMeshes is { Count: > 0 } worldMeshes)
+        {
+            SceneLights = result.WorldSceneLights;
+            if (result.ProceduralMap != null)
+            {
+                HasProceduralMap = true;
+                _activeProceduralMapPath = result.ProceduralMap.MapAssetPath;
+                ProceduralMapTitle = result.ProceduralMap.MapName;
+                ProceduralMapTilesBadge = $"{result.ProceduralMap.PlacedTileCount} tiles ({result.ProceduralMap.GridWidth}×{result.ProceduralMap.GridHeight})";
+                ProceduralMapSeed = result.ProceduralMap.Seed;
+            }
+            else
+            {
+                HasProceduralMap = false;
+                _activeProceduralMapPath = null;
+            }
+            SetWorldMapSceneInternal(worldMeshes);
+        }
+        else if (result.Animation != null)
+        {
+            // Keep existing 3D scene intact when selecting an animation so it plays right on the loaded character
+            AddAndPlayAnimationInternal(result.Animation, autoOpenPartsPanel: SceneMeshes.Count > 0);
+        }
+        else if (!IsMeshAppendMode || SceneMeshes.Count == 0)
+        {
+            SceneLights = null;
+            HasProceduralMap = false;
+            _activeProceduralMapPath = null;
+            ClearSceneInternal();
+        }
+
+        // Audio (USoundWave, UAkMediaAssetData, .wem, .bnk, .pck, .wav, .ogg, .mp3)
+        LoadAudioPreview(result.Audio);
+
+        // DataTable / StringTable / LocRes
+        _currentTableData = result.Table;
+        if (result.Table != null)
+        {
+            HasTable = true;
+            TableInfo = $"{result.Table.TableKind}: {result.Table.TableName}  •  {result.Table.Rows.Count:N0} rows × {result.Table.Columns.Count} columns";
+            TableDataUpdated?.Invoke(result.Table);
+        }
+        else
+        {
+            HasTable = false;
+            TableInfo = "No DataTable or StringTable export found in this asset.";
+            TableDataUpdated?.Invoke(null);
+        }
+
+        if (!string.IsNullOrEmpty(result.WarningMessage))
+        {
+            AddLog($"[WARN] {item.Name}: {result.WarningMessage}");
+            StatusText = result.WarningMessage;
+        }
+        else
+        {
+            StatusText = $"Inspected {item.Name} ({typesText}).";
+        }
+
+        // Automatically populate OLD vs NEW Dual-View Diff when a comparison is active
+        await UpdateAutomaticOldVsNewDiffAsync(item, result, ct);
+
+        if (preferredSubTab.HasValue)
+        {
+            SelectedInspectorTab = preferredSubTab.Value;
+        }
+        else if (HasActiveComparison && item.DeltaStatus == FileDeltaStatus.Modified && (HasSideBySideTextDiff || HasImageDiff))
+        {
+            SelectedInspectorTab = 5; // OLD vs NEW
+        }
+        else if (HasAudio)
+        {
+            SelectedInspectorTab = 6; // Audio Studio
+        }
+        else if (HasTexture)
+        {
+            SelectedInspectorTab = 1; // Texture2D Studio
+        }
+        else if (HasMesh && (result.Mesh != null || result.Animation != null))
+        {
+            SelectedInspectorTab = 2; // 3D Mesh Studio
+        }
+        else if (HasMesh)
+        {
+            SelectedInspectorTab = 2; // 3D Mesh Studio
+        }
+        else
+        {
+            SelectedInspectorTab = 0; // JSON default
         }
     }
 
@@ -2320,13 +2476,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private void CloseInspector()
     {
-        if (IsInspectorExpanded)
-            IsInspectorExpanded = false;
-        SelectedFile = null;
-        InspectedFilePath = null;
-        HasSelectedAsset = false;
-        HasProceduralMap = false;
-        _activeProceduralMapPath = null;
+        CloseAllInspectorTabs();
     }
 
     [RelayCommand]

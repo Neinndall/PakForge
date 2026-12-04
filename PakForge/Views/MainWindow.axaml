@@ -443,9 +443,12 @@
                     CanUserResizeColumns="True"
                     CanUserSortColumns="True"
                     SelectionMode="Extended"
-                    AutoGenerateColumns="False">
+                    AutoGenerateColumns="False"
+                    DoubleTapped="OnAssetGridDoubleTapped">
             <DataGrid.ContextMenu>
               <ContextMenu x:Name="AssetContextMenu" Opening="OnAssetContextMenuOpening">
+                <MenuItem Header="Open in New Tab" Click="OnOpenInNewTabClick" />
+                <Separator />
                 <MenuItem x:Name="CtxExportSmart" Header="Export" Click="OnExportSelectedSmartClick" />
                 <MenuItem x:Name="CtxExportSaveAsDirect" Header="Save As..." Click="OnExportSelectedSaveAsClick" IsVisible="False" />
                 <MenuItem x:Name="CtxExportAsMenu" Header="Export As">
@@ -526,9 +529,137 @@
 
       <!-- PANE 3: SMART INSPECTOR WORKBENCH (hidden until an asset is clicked) -->
       <Border Grid.Column="5" Background="#0C1018" IsVisible="{Binding HasSelectedAsset}">
-        <Grid RowDefinitions="Auto,*">
-            <!-- Rich Asset Hero Header (2-tier IDE bar: Title + Actions on top, Breadcrumb + Metadata chips below) -->
-            <Border Grid.Row="0" Background="#0E131B" BorderBrush="#1C2433" BorderThickness="0,0,0,1">
+        <Grid RowDefinitions="Auto,Auto,*">
+            <!-- Row 0: IDE Inspector Tab Bar (Preview + Kept + Pinned Tabs) -->
+            <Border Grid.Row="0"
+                    Background="#090D14"
+                    BorderBrush="#1C2433"
+                    BorderThickness="0,0,0,1"
+                    IsVisible="{Binding HasInspectorTabs}">
+              <Grid ColumnDefinitions="*,Auto">
+                <ScrollViewer Grid.Column="0"
+                              HorizontalScrollBarVisibility="Auto"
+                              VerticalScrollBarVisibility="Disabled">
+                  <ItemsControl ItemsSource="{Binding InspectorTabs}">
+                    <ItemsControl.ItemsPanel>
+                      <ItemsPanelTemplate>
+                        <StackPanel Orientation="Horizontal" Spacing="0" />
+                      </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate DataType="models:InspectorTabItem">
+                        <Border Background="{Binding TabBackground}"
+                                BorderBrush="#1C2433"
+                                BorderThickness="0,0,1,0"
+                                MinWidth="112"
+                                MaxWidth="220"
+                                Height="32"
+                                Cursor="Hand"
+                                ToolTip.Tip="{Binding FullPath}"
+                                PointerPressed="OnInspectorTabPointerPressed"
+                                DoubleTapped="OnInspectorTabDoubleTapped">
+                          <Border.ContextMenu>
+                            <ContextMenu>
+                              <MenuItem Header="{Binding PinMenuHeader}"
+                                        Command="{Binding $parent[Window].DataContext.TogglePinInspectorTabCommand}"
+                                        CommandParameter="{Binding}" />
+                              <Separator />
+                              <MenuItem Header="Close Tab"
+                                        IsEnabled="{Binding ShowCloseButton}"
+                                        Command="{Binding $parent[Window].DataContext.CloseInspectorTabCommand}"
+                                        CommandParameter="{Binding}" />
+                              <MenuItem Header="Close Other Tabs"
+                                        Command="{Binding $parent[Window].DataContext.CloseOtherInspectorTabsCommand}"
+                                        CommandParameter="{Binding}" />
+                              <MenuItem Header="Close Unpinned Tabs"
+                                        Command="{Binding $parent[Window].DataContext.CloseUnpinnedInspectorTabsCommand}" />
+                              <MenuItem Header="Close All Tabs"
+                                        Command="{Binding $parent[Window].DataContext.CloseAllInspectorTabsCommand}" />
+                              <Separator />
+                              <MenuItem Header="Go to Folder in Explorer" Click="OnInspectorTabGoToFolderClick" />
+                              <MenuItem Header="Copy Path" Click="OnInspectorTabCopyPathClick" />
+                            </ContextMenu>
+                          </Border.ContextMenu>
+                          <Grid RowDefinitions="2,*">
+                            <!-- Top Active / Pinned Accent Bar -->
+                            <Border Grid.Row="0" Background="{Binding TopAccentColor}" />
+                            <!-- Tab Content -->
+                            <Grid Grid.Row="1" ColumnDefinitions="Auto,*,Auto,Auto" Margin="9,0,5,0">
+                              <Viewbox Grid.Column="0" Width="12" Height="12" Margin="0,0,6,0" VerticalAlignment="Center">
+                                <Canvas Width="24" Height="24">
+                                  <Path Data="{Binding IconGeometry}"
+                                        Stroke="{Binding IconColor}"
+                                        StrokeThickness="2"
+                                        StrokeJoin="Round"
+                                        StrokeLineCap="Round" />
+                                </Canvas>
+                              </Viewbox>
+                              <TextBlock Grid.Column="1"
+                                         Text="{Binding Title}"
+                                         FontSize="11.5"
+                                         FontStyle="{Binding TitleFontStyle}"
+                                         Foreground="{Binding TitleForeground}"
+                                         VerticalAlignment="Center"
+                                         TextTrimming="CharacterEllipsis"
+                                         Margin="0,0,6,0" />
+                              <!-- Pin / Unpin Button -->
+                              <Button Grid.Column="2"
+                                      Classes="ghost"
+                                      Command="{Binding $parent[Window].DataContext.TogglePinInspectorTabCommand}"
+                                      CommandParameter="{Binding}"
+                                      Padding="3"
+                                      MinWidth="20"
+                                      MinHeight="20"
+                                      VerticalAlignment="Center"
+                                      ToolTip.Tip="{Binding PinMenuHeader}">
+                                <Viewbox Width="11" Height="11">
+                                  <Canvas Width="24" Height="24">
+                                    <Path Data="M12 17v5M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"
+                                          Stroke="{Binding PinStrokeColor}"
+                                          StrokeThickness="2"
+                                          StrokeJoin="Round"
+                                          StrokeLineCap="Round" />
+                                  </Canvas>
+                                </Viewbox>
+                              </Button>
+                              <!-- Close Button (hidden while pinned) -->
+                              <Button Grid.Column="3"
+                                      Classes="ghost"
+                                      Content="×"
+                                      Command="{Binding $parent[Window].DataContext.CloseInspectorTabCommand}"
+                                      CommandParameter="{Binding}"
+                                      IsVisible="{Binding ShowCloseButton}"
+                                      Padding="4,0"
+                                      MinWidth="18"
+                                      MinHeight="18"
+                                      FontSize="13"
+                                      Foreground="#64748B"
+                                      VerticalAlignment="Center"
+                                      ToolTip.Tip="Close Tab (Middle-click)" />
+                            </Grid>
+                          </Grid>
+                        </Border>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </ScrollViewer>
+
+                <!-- Quick Tab Actions on the right -->
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="2" Margin="4,0,6,0" VerticalAlignment="Center">
+                  <Button Classes="ghost"
+                          Command="{Binding CloseUnpinnedInspectorTabsCommand}"
+                          IsVisible="{Binding HasPinnedTabs}"
+                          Padding="6,3"
+                          FontSize="10.5"
+                          Foreground="#64748B"
+                          Content="Clear Unpinned"
+                          ToolTip.Tip="Close all unpinned tabs (keep pinned tabs)" />
+                </StackPanel>
+              </Grid>
+            </Border>
+
+            <!-- Row 1: Rich Asset Hero Header (2-tier IDE bar: Title + Actions on top, Breadcrumb + Metadata chips below) -->
+            <Border Grid.Row="1" Background="#0E131B" BorderBrush="#1C2433" BorderThickness="0,0,0,1">
               <Grid RowDefinitions="Auto,Auto">
                 <!-- Row 0: Icon + Title + Export Badges + Segmented Copy Capsule + Close -->
                 <Grid Grid.Row="0" ColumnDefinitions="Auto,*,Auto" Margin="14,9,10,8">
@@ -709,7 +840,7 @@
             </Border>
 
             <!-- Contextual Inspector Tabs -->
-            <TabControl Grid.Row="1" SelectedIndex="{Binding SelectedInspectorTab}">
+            <TabControl Grid.Row="2" SelectedIndex="{Binding SelectedInspectorTab}">
 
               <!-- TAB 1: JSON -->
               <TabItem Header="{}{ } JSON">
