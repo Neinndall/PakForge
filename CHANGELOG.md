@@ -2,8 +2,8 @@
 
 PakForge | v1.1.1.0
 
-PATCH UPDATE
-This update introduces a full Audio Studio for Unreal Engine 4/5 and Wwise audio banks, Static Mapping Generation (.usmap) directly from Win64 Shipping executables, a Dead by Daylight Procedural Map Generator with Seed/Regenerate/Randomize controls, pinned Favorites, in-file Content Search, native standalone image preview, configurable Export Settings, adaptive right-click Smart Export menus, and major 3D viewport performance optimizations.
+MAJOR UPDATE
+This major update expands PakForge into an all-in-one Unreal Engine 4 & 5 datamining suite with a full Audio Studio and Wwise SoundBank player (with embedded vgmstream), offline Static Mapping Generation (.usmap) directly from Win64 Shipping executables, a Dead by Daylight Procedural Map Generator with Seed controls and authentic realm lighting, an IDE-style Multi-Tab Inspector with Preview and Pinned tabs, a dynamically filtered Search Tree with multi-term/exclusion and in-file Content Search, per-profile Pinned Favorites, standalone image & SVG preview, configurable Export Settings, adaptive Smart Export menus, and major 3D viewport GPU performance optimizations.
 
 New Features
   - Multi-Tab Inspector with Pinned Tabs / Added an IDE-style tab bar at the top of the Inspector supporting transient preview tabs (italic, single-click reuse), kept tabs (double-click or right-click Open in New Tab), left-aligned Pinned tabs with gold accent and close protection, instant cached tab switching with per-tab sub-view memory, middle-click close, and a full tab context menu (Pin/Unpin, Close Others, Close Unpinned, Close All, Go to Folder, Copy Path).
