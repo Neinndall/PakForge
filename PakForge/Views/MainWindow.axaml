@@ -524,9 +524,9 @@
                   <DataTemplate DataType="models:VirtualFileItem">
                     <TextBlock Text="{Binding SizeFormatted}"
                                Foreground="#94A3B8"
-                               HorizontalAlignment="Right"
+                               HorizontalAlignment="Left"
                                VerticalAlignment="Center"
-                               Margin="8,0,12,0" />
+                               Margin="10,0,10,0" />
                   </DataTemplate>
                 </DataGridTemplateColumn.CellTemplate>
               </DataGridTemplateColumn>

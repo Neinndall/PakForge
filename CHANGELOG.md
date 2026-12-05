@@ -6,7 +6,7 @@ HOTFIX UPDATE
 This maintenance update polishes Asset List column sizing and sorting along with targeted UI and stability fixes.
 
 Improvements
-  - Asset List Columns / Switched TYPE and SIZE columns to auto-fit their content with right-aligned size values and true numeric byte sorting when clicking the SIZE header.
+  - Asset List Columns / Switched TYPE and SIZE columns to auto-fit their content cleanly beneath their headers with true numeric byte sorting when clicking the SIZE header.
 
 >>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>
 
