@@ -2,7 +2,7 @@ using Avalonia.Media;
 using CommunityToolkit.Mvvm.ComponentModel;
 using PakForge.Services;
 
-namespace PakForge.Models;
+namespace PakForge.Views.Models;
 
 public sealed partial class InspectorTabItem : ObservableObject
 {

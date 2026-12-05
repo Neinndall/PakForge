@@ -4,7 +4,7 @@ using System.Globalization;
 using Avalonia.Media;
 using CommunityToolkit.Mvvm.ComponentModel;
 
-namespace PakForge.Models;
+namespace PakForge.Views.Models;
 
 public sealed partial class VirtualFileItem : ObservableObject
 {

@@ -1,6 +1,6 @@
 using Avalonia.Controls;
 using Avalonia.Interactivity;
-using PakForge.Models;
+using PakForge.Views.Models;
 
 namespace PakForge.Views;
 

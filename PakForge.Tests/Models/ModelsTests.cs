@@ -1,5 +1,5 @@
 using System.Linq;
-using PakForge.Models;
+using PakForge.Views.Models;
 using PakForge.Services;
 using Xunit;
 

@@ -13,7 +13,7 @@ using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using CUE4Parse_Conversion.Options;
-using PakForge.Models;
+using PakForge.Views.Models;
 using PakForge.Services;
 
 namespace PakForge.Views.ViewModels;

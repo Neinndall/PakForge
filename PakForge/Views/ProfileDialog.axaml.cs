@@ -2,7 +2,7 @@ using System.Linq;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
-using PakForge.Models;
+using PakForge.Views.Models;
 using PakForge.Views.ViewModels;
 
 namespace PakForge.Views;

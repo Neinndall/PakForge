@@ -1,6 +1,6 @@
 using System.Numerics;
 using PakForge.Controls;
-using PakForge.Models;
+using PakForge.Views.Models;
 using Xunit;
 
 namespace PakForge.Tests.Models;

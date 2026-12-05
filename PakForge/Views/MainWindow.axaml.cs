@@ -10,7 +10,7 @@ using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using AvaloniaEdit.Search;
-using PakForge.Models;
+using PakForge.Views.Models;
 using PakForge.Services;
 using PakForge.Views.ViewModels;
 

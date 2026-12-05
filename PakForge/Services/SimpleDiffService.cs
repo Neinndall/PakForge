@@ -4,7 +4,7 @@ using System.Text;
 using DiffPlex;
 using DiffPlex.DiffBuilder;
 using DiffPlex.DiffBuilder.Model;
-using PakForge.Models;
+using PakForge.Views.Models;
 
 namespace PakForge.Services;
 

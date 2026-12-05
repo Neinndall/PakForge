@@ -2,7 +2,7 @@ using System;
 using Avalonia;
 using Avalonia.Media;
 
-namespace PakForge.Models;
+namespace PakForge.Views.Models;
 
 public static class IconCatalog
 {

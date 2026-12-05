@@ -1,6 +1,6 @@
 using System.Collections.Generic;
 
-namespace PakForge.Models;
+namespace PakForge.Views.Models;
 
 public enum ActivityLogLevel
 {

@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 using CommunityToolkit.Mvvm.ComponentModel;
 
-namespace PakForge.Models;
+namespace PakForge.Views.Models;
 
 public sealed partial class AudioTrackEntry : ObservableObject
 {
