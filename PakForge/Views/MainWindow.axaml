@@ -510,16 +510,26 @@
                   </DataTemplate>
                 </DataGridTemplateColumn.CellTemplate>
               </DataGridTemplateColumn>
-              <DataGridTemplateColumn Header="TYPE" Width="74" SortMemberPath="Extension">
+              <DataGridTemplateColumn Header="TYPE" Width="Auto" MinWidth="68" SortMemberPath="Extension">
                 <DataGridTemplateColumn.CellTemplate>
                   <DataTemplate DataType="models:VirtualFileItem">
-                    <Border Background="{Binding BadgeBackground}" CornerRadius="3" Padding="5,1" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="4,0">
+                    <Border Background="{Binding BadgeBackground}" CornerRadius="3" Padding="6,1" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="6,0,8,0">
                       <TextBlock Text="{Binding KindBadge}" FontSize="9.5" FontWeight="Bold" Foreground="{Binding IconColor}" />
                     </Border>
                   </DataTemplate>
                 </DataGridTemplateColumn.CellTemplate>
               </DataGridTemplateColumn>
-              <DataGridTextColumn Header="SIZE" Binding="{Binding SizeFormatted}" Width="72" />
+              <DataGridTemplateColumn Header="SIZE" Width="Auto" MinWidth="74" SortMemberPath="Size">
+                <DataGridTemplateColumn.CellTemplate>
+                  <DataTemplate DataType="models:VirtualFileItem">
+                    <TextBlock Text="{Binding SizeFormatted}"
+                               Foreground="#94A3B8"
+                               HorizontalAlignment="Right"
+                               VerticalAlignment="Center"
+                               Margin="8,0,12,0" />
+                  </DataTemplate>
+                </DataGridTemplateColumn.CellTemplate>
+              </DataGridTemplateColumn>
             </DataGrid.Columns>
           </DataGrid>
         </Grid>
