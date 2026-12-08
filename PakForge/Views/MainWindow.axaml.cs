@@ -1123,7 +1123,14 @@ public partial class MainWindow : Window
             return;
         }
 
-        // Prompt immediately for an older .pfsnap snapshot (just like a patch-delta loader)
+        // If this profile is already mounted and a comparison is active, switch the filter immediately
+        if (Vm.IsSelectedProfileMounted && Vm.HasActiveComparison)
+        {
+            Vm.SelectedDeltaMode = mode;
+            return;
+        }
+
+        // Prompt for an older .pfsnap snapshot (just like a patch-delta loader)
         var suggestedStart = await StorageProvider.TryGetFolderFromPathAsync(Vm.SnapshotsDirectory);
         var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
         {
@@ -1139,6 +1146,13 @@ public partial class MainWindow : Window
 
         var path = files.FirstOrDefault()?.TryGetLocalPath();
         if (string.IsNullOrEmpty(path)) return;
+
+        // Reuse the already-mounted profile instead of remounting all archives from scratch
+        if (Vm.IsSelectedProfileMounted)
+        {
+            Vm.LoadSnapshotAndCompare(path, mode);
+            return;
+        }
 
         await Vm.LoadSelectedProfileWithSnapshotAsync(path, mode);
     }

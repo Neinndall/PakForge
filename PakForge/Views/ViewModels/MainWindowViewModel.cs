@@ -593,6 +593,12 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
     private void SaveProfiles() => _profileStore.SaveProfiles(Profiles);
 
+    private string? _mountedProfileId;
+    public bool IsSelectedProfileMounted =>
+        _workspace.IsLoaded &&
+        SelectedProfile != null &&
+        string.Equals(_mountedProfileId, SelectedProfile.Id, StringComparison.OrdinalIgnoreCase);
+
     [RelayCommand]
     public Task LoadSelectedProfileAsync() => LoadSelectedProfileWithSnapshotAsync(null, "All");
 
@@ -615,6 +621,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         try
         {
             var summary = await _workspace.LoadProfileAsync(SelectedProfile, ct);
+            _mountedProfileId = SelectedProfile.Id;
             _allFiles = summary.Files;
             _fullRootFolder = summary.RootFolder;
             _searchDebounceCts?.Cancel();
@@ -841,6 +848,9 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
     partial void OnSelectedDeltaModeChanged(string value)
     {
+        if (!string.IsNullOrEmpty(value) && !string.Equals(SelectedMountMode, value, StringComparison.Ordinal))
+            SelectedMountMode = value;
+
         if (_suppressFilterRefresh) return;
         if (IsSearchTreeActive())
         {
