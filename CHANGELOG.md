@@ -8,6 +8,9 @@ This maintenance update polishes Asset List column sizing and sorting along with
 Improvements
   - Asset List Columns / Switched TYPE and SIZE columns to auto-fit their content cleanly beneath their headers with true numeric byte sorting when clicking the SIZE header.
 
+Bug Fixes
+  - 3D Viewer & Inspector Close / Closing the Inspector panel or its last open tab now fully clears active multi-part 3D scenes, animations, scene lights, Append Mode, and media previews instead of keeping attached models alive when opening another asset.
+
 >>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>
 
 PakForge | v1.1.1.0

@@ -1844,14 +1844,32 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
     private void ClearInspectorViewportState()
     {
+        _inspectCts?.Cancel();
         if (IsInspectorExpanded)
             IsInspectorExpanded = false;
-        SuppressNextInspect = true;
-        SelectedFile = null;
+        if (SelectedFile != null)
+        {
+            SuppressNextInspect = true;
+            SelectedFile = null;
+            SuppressNextInspect = false;
+        }
         InspectedFilePath = null;
         HasSelectedAsset = false;
         HasProceduralMap = false;
         _activeProceduralMapPath = null;
+
+        SceneLights = null;
+        ShowScenePartsPanel = false;
+        IsMeshAppendMode = false;
+        ClearSceneAnimations();
+        ClearSceneInternal();
+
+        LoadAudioPreview(null);
+        HasTexture = false;
+        TextureBitmap = null;
+        HasTable = false;
+        _currentTableData = null;
+        TableDataUpdated?.Invoke(null);
     }
 
     private void TrimTabResultCache()
@@ -2710,7 +2728,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         CurrentMeshData = null;
         MeshLodLabels.Clear();
         HasMeshBones = false;
-        OnPropertyChanged(nameof(ScenePartsHeader));
+        RefreshSceneMetadata();
         SceneVersion++;
     }
 
