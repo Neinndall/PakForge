@@ -82,6 +82,8 @@ public sealed class DiffLineItem
     public int? RightLine { get; init; }
     public required DiffLineKind Kind { get; init; }
     public required string Text { get; init; }
+    public bool IsModifiedOrigin { get; init; }
+    public IReadOnlyList<DiffInlineSegment>? InlineSegments { get; init; }
     public bool IsHunkHeader => Kind == DiffLineKind.HunkHeader;
     public bool IsChange => Kind is DiffLineKind.Added or DiffLineKind.Removed or DiffLineKind.Modified;
 
@@ -143,11 +145,22 @@ public sealed class DiffLineItem
     };
 }
 
+public sealed class DiffInlineSegment
+{
+    public required string Text { get; init; }
+    public bool IsHighlighted { get; init; }
+    public string? HighlightBackground { get; init; }
+    public string? HighlightForeground { get; init; }
+}
+
 public sealed class SideBySideDiffRow
 {
     public bool IsHunkHeader { get; init; }
     public string HunkHeaderText { get; init; } = string.Empty;
     public bool IsChange { get; init; }
+    public bool IsAdded { get; init; }
+    public bool IsRemoved { get; init; }
+    public bool IsModified { get; init; }
 
     public string LeftNumber { get; init; } = string.Empty;
     public string LeftPrefix { get; init; } = string.Empty;
@@ -155,6 +168,7 @@ public sealed class SideBySideDiffRow
     public string LeftAccent { get; init; } = "Transparent";
     public string LeftGutterBackground { get; init; } = "#0B1018";
     public string LeftText { get; init; } = string.Empty;
+    public IReadOnlyList<DiffInlineSegment>? LeftSegments { get; init; }
     public string LeftBackground { get; init; } = "Transparent";
     public string LeftForeground { get; init; } = "#CBD5E1";
 
@@ -164,6 +178,7 @@ public sealed class SideBySideDiffRow
     public string RightAccent { get; init; } = "Transparent";
     public string RightGutterBackground { get; init; } = "#0B1018";
     public string RightText { get; init; } = string.Empty;
+    public IReadOnlyList<DiffInlineSegment>? RightSegments { get; init; }
     public string RightBackground { get; init; } = "Transparent";
     public string RightForeground { get; init; } = "#CBD5E1";
 }

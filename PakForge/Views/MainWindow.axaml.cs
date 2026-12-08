@@ -1152,6 +1152,42 @@ public partial class MainWindow : Window
             await Vm.CompareWithProfileAsync(oldProfile);
     }
 
+    private bool _isDraggingSplitDiffDivider;
+
+    private void OnSplitDiffDividerPointerPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (Vm == null || !e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
+        _isDraggingSplitDiffDivider = true;
+        e.Pointer.Capture(sender as IInputElement);
+        e.Handled = true;
+    }
+
+    private void OnSplitDiffDividerPointerMoved(object? sender, PointerEventArgs e)
+    {
+        if (!_isDraggingSplitDiffDivider || Vm == null || SplitDiffContainer == null) return;
+        double totalWidth = SplitDiffContainer.Bounds.Width;
+        if (totalWidth > 100)
+        {
+            double x = e.GetPosition(SplitDiffContainer).X;
+            Vm.SetDiffSplitRatio(x / totalWidth);
+        }
+        e.Handled = true;
+    }
+
+    private void OnSplitDiffDividerPointerReleased(object? sender, PointerReleasedEventArgs e)
+    {
+        if (!_isDraggingSplitDiffDivider) return;
+        _isDraggingSplitDiffDivider = false;
+        e.Pointer.Capture(null);
+        e.Handled = true;
+    }
+
+    private void OnSplitDiffDividerDoubleTapped(object? sender, TappedEventArgs e)
+    {
+        Vm?.ResetDiffSplitCommand.Execute(null);
+        e.Handled = true;
+    }
+
     private void OnTextureCanvasPointerWheelChanged(object? sender, Avalonia.Input.PointerWheelEventArgs e)
     {
         if (Vm == null || !Vm.HasTexture) return;

@@ -35,21 +35,29 @@ public sealed class SimpleDiffService
             var newLine = i < model.NewText.Lines.Count ? model.NewText.Lines[i] : new DiffPiece();
 
             bool isModifiedPair = oldLine.Type == ChangeType.Modified && newLine.Type == ChangeType.Modified;
+            bool rowIsAdded = !isModifiedPair && newLine.Type is ChangeType.Inserted or ChangeType.Modified;
+            bool rowIsRemoved = !isModifiedPair && oldLine.Type is ChangeType.Deleted or ChangeType.Modified;
+
             if (isModifiedPair)
             {
                 modified++;
             }
             else
             {
-                if (oldLine.Type is ChangeType.Deleted or ChangeType.Modified) pureRemoved++;
-                if (newLine.Type is ChangeType.Inserted or ChangeType.Modified) pureAdded++;
+                if (rowIsRemoved) pureRemoved++;
+                if (rowIsAdded) pureAdded++;
             }
 
             bool rowIsChange = oldLine.Type != ChangeType.Unchanged || newLine.Type != ChangeType.Unchanged;
+            var leftSegments = isModifiedPair ? BuildInlineSegments(oldLine, isNewSide: false) : null;
+            var rightSegments = isModifiedPair ? BuildInlineSegments(newLine, isNewSide: true) : null;
 
             fullSide.Add(new SideBySideDiffRow
             {
                 IsChange = rowIsChange,
+                IsAdded = rowIsAdded,
+                IsRemoved = rowIsRemoved,
+                IsModified = isModifiedPair,
                 LeftNumber = oldLine.Position?.ToString() ?? string.Empty,
                 LeftPrefix = oldLine.Type switch
                 {
@@ -77,6 +85,7 @@ public sealed class SimpleDiffService
                     _ => "#0B1018"
                 },
                 LeftText = oldLine.Text ?? string.Empty,
+                LeftSegments = leftSegments,
                 LeftBackground = oldLine.Type switch
                 {
                     ChangeType.Deleted => "#3B151D",
@@ -119,6 +128,7 @@ public sealed class SimpleDiffService
                     _ => "#0B1018"
                 },
                 RightText = newLine.Text ?? string.Empty,
+                RightSegments = rightSegments,
                 RightBackground = newLine.Type switch
                 {
                     ChangeType.Inserted => "#0F2F23",
@@ -155,6 +165,8 @@ public sealed class SimpleDiffService
                         LeftLine = oldLine.Position,
                         RightLine = null,
                         Kind = DiffLineKind.Removed,
+                        IsModifiedOrigin = isModifiedPair,
+                        InlineSegments = leftSegments,
                         Text = oldLine.Text ?? string.Empty
                     });
                 }
@@ -166,6 +178,8 @@ public sealed class SimpleDiffService
                         LeftLine = null,
                         RightLine = newLine.Position,
                         Kind = DiffLineKind.Added,
+                        IsModifiedOrigin = isModifiedPair,
+                        InlineSegments = rightSegments,
                         Text = newLine.Text ?? string.Empty
                     });
                 }
@@ -190,7 +204,49 @@ public sealed class SimpleDiffService
         };
     }
 
-    private static (List<SideBySideDiffRow> Rows, int HunkCount) BuildFoldedSideBySide(List<SideBySideDiffRow> full, int contextLines)
+    private static List<DiffInlineSegment>? BuildInlineSegments(DiffPiece line, bool isNewSide)
+    {
+        if (line.SubPieces is not { Count: > 0 })
+            return null;
+
+        var segments = new List<DiffInlineSegment>(line.SubPieces.Count);
+        bool anyHighlighted = false;
+
+        foreach (var sub in line.SubPieces)
+        {
+            if (sub.Type == ChangeType.Imaginary || string.IsNullOrEmpty(sub.Text))
+                continue;
+
+            bool highlight = sub.Type is ChangeType.Deleted or ChangeType.Inserted or ChangeType.Modified;
+            if (highlight) anyHighlighted = true;
+
+            if (segments.Count > 0 && segments[^1].IsHighlighted == highlight)
+            {
+                var prev = segments[^1];
+                segments[^1] = new DiffInlineSegment
+                {
+                    Text = prev.Text + sub.Text,
+                    IsHighlighted = prev.IsHighlighted,
+                    HighlightBackground = prev.HighlightBackground,
+                    HighlightForeground = prev.HighlightForeground
+                };
+            }
+            else
+            {
+                segments.Add(new DiffInlineSegment
+                {
+                    Text = sub.Text,
+                    IsHighlighted = highlight,
+                    HighlightBackground = highlight ? (isNewSide ? "#166534" : "#7F1D1D") : null,
+                    HighlightForeground = highlight ? (isNewSide ? "#ECFDF5" : "#FEF2F2") : null
+                });
+            }
+        }
+
+        return anyHighlighted && segments.Count > 0 ? segments : null;
+    }
+
+    public static (List<SideBySideDiffRow> Rows, int HunkCount) BuildFoldedSideBySide(List<SideBySideDiffRow> full, int contextLines)
     {
         var ranges = ComputeHunkRanges(full.Count, i => full[i].IsChange, contextLines);
         if (ranges.Count == 0)
@@ -233,7 +289,7 @@ public sealed class SimpleDiffService
         return (folded, ranges.Count);
     }
 
-    private static List<DiffLineItem> BuildFoldedUnified(List<DiffLineItem> full, int contextLines)
+    public static List<DiffLineItem> BuildFoldedUnified(List<DiffLineItem> full, int contextLines)
     {
         var ranges = ComputeHunkRanges(full.Count, i => full[i].IsChange, contextLines);
         if (ranges.Count == 0)

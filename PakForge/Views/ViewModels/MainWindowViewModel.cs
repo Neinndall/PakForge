@@ -376,12 +376,18 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     [ObservableProperty] private string _diffPixelChangeText = string.Empty;
     [ObservableProperty] private bool _isDiffUnifiedView;
     [ObservableProperty] private bool _showDiffChangesOnly = true;
+    [ObservableProperty] private bool _diffWordWrap = true;
+    [ObservableProperty] private double _diffFontSize = 11.5;
+    [ObservableProperty] private double _diffSplitRatio = 0.5;
+    [ObservableProperty] private string _selectedDiffContextOption = "Context: 3 lines";
+    [ObservableProperty] private string _diffChangeTypeFilter = string.Empty;
     [ObservableProperty] private string _diffSearchQuery = string.Empty;
     [ObservableProperty] private int _diffAddedCount;
     [ObservableProperty] private int _diffRemovedCount;
     [ObservableProperty] private int _diffModifiedCount;
     [ObservableProperty] private int _diffTotalLinesCount;
     [ObservableProperty] private int _currentDiffHunkIndex;
+    public IReadOnlyList<string> DiffContextOptions { get; } = ["Changes Only", "Context: 3 lines", "Context: 5 lines", "Context: 10 lines", "Full File"];
     public ObservableCollection<SideBySideDiffRow> SideBySideDiffRows { get; } = [];
     public ObservableCollection<DiffLineItem> UnifiedDiffRows { get; } = [];
 
@@ -390,7 +396,17 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     public bool HasDiffChanges => DiffAddedCount > 0 || DiffRemovedCount > 0 || DiffModifiedCount > 0;
     public bool IsDiffIdentical => HasSideBySideTextDiff && !HasDiffChanges;
     public bool HasDiffModified => DiffModifiedCount > 0;
+    public bool HasDiffSearchQuery => !string.IsNullOrEmpty(DiffSearchQuery);
     public bool CanNavigateDiffHunks => _diffChangeAnchorIndices.Count > 0;
+    public Avalonia.Media.TextWrapping DiffTextWrapping => DiffWordWrap ? Avalonia.Media.TextWrapping.Wrap : Avalonia.Media.TextWrapping.NoWrap;
+    public Avalonia.Controls.Primitives.ScrollBarVisibility DiffHorizontalScrollBarVisibility =>
+        DiffWordWrap ? Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled : Avalonia.Controls.Primitives.ScrollBarVisibility.Auto;
+    public Avalonia.Controls.GridLength DiffOldColumnWidth => new(Math.Clamp(DiffSplitRatio, 0.15, 0.85), Avalonia.Controls.GridUnitType.Star);
+    public Avalonia.Controls.GridLength DiffNewColumnWidth => new(1.0 - Math.Clamp(DiffSplitRatio, 0.15, 0.85), Avalonia.Controls.GridUnitType.Star);
+    public bool IsDiffSplitCustom => IsSplitDiffVisible && Math.Abs(DiffSplitRatio - 0.5) > 0.01;
+    public string DiffAddedPillBorder => DiffChangeTypeFilter == "Added" ? "#34D399" : "#065F46";
+    public string DiffRemovedPillBorder => DiffChangeTypeFilter == "Removed" ? "#F87171" : "#7F1D1D";
+    public string DiffModifiedPillBorder => DiffChangeTypeFilter == "Modified" ? "#FBBF24" : "#92400E";
     public string DiffAddedLabel => $"+{DiffAddedCount:N0} added";
     public string DiffRemovedLabel => $"-{DiffRemovedCount:N0} removed";
     public string DiffModifiedLabel => $"~{DiffModifiedCount:N0} modified";
@@ -406,12 +422,14 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(IsSplitDiffVisible));
         OnPropertyChanged(nameof(IsUnifiedDiffVisible));
         OnPropertyChanged(nameof(IsDiffIdentical));
+        OnPropertyChanged(nameof(IsDiffSplitCustom));
     }
 
     partial void OnIsDiffUnifiedViewChanged(bool value)
     {
         OnPropertyChanged(nameof(IsSplitDiffVisible));
         OnPropertyChanged(nameof(IsUnifiedDiffVisible));
+        OnPropertyChanged(nameof(IsDiffSplitCustom));
         OnPropertyChanged(nameof(SplitModeBackground));
         OnPropertyChanged(nameof(UnifiedModeBackground));
         OnPropertyChanged(nameof(SplitModeForeground));
@@ -419,8 +437,40 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         RebuildVisibleDiffRows();
     }
 
+    partial void OnDiffWordWrapChanged(bool value)
+    {
+        OnPropertyChanged(nameof(DiffTextWrapping));
+        OnPropertyChanged(nameof(DiffHorizontalScrollBarVisibility));
+    }
+
+    partial void OnDiffSplitRatioChanged(double value)
+    {
+        OnPropertyChanged(nameof(DiffOldColumnWidth));
+        OnPropertyChanged(nameof(DiffNewColumnWidth));
+        OnPropertyChanged(nameof(IsDiffSplitCustom));
+    }
+
+    partial void OnSelectedDiffContextOptionChanged(string value)
+    {
+        ShowDiffChangesOnly = !string.Equals(value, "Full File", StringComparison.OrdinalIgnoreCase);
+        RebuildVisibleDiffRows();
+    }
+
+    partial void OnDiffChangeTypeFilterChanged(string value)
+    {
+        OnPropertyChanged(nameof(DiffAddedPillBorder));
+        OnPropertyChanged(nameof(DiffRemovedPillBorder));
+        OnPropertyChanged(nameof(DiffModifiedPillBorder));
+        RebuildVisibleDiffRows();
+    }
+
     partial void OnShowDiffChangesOnlyChanged(bool value) => RebuildVisibleDiffRows();
-    partial void OnDiffSearchQueryChanged(string value) => RebuildVisibleDiffRows();
+
+    partial void OnDiffSearchQueryChanged(string value)
+    {
+        OnPropertyChanged(nameof(HasDiffSearchQuery));
+        RebuildVisibleDiffRows();
+    }
 
     // Export
     public IReadOnlyList<string> ExportModes { get; } = ["JSON", "Raw", "PNG"];
@@ -3278,6 +3328,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
     private void ApplyComputedDiff(ComputedDiffResult computed)
     {
+        _currentDiffResult = null;
+        DiffChangeTypeFilter = string.Empty;
         _currentDiffResult = computed;
         DiffAddedCount = _currentDiffResult.Added;
         DiffRemovedCount = _currentDiffResult.Removed;
@@ -3307,15 +3359,31 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
         string query = DiffSearchQuery?.Trim() ?? string.Empty;
         bool hasQuery = !string.IsNullOrEmpty(query);
-        bool useFolded = ShowDiffChangesOnly && HasDiffChanges && !hasQuery;
+        bool hasTypeFilter = !string.IsNullOrEmpty(DiffChangeTypeFilter);
+        int contextLines = SelectedDiffContextOption switch
+        {
+            "Changes Only" => 0,
+            "Context: 5 lines" => 5,
+            "Context: 10 lines" => 10,
+            "Full File" => -1,
+            _ => 3
+        };
+        bool useFolded = ShowDiffChangesOnly && contextLines >= 0 && HasDiffChanges && !hasQuery && !hasTypeFilter;
 
         if (IsDiffUnifiedView)
         {
-            var source = useFolded ? _currentDiffResult.FoldedUnifiedRows : _currentDiffResult.FullUnifiedRows;
+            var source = useFolded
+                ? (contextLines == 3
+                    ? _currentDiffResult.FoldedUnifiedRows
+                    : SimpleDiffService.BuildFoldedUnified(_currentDiffResult.FullUnifiedRows, contextLines))
+                : _currentDiffResult.FullUnifiedRows;
+
             bool prevWasChange = false;
             for (int i = 0; i < source.Count; i++)
             {
                 var row = source[i];
+                if (hasTypeFilter && !MatchesUnifiedTypeFilter(row, DiffChangeTypeFilter))
+                    continue;
                 if (hasQuery && !row.IsHunkHeader && !row.Text.Contains(query, StringComparison.OrdinalIgnoreCase))
                     continue;
 
@@ -3329,11 +3397,18 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         }
         else
         {
-            var source = useFolded ? _currentDiffResult.FoldedSideBySideRows : _currentDiffResult.FullSideBySideRows;
+            var source = useFolded
+                ? (contextLines == 3
+                    ? _currentDiffResult.FoldedSideBySideRows
+                    : SimpleDiffService.BuildFoldedSideBySide(_currentDiffResult.FullSideBySideRows, contextLines).Rows)
+                : _currentDiffResult.FullSideBySideRows;
+
             bool prevWasChange = false;
             for (int i = 0; i < source.Count; i++)
             {
                 var row = source[i];
+                if (hasTypeFilter && !MatchesSideBySideTypeFilter(row, DiffChangeTypeFilter))
+                    continue;
                 if (hasQuery && !row.IsHunkHeader &&
                     !row.LeftText.Contains(query, StringComparison.OrdinalIgnoreCase) &&
                     !row.RightText.Contains(query, StringComparison.OrdinalIgnoreCase))
@@ -3367,10 +3442,63 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(CanNavigateDiffHunks));
     }
 
+    private static bool MatchesSideBySideTypeFilter(SideBySideDiffRow row, string filter) => filter switch
+    {
+        "Added" => row.IsAdded,
+        "Removed" => row.IsRemoved,
+        "Modified" => row.IsModified,
+        _ => true
+    };
+
+    private static bool MatchesUnifiedTypeFilter(DiffLineItem row, string filter) => filter switch
+    {
+        "Added" => row.Kind == DiffLineKind.Added && !row.IsModifiedOrigin,
+        "Removed" => row.Kind == DiffLineKind.Removed && !row.IsModifiedOrigin,
+        "Modified" => row.IsModifiedOrigin,
+        _ => true
+    };
+
     [RelayCommand]
     private void SetDiffViewMode(string mode)
     {
         IsDiffUnifiedView = mode.Equals("Unified", StringComparison.OrdinalIgnoreCase);
+    }
+
+    [RelayCommand]
+    private void ToggleDiffChangeFilter(string kind)
+    {
+        DiffChangeTypeFilter = string.Equals(DiffChangeTypeFilter, kind, StringComparison.OrdinalIgnoreCase)
+            ? string.Empty
+            : kind;
+    }
+
+    [RelayCommand]
+    private void ClearDiffSearch()
+    {
+        DiffSearchQuery = string.Empty;
+    }
+
+    [RelayCommand]
+    private void ZoomInDiffFont()
+    {
+        DiffFontSize = Math.Min(18.0, Math.Round(DiffFontSize + 1.0, 1));
+    }
+
+    [RelayCommand]
+    private void ZoomOutDiffFont()
+    {
+        DiffFontSize = Math.Max(9.5, Math.Round(DiffFontSize - 1.0, 1));
+    }
+
+    [RelayCommand]
+    private void ResetDiffSplit()
+    {
+        DiffSplitRatio = 0.5;
+    }
+
+    public void SetDiffSplitRatio(double ratio)
+    {
+        DiffSplitRatio = Math.Clamp(ratio, 0.15, 0.85);
     }
 
     [RelayCommand]

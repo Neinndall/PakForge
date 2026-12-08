@@ -7,6 +7,7 @@ This maintenance update polishes Asset List column sizing and sorting along with
 
 Improvements
   - Asset List Columns / Switched TYPE and SIZE columns to auto-fit their content cleanly beneath their headers with true numeric byte sorting when clicking the SIZE header.
+  - OLD vs NEW Diff Viewer / Streamlined the diff toolbar by removing redundant source/copy buttons, aligned Filter diff with a clear button, removed line ellipsis truncation in favor of Word Wrap and selectable text, and added a draggable OLD/NEW split divider (double-click or 50/50 reset), intra-line word-diff highlighting, configurable context folding (Changes Only, 3/5/10 lines, Full File), clickable Added/Removed/Modified filter pills, and text zoom (A-/A+).
 
 Bug Fixes
   - 3D Viewer & Inspector Close / Closing the Inspector panel or its last open tab now fully clears active multi-part 3D scenes, animations, scene lights, Append Mode, and media previews instead of keeping attached models alive when opening another asset.
