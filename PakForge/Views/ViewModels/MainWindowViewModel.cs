@@ -851,6 +851,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         if (!string.IsNullOrEmpty(value) && !string.Equals(SelectedMountMode, value, StringComparison.Ordinal))
             SelectedMountMode = value;
 
+        UpdatePatchDeltaSummaryText();
+
         if (_suppressFilterRefresh) return;
         if (IsSearchTreeActive())
         {
@@ -1579,10 +1581,10 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             ComparisonBannerBorder = "#6D28D9";
             ActiveComparisonLabel = $"{oldProfile.Name} ({oldProfile.EngineVersion})  →  {SelectedProfile?.Name}";
             DiffBaselineLabel = $"OLD Directory: {oldProfile.Name}";
-            PatchDeltaSummaryText = $"+{delta.NewCount:N0} New  •  ~{delta.ModifiedCount:N0} Modified  •  -{delta.RemovedCount:N0} Removed (Text + Images)";
             _suppressFilterRefresh = true;
             SelectedDeltaMode = "New + Mod";
             _suppressFilterRefresh = false;
+            UpdatePatchDeltaSummaryText();
             AddLog($"Directory Diff active: {ActiveComparisonLabel} | {PatchDeltaSummaryText}");
             RebuildExplorerTree();
             ApplyFilters();
@@ -1632,11 +1634,10 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             ComparisonBannerBorder = "#0369A1";
             ActiveComparisonLabel = snap.Label;
             DiffBaselineLabel = snap.Label;
-            var cachedNote = _activeSnapshotCachedCount > 0 ? $" • {_activeSnapshotCachedCount:N0} JSONs cached" : string.Empty;
-            PatchDeltaSummaryText = $"+{delta.NewCount:N0} New  •  ~{delta.ModifiedCount:N0} Modified  •  -{delta.RemovedCount:N0} Removed{cachedNote}";
             _suppressFilterRefresh = true;
             SelectedDeltaMode = targetDeltaMode;
             _suppressFilterRefresh = false;
+            UpdatePatchDeltaSummaryText();
             AddLog($"Applied snapshot '{snap.Label}' (mode: {targetDeltaMode}): {PatchDeltaSummaryText}");
             RebuildExplorerTree();
             ApplyFilters();
@@ -1645,6 +1646,36 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         {
             StatusText = $"Failed to load snapshot: {ex.Message}";
             AddLog($"[ERROR] Load snapshot: {ex.Message}");
+        }
+    }
+
+    private void UpdatePatchDeltaSummaryText()
+    {
+        if (!HasActiveComparison || _activeDelta == null)
+        {
+            PatchDeltaSummaryText = string.Empty;
+            return;
+        }
+
+        string counts = SelectedDeltaMode switch
+        {
+            "New" => $"+{_activeDelta.NewCount:N0} New",
+            "Modified" => $"~{_activeDelta.ModifiedCount:N0} Modified",
+            "Removed" => $"-{_activeDelta.RemovedCount:N0} Removed",
+            "New + Mod" => $"+{_activeDelta.NewCount:N0} New  •  ~{_activeDelta.ModifiedCount:N0} Modified",
+            _ => $"+{_activeDelta.NewCount:N0} New  •  ~{_activeDelta.ModifiedCount:N0} Modified  •  -{_activeDelta.RemovedCount:N0} Removed"
+        };
+
+        if (IsDirectoryComparison)
+        {
+            PatchDeltaSummaryText = $"{counts} (Text + Images)";
+        }
+        else
+        {
+            var cachedNote = _activeSnapshotCachedCount > 0 && SelectedDeltaMode != "Removed"
+                ? $"  •  {_activeSnapshotCachedCount:N0} JSONs cached"
+                : string.Empty;
+            PatchDeltaSummaryText = $"{counts}{cachedNote}";
         }
     }
 

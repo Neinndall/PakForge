@@ -18,7 +18,12 @@ public sealed partial class VirtualFileItem : ObservableObject
 
     [ObservableProperty] private bool _isFavorite;
 
-    public FileDeltaStatus DeltaStatus { get; set; } = FileDeltaStatus.None;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasDeltaBadge))]
+    [NotifyPropertyChangedFor(nameof(DeltaBadge))]
+    [NotifyPropertyChangedFor(nameof(DeltaForeground))]
+    [NotifyPropertyChangedFor(nameof(DeltaBackground))]
+    private FileDeltaStatus _deltaStatus = FileDeltaStatus.None;
     public long? PreviousSize { get; set; }
 
     public bool HasDeltaBadge => DeltaStatus != FileDeltaStatus.None;
