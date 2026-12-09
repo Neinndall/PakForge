@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Numerics;
 using CommunityToolkit.Mvvm.ComponentModel;
 
-namespace PakForge.Models;
+namespace PakForge.Views.Models;
 
 public enum MeshShadingMode
 {

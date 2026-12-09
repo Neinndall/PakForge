@@ -10,7 +10,7 @@ using Avalonia.OpenGL;
 using Avalonia.OpenGL.Controls;
 using Avalonia.Rendering;
 using Avalonia.Threading;
-using PakForge.Models;
+using PakForge.Views.Models;
 
 namespace PakForge.Controls;
 

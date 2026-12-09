@@ -48,7 +48,7 @@ using CUE4Parse_Conversion.Sounds;
 using CUE4Parse_Conversion.Textures;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
-using PakForge.Models;
+using PakForge.Views.Models;
 using SixLabors.ImageSharp;
 using SixLabors.ImageSharp.PixelFormats;
 using SkiaSharp;

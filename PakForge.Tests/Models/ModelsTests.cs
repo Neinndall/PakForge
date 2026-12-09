@@ -1,5 +1,5 @@
 using System.Linq;
-using PakForge.Models;
+using PakForge.Views.Models;
 using PakForge.Services;
 using Xunit;
 
@@ -462,5 +462,77 @@ public sealed class ModelsTests
         var map = WwiseEventResolver.MapBankMediaToEvents(ms.ToArray(), lookup);
         Assert.True(map.TryGetValue(21602706u, out var ev));
         Assert.Equal("AudioEvent_VO_Killer_Laugh", ev);
+    }
+
+    [Fact]
+    public void MainWindowViewModel_CloseInspectorAndLastTab_Clears3DSceneAndAppendMode()
+    {
+        using var vm = new PakForge.Views.ViewModels.MainWindowViewModel();
+        var mesh = new MeshPreviewData
+        {
+            Name = "SKM_K32_Body015",
+            AssetPath = "DeadByDaylight/Content/SKM_K32_Body015.uasset",
+            MeshKind = "SkeletalMesh",
+            Lods = [],
+            Materials = [],
+            BoundsMin = System.Numerics.Vector3.Zero,
+            BoundsMax = System.Numerics.Vector3.One,
+            BoundsCenter = new System.Numerics.Vector3(0.5f),
+            BoundsRadius = 1f
+        };
+
+        void PopulateScene()
+        {
+            var entry = new SceneMeshEntry { Mesh = mesh, IsVisible = true };
+            vm.SceneMeshes.Add(entry);
+            vm.FilteredSceneMeshes.Add(entry);
+            vm.SelectedSceneEntry = entry;
+            vm.CurrentMeshData = mesh;
+            vm.HasMesh = true;
+            vm.HasSelectedAsset = true;
+            vm.IsMeshAppendMode = true;
+            vm.ShowScenePartsPanel = true;
+        }
+
+        // 1) Closing via the Inspector header X button
+        PopulateScene();
+        vm.CloseInspectorCommand.Execute(null);
+
+        Assert.False(vm.HasSelectedAsset);
+        Assert.False(vm.HasMesh);
+        Assert.False(vm.IsMeshAppendMode);
+        Assert.False(vm.ShowScenePartsPanel);
+        Assert.Empty(vm.SceneMeshes);
+        Assert.Empty(vm.FilteredSceneMeshes);
+        Assert.Null(vm.SelectedSceneEntry);
+        Assert.Null(vm.CurrentMeshData);
+        Assert.False(vm.SuppressNextInspect);
+
+        // 2) Closing the last open tab via its X button
+        var file = new VirtualFileItem
+        {
+            Name = "MI_K32HairB015.uasset",
+            Path = "DeadByDaylight/Content/MI_K32HairB015.uasset",
+            DirectoryPath = "DeadByDaylight/Content",
+            Extension = ".uasset",
+            Size = 73800,
+            ArchiveName = "pakchunk3532-Windows.utoc",
+            IsEncrypted = false
+        };
+        vm.OpenFileInTab(file, asPreview: true);
+        PopulateScene();
+        var tab = Assert.Single(vm.InspectorTabs);
+
+        vm.CloseInspectorTabCommand.Execute(tab);
+
+        Assert.Empty(vm.InspectorTabs);
+        Assert.False(vm.HasSelectedAsset);
+        Assert.False(vm.HasMesh);
+        Assert.False(vm.IsMeshAppendMode);
+        Assert.False(vm.ShowScenePartsPanel);
+        Assert.Empty(vm.SceneMeshes);
+        Assert.Empty(vm.FilteredSceneMeshes);
+        Assert.Null(vm.SelectedSceneEntry);
+        Assert.Null(vm.CurrentMeshData);
     }
 }

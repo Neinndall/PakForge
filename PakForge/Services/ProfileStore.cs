@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Text.Json;
-using PakForge.Models;
+using PakForge.Views.Models;
 
 namespace PakForge.Services;
 

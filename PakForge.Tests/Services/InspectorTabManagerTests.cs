@@ -1,4 +1,4 @@
-using PakForge.Models;
+using PakForge.Views.Models;
 using PakForge.Services;
 
 namespace PakForge.Tests.Services;

@@ -10,7 +10,7 @@ using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using AvaloniaEdit.Search;
-using PakForge.Models;
+using PakForge.Views.Models;
 using PakForge.Services;
 using PakForge.Views.ViewModels;
 
@@ -1123,7 +1123,14 @@ public partial class MainWindow : Window
             return;
         }
 
-        // Prompt immediately for an older .pfsnap snapshot (just like a patch-delta loader)
+        // If this profile is already mounted and a comparison is active, switch the filter immediately
+        if (Vm.IsSelectedProfileMounted && Vm.HasActiveComparison)
+        {
+            Vm.SelectedDeltaMode = mode;
+            return;
+        }
+
+        // Prompt for an older .pfsnap snapshot (just like a patch-delta loader)
         var suggestedStart = await StorageProvider.TryGetFolderFromPathAsync(Vm.SnapshotsDirectory);
         var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
         {
@@ -1140,6 +1147,13 @@ public partial class MainWindow : Window
         var path = files.FirstOrDefault()?.TryGetLocalPath();
         if (string.IsNullOrEmpty(path)) return;
 
+        // Reuse the already-mounted profile instead of remounting all archives from scratch
+        if (Vm.IsSelectedProfileMounted)
+        {
+            Vm.LoadSnapshotAndCompare(path, mode);
+            return;
+        }
+
         await Vm.LoadSelectedProfileWithSnapshotAsync(path, mode);
     }
 
@@ -1150,6 +1164,42 @@ public partial class MainWindow : Window
         var oldProfile = await dlg.ShowDialog<GameProfile?>(this);
         if (oldProfile != null)
             await Vm.CompareWithProfileAsync(oldProfile);
+    }
+
+    private bool _isDraggingSplitDiffDivider;
+
+    private void OnSplitDiffDividerPointerPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (Vm == null || !e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
+        _isDraggingSplitDiffDivider = true;
+        e.Pointer.Capture(sender as IInputElement);
+        e.Handled = true;
+    }
+
+    private void OnSplitDiffDividerPointerMoved(object? sender, PointerEventArgs e)
+    {
+        if (!_isDraggingSplitDiffDivider || Vm == null || SplitDiffContainer == null) return;
+        double totalWidth = SplitDiffContainer.Bounds.Width;
+        if (totalWidth > 100)
+        {
+            double x = e.GetPosition(SplitDiffContainer).X;
+            Vm.SetDiffSplitRatio(x / totalWidth);
+        }
+        e.Handled = true;
+    }
+
+    private void OnSplitDiffDividerPointerReleased(object? sender, PointerReleasedEventArgs e)
+    {
+        if (!_isDraggingSplitDiffDivider) return;
+        _isDraggingSplitDiffDivider = false;
+        e.Pointer.Capture(null);
+        e.Handled = true;
+    }
+
+    private void OnSplitDiffDividerDoubleTapped(object? sender, TappedEventArgs e)
+    {
+        Vm?.ResetDiffSplitCommand.Execute(null);
+        e.Handled = true;
     }
 
     private void OnTextureCanvasPointerWheelChanged(object? sender, Avalonia.Input.PointerWheelEventArgs e)

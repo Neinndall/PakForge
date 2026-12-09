@@ -3,7 +3,7 @@ using System.Collections.ObjectModel;
 using System.Linq;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
-using PakForge.Models;
+using PakForge.Views.Models;
 using PakForge.Services;
 
 namespace PakForge.Views.ViewModels;

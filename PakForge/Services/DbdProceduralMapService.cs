@@ -22,7 +22,7 @@ using CUE4Parse.UE4.Objects.Core.Math;
 using CUE4Parse.UE4.Objects.Core.Misc;
 using CUE4Parse.UE4.Objects.Engine;
 using CUE4Parse.UE4.Objects.UObject;
-using PakForge.Models;
+using PakForge.Views.Models;
 
 namespace PakForge.Services;
 

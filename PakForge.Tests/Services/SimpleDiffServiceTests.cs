@@ -1,6 +1,6 @@
 using System.Collections.Generic;
 using System.Linq;
-using PakForge.Models;
+using PakForge.Views.Models;
 using PakForge.Services;
 using Xunit;
 
@@ -96,5 +96,24 @@ public sealed class SimpleDiffServiceTests
         Assert.Equal("DeadByDaylight", root.Children[0].Name);
         Assert.Equal(2, root.Children[0].FileCount);
         Assert.Equal(2, root.Children[0].Children.Count); // Config and Content only
+    }
+
+    [Fact]
+    public void ComputeDiff_ModifiedLine_ProducesInlineWordDiffSegmentsAndDynamicContextFolding()
+    {
+        const string oldText = "Header=1\n+ExcludeTest=(Map=\"\",Test=\"Perks.K00_OldPerk\")\nFooter=1";
+        const string newText = "Header=1\n+ExcludeTest=(Map=\"\",Test=\"Perks.K00_Insidious\")\nFooter=1";
+
+        var result = _diff.ComputeDiff(oldText, newText, contextLines: 3);
+        var modRow = Assert.Single(result.FullSideBySideRows, r => r.IsModified);
+
+        Assert.NotNull(modRow.LeftSegments);
+        Assert.NotNull(modRow.RightSegments);
+        Assert.Contains(modRow.LeftSegments!, s => s.IsHighlighted && s.Text.Contains("K00_OldPerk"));
+        Assert.Contains(modRow.RightSegments!, s => s.IsHighlighted && s.Text.Contains("K00_Insidious"));
+
+        var (zeroCtxRows, hunks) = SimpleDiffService.BuildFoldedSideBySide(result.FullSideBySideRows, contextLines: 0);
+        Assert.Equal(1, hunks);
+        Assert.Single(zeroCtxRows, r => !r.IsHunkHeader);
     }
 }

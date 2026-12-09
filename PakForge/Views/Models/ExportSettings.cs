@@ -1,7 +1,7 @@
 using System;
 using System.Collections.Generic;
 
-namespace PakForge.Models;
+namespace PakForge.Views.Models;
 
 public sealed class ExportSettings
 {

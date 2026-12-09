@@ -5,7 +5,7 @@ using System.IO.Compression;
 using System.Reflection;
 using NAudio.Wave;
 using NVorbis;
-using PakForge.Models;
+using PakForge.Views.Models;
 
 namespace PakForge.Services;
 
