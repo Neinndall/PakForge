@@ -18,7 +18,7 @@ public sealed class SimpleDiffService
         return (result.FullSideBySideRows, result.Added + result.Modified, result.Removed + result.Modified);
     }
 
-    public ComputedDiffResult ComputeDiff(string? leftText, string? rightText, int contextLines = 3)
+    public ComputedDiffResult ComputeDiff(string leftText, string rightText, int contextLines = 3)
     {
         var model = _sideBySideBuilder.BuildDiffModel(leftText ?? string.Empty, rightText ?? string.Empty, ignoreWhitespace: false);
         int count = model.OldText.Lines.Count;
@@ -204,7 +204,7 @@ public sealed class SimpleDiffService
         };
     }
 
-    private static List<DiffInlineSegment>? BuildInlineSegments(DiffPiece line, bool isNewSide)
+    private static List<DiffInlineSegment> BuildInlineSegments(DiffPiece line, bool isNewSide)
     {
         if (line.SubPieces is not { Count: > 0 })
             return null;

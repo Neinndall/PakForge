@@ -36,7 +36,7 @@ public static class IconCatalog
     private static readonly Lazy<IImage> CharactersFolderIcon = new(BuildCharactersIcon);
     private static readonly Lazy<IImage> PluginsFolderIcon = new(BuildPluginsIcon);
 
-    public static string ClassifyFolderKind(string? folderName, bool isRoot)
+    public static string ClassifyFolderKind(string folderName, bool isRoot)
     {
         if (isRoot) return "Root";
         if (string.IsNullOrWhiteSpace(folderName)) return "Folder";
@@ -75,7 +75,7 @@ public static class IconCatalog
         return "Folder";
     }
 
-    public static IImage GetFolderIcon(string? folderName, bool isRoot) => ClassifyFolderKind(folderName, isRoot) switch
+    public static IImage GetFolderIcon(string folderName, bool isRoot) => ClassifyFolderKind(folderName, isRoot) switch
     {
         "Root" => RootPackageIcon.Value,
         "Config" => ConfigFolderIcon.Value,

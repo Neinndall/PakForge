@@ -20,9 +20,9 @@ public partial class SelectProfileDialog : Window
             ProfileList.SelectedIndex = 0;
     }
 
-    private void OnCancel(object? sender, RoutedEventArgs e) => Close(null);
+    private void OnCancel(object sender, RoutedEventArgs e) => Close(null);
 
-    private void OnSelect(object? sender, RoutedEventArgs e)
+    private void OnSelect(object sender, RoutedEventArgs e)
     {
         Close(ProfileList.SelectedItem as GameProfile);
     }

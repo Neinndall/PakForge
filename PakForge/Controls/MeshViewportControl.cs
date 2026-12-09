@@ -117,11 +117,11 @@ public sealed class MeshViewportControl : OpenGlControlBase, ICustomHitTest
         public Dictionary<int, GpuMaterialTextures> MaterialTextures { get; } = new();
     }
 
-    public static readonly StyledProperty<MeshPreviewData?> MeshDataProperty =
-        AvaloniaProperty.Register<MeshViewportControl, MeshPreviewData?>(nameof(MeshData));
+    public static readonly StyledProperty<MeshPreviewData> MeshDataProperty =
+        AvaloniaProperty.Register<MeshViewportControl, MeshPreviewData>(nameof(MeshData));
 
-    public static readonly StyledProperty<IReadOnlyList<SceneMeshEntry>?> SceneMeshesProperty =
-        AvaloniaProperty.Register<MeshViewportControl, IReadOnlyList<SceneMeshEntry>?>(nameof(SceneMeshes));
+    public static readonly StyledProperty<IReadOnlyList<SceneMeshEntry>> SceneMeshesProperty =
+        AvaloniaProperty.Register<MeshViewportControl, IReadOnlyList<SceneMeshEntry>>(nameof(SceneMeshes));
 
     public static readonly StyledProperty<int> SceneVersionProperty =
         AvaloniaProperty.Register<MeshViewportControl, int>(nameof(SceneVersion), 0);
@@ -141,33 +141,33 @@ public sealed class MeshViewportControl : OpenGlControlBase, ICustomHitTest
     public static readonly StyledProperty<double> ExposureProperty =
         AvaloniaProperty.Register<MeshViewportControl, double>(nameof(Exposure), 1.0);
 
-    public static readonly StyledProperty<AnimationClipData?> ActiveAnimationProperty =
-        AvaloniaProperty.Register<MeshViewportControl, AnimationClipData?>(nameof(ActiveAnimation));
+    public static readonly StyledProperty<AnimationClipData> ActiveAnimationProperty =
+        AvaloniaProperty.Register<MeshViewportControl, AnimationClipData>(nameof(ActiveAnimation));
 
     public static readonly StyledProperty<double> AnimationFrameProperty =
         AvaloniaProperty.Register<MeshViewportControl, double>(nameof(AnimationFrame), 0.0);
 
-    public static readonly StyledProperty<string?> SelectedEntryIdProperty =
-        AvaloniaProperty.Register<MeshViewportControl, string?>(nameof(SelectedEntryId));
+    public static readonly StyledProperty<string> SelectedEntryIdProperty =
+        AvaloniaProperty.Register<MeshViewportControl, string>(nameof(SelectedEntryId));
 
     public static readonly StyledProperty<bool> ShowShadowsProperty =
         AvaloniaProperty.Register<MeshViewportControl, bool>(nameof(ShowShadows), true);
 
-    public static readonly StyledProperty<IReadOnlyList<SceneLightData>?> SceneLightsProperty =
-        AvaloniaProperty.Register<MeshViewportControl, IReadOnlyList<SceneLightData>?>(nameof(SceneLights));
+    public static readonly StyledProperty<IReadOnlyList<SceneLightData>> SceneLightsProperty =
+        AvaloniaProperty.Register<MeshViewportControl, IReadOnlyList<SceneLightData>>(nameof(SceneLights));
 
     public static readonly StyledProperty<bool> ShowSceneLightsProperty =
         AvaloniaProperty.Register<MeshViewportControl, bool>(nameof(ShowSceneLights), true);
 
-    public event Action<SceneMeshEntry?>? ActorPicked;
+    public event Action<SceneMeshEntry> ActorPicked;
 
-    public MeshPreviewData? MeshData
+    public MeshPreviewData MeshData
     {
         get => GetValue(MeshDataProperty);
         set => SetValue(MeshDataProperty, value);
     }
 
-    public IReadOnlyList<SceneMeshEntry>? SceneMeshes
+    public IReadOnlyList<SceneMeshEntry> SceneMeshes
     {
         get => GetValue(SceneMeshesProperty);
         set => SetValue(SceneMeshesProperty, value);
@@ -209,7 +209,7 @@ public sealed class MeshViewportControl : OpenGlControlBase, ICustomHitTest
         set => SetValue(ExposureProperty, value);
     }
 
-    public AnimationClipData? ActiveAnimation
+    public AnimationClipData ActiveAnimation
     {
         get => GetValue(ActiveAnimationProperty);
         set => SetValue(ActiveAnimationProperty, value);
@@ -221,7 +221,7 @@ public sealed class MeshViewportControl : OpenGlControlBase, ICustomHitTest
         set => SetValue(AnimationFrameProperty, value);
     }
 
-    public string? SelectedEntryId
+    public string SelectedEntryId
     {
         get => GetValue(SelectedEntryIdProperty);
         set => SetValue(SelectedEntryIdProperty, value);
@@ -233,7 +233,7 @@ public sealed class MeshViewportControl : OpenGlControlBase, ICustomHitTest
         set => SetValue(ShowShadowsProperty, value);
     }
 
-    public IReadOnlyList<SceneLightData>? SceneLights
+    public IReadOnlyList<SceneLightData> SceneLights
     {
         get => GetValue(SceneLightsProperty);
         set => SetValue(SceneLightsProperty, value);
@@ -249,14 +249,14 @@ public sealed class MeshViewportControl : OpenGlControlBase, ICustomHitTest
 
     // GL state
     private bool _glReady;
-    private GlUniform1iDelegate? _glUniform1i;
-    private GlUniform3fDelegate? _glUniform3f;
-    private GlUniform4fDelegate? _glUniform4f;
-    private GlBlendFuncDelegate? _glBlendFunc;
-    private GlPolygonOffsetDelegate? _glPolygonOffset;
-    private GlGenerateMipmapDelegate? _glGenerateMipmap;
-    private GlColorMaskDelegate? _glColorMask;
-    private GlUniform4fvDelegate? _glUniform4fv;
+    private GlUniform1iDelegate _glUniform1i;
+    private GlUniform3fDelegate _glUniform3f;
+    private GlUniform4fDelegate _glUniform4f;
+    private GlBlendFuncDelegate _glBlendFunc;
+    private GlPolygonOffsetDelegate _glPolygonOffset;
+    private GlGenerateMipmapDelegate _glGenerateMipmap;
+    private GlColorMaskDelegate _glColorMask;
+    private GlUniform4fvDelegate _glUniform4fv;
 
     private int _meshProgram;
     private int _uMvp = -1;
@@ -327,7 +327,7 @@ public sealed class MeshViewportControl : OpenGlControlBase, ICustomHitTest
     private int _gridVertexCount;
 
     private bool _sceneDirty = true;
-    private string? _lastSingleMeshId;
+    private string _lastSingleMeshId;
     private int _lastMeshCount;
 
     // Orbit camera state
@@ -1196,7 +1196,7 @@ public sealed class MeshViewportControl : OpenGlControlBase, ICustomHitTest
         // Precompute GPU skinning matrices once per visible mesh for this frame (shared across shadow, opaque & translucent passes)
         var activeAnim = ActiveAnimation;
         float animFrame = (float)AnimationFrame;
-        Dictionary<string, Matrix4x4[]>? frameSkinMatrices = null;
+        Dictionary<string, Matrix4x4[]> frameSkinMatrices = null;
         if (activeAnim != null)
         {
             frameSkinMatrices = new Dictionary<string, Matrix4x4[]>(StringComparer.OrdinalIgnoreCase);
@@ -1411,7 +1411,7 @@ public sealed class MeshViewportControl : OpenGlControlBase, ICustomHitTest
             _ => 0
         };
         gl.Uniform1f(_uExposure, (float)Math.Clamp(Exposure, 0.2, 3.0));
-        string? selectedId = SelectedEntryId;
+        string selectedId = SelectedEntryId;
 
         // Extract 6 view frustum planes once per frame for fast bounding-sphere culling
         ExtractFrustumPlanes(viewProj, _frustumPlanes);
@@ -1767,7 +1767,7 @@ public sealed class MeshViewportControl : OpenGlControlBase, ICustomHitTest
         res.UploadedLodIndex = lodIndex;
     }
 
-    private unsafe int UploadTextureMap(GlInterface gl, MeshTextureMap? map)
+    private unsafe int UploadTextureMap(GlInterface gl, MeshTextureMap map)
     {
         if (map == null || map.RgbaPixels.Length < map.Width * map.Height * 4)
             return 0;
@@ -1925,7 +1925,7 @@ public sealed class MeshViewportControl : OpenGlControlBase, ICustomHitTest
         return prog;
     }
 
-    private static T? GetProc<T>(GlInterface gl, string name) where T : Delegate
+    private static T GetProc<T>(GlInterface gl, string name) where T : Delegate
     {
         var ptr = gl.GetProcAddress(name);
         return ptr != IntPtr.Zero ? Marshal.GetDelegateForFunctionPointer<T>(ptr) : null;
@@ -2069,7 +2069,7 @@ public sealed class MeshViewportControl : OpenGlControlBase, ICustomHitTest
         var rayEnd = new Vector3(farClip.X, farClip.Y, farClip.Z) / farClip.W;
         var rayDir = Vector3.Normalize(rayEnd - rayOrigin);
 
-        SceneMeshEntry? bestHit = null;
+        SceneMeshEntry bestHit = null;
         float bestDist = float.MaxValue;
 
         foreach (var entry in entries)
@@ -2162,7 +2162,7 @@ public sealed class MeshViewportControl : OpenGlControlBase, ICustomHitTest
         return false;
     }
 
-    private void OnFlyTimerTick(object? sender, EventArgs e)
+    private void OnFlyTimerTick(object sender, EventArgs e)
     {
         if (!HasActiveFlyKey())
         {

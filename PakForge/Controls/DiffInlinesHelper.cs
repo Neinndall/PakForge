@@ -13,13 +13,13 @@ namespace PakForge.Controls;
 /// </summary>
 public static class DiffInlinesHelper
 {
-    public static readonly AttachedProperty<IReadOnlyList<DiffInlineSegment>?> SegmentsProperty =
-        AvaloniaProperty.RegisterAttached<TextBlock, IReadOnlyList<DiffInlineSegment>?>(
+    public static readonly AttachedProperty<IReadOnlyList<DiffInlineSegment>> SegmentsProperty =
+        AvaloniaProperty.RegisterAttached<TextBlock, IReadOnlyList<DiffInlineSegment>>(
             "Segments",
             typeof(DiffInlinesHelper));
 
-    public static readonly AttachedProperty<string?> FallbackTextProperty =
-        AvaloniaProperty.RegisterAttached<TextBlock, string?>(
+    public static readonly AttachedProperty<string> FallbackTextProperty =
+        AvaloniaProperty.RegisterAttached<TextBlock, string>(
             "FallbackText",
             typeof(DiffInlinesHelper));
 
@@ -29,16 +29,16 @@ public static class DiffInlinesHelper
         FallbackTextProperty.Changed.AddClassHandler<TextBlock>((tb, _) => RefreshInlines(tb));
     }
 
-    public static IReadOnlyList<DiffInlineSegment>? GetSegments(TextBlock element) =>
+    public static IReadOnlyList<DiffInlineSegment> GetSegments(TextBlock element) =>
         element.GetValue(SegmentsProperty);
 
-    public static void SetSegments(TextBlock element, IReadOnlyList<DiffInlineSegment>? value) =>
+    public static void SetSegments(TextBlock element, IReadOnlyList<DiffInlineSegment> value) =>
         element.SetValue(SegmentsProperty, value);
 
-    public static string? GetFallbackText(TextBlock element) =>
+    public static string GetFallbackText(TextBlock element) =>
         element.GetValue(FallbackTextProperty);
 
-    public static void SetFallbackText(TextBlock element, string? value) =>
+    public static void SetFallbackText(TextBlock element, string value) =>
         element.SetValue(FallbackTextProperty, value);
 
     private static void RefreshInlines(TextBlock tb)

@@ -13,7 +13,7 @@ namespace PakForge.Services;
 public sealed class InspectorTabManager
 {
     public ObservableCollection<InspectorTabItem> Tabs { get; } = [];
-    public InspectorTabItem? ActiveTab { get; private set; }
+    public InspectorTabItem ActiveTab { get; private set; }
 
     public InspectorTabItem OpenOrActivate(VirtualFileItem file, bool asPreview, bool pin = false)
     {
@@ -92,7 +92,7 @@ public sealed class InspectorTabManager
             Tabs.Move(currentIndex, targetIndex);
     }
 
-    public void SetActive(InspectorTabItem? tab)
+    public void SetActive(InspectorTabItem tab)
     {
         if (ReferenceEquals(ActiveTab, tab))
             return;
@@ -105,7 +105,7 @@ public sealed class InspectorTabManager
             ActiveTab.IsActive = true;
     }
 
-    public InspectorTabItem? CloseTab(InspectorTabItem tab, bool forcePinned = false)
+    public InspectorTabItem CloseTab(InspectorTabItem tab, bool forcePinned = false)
     {
         if (tab.IsPinned && !forcePinned)
             return ActiveTab;
@@ -133,7 +133,7 @@ public sealed class InspectorTabManager
         return ActiveTab;
     }
 
-    public InspectorTabItem? CloseOtherTabs(InspectorTabItem keepTab)
+    public InspectorTabItem CloseOtherTabs(InspectorTabItem keepTab)
     {
         var toRemove = Tabs.Where(t => !ReferenceEquals(t, keepTab) && !t.IsPinned).ToList();
         foreach (var t in toRemove)
@@ -150,7 +150,7 @@ public sealed class InspectorTabManager
         return ActiveTab;
     }
 
-    public InspectorTabItem? CloseUnpinnedTabs()
+    public InspectorTabItem CloseUnpinnedTabs()
     {
         var toRemove = Tabs.Where(t => !t.IsPinned).ToList();
         foreach (var t in toRemove)

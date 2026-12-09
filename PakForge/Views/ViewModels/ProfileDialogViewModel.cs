@@ -31,7 +31,7 @@ public sealed partial class ProfileDialogViewModel : ObservableObject
 
     private readonly System.Collections.Generic.IReadOnlyList<string> _allVersions;
 
-    public ProfileDialogViewModel(GameProfile? existing = null)
+    public ProfileDialogViewModel(GameProfile existing = null)
     {
         _allVersions = UnrealWorkspaceService.GetAvailableEngineVersions();
         RefreshVersionList();
@@ -85,7 +85,7 @@ public sealed partial class ProfileDialogViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private void RemoveDynamicKey(AesKeyItemViewModel? item)
+    private void RemoveDynamicKey(AesKeyItemViewModel item)
     {
         if (item != null)
             DynamicKeys.Remove(item);

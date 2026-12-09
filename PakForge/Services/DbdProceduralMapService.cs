@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
 using System.Threading;
+using System.Threading.Tasks;
 using CUE4Parse.FileProvider;
 using CUE4Parse.GameTypes.DBD.Assets.Exports.Components;
 using CUE4Parse.GameTypes.DBD.Objects.ProceduralMaps.Blueprints;
@@ -42,27 +43,27 @@ public static class DbdProceduralMapService
         string Name,
         UBlueprintGeneratedClass Blueprint,
         FTransform Transform,
-        IReadOnlyDictionary<string, bool>? SpawnerActivation = null,
-        IReadOnlyDictionary<string, UBlueprintGeneratedClass>? ComponentVariations = null);
+        IReadOnlyDictionary<string, bool> SpawnerActivation = null,
+        IReadOnlyDictionary<string, UBlueprintGeneratedClass> ComponentVariations = null);
 
     private sealed class BlueprintMeshPiece
     {
         public required string ComponentName { get; init; }
-        public UStaticMesh? StaticMesh { get; init; }
-        public USkeletalMesh? SkeletalMesh { get; init; }
-        public FPackageIndex?[]? OverrideMaterials { get; init; }
+        public UStaticMesh StaticMesh { get; init; }
+        public USkeletalMesh SkeletalMesh { get; init; }
+        public FPackageIndex[] OverrideMaterials { get; init; }
         public required Matrix4x4 LocalMatrixUe { get; init; }
-        public List<Matrix4x4>? InstanceLocalMatricesUe { get; init; }
+        public List<Matrix4x4> InstanceLocalMatricesUe { get; init; }
     }
 
     private sealed class CompNode
     {
         public required string Name { get; set; }
         public required UObject Template { get; init; }
-        public CompNode? Parent { get; set; }
+        public CompNode Parent { get; set; }
         public Matrix4x4 LocalMatrixUe { get; set; } = Matrix4x4.Identity;
         public bool IsScene { get; init; }
-        public UBlueprintGeneratedClass? SpawnedChildBlueprint { get; set; }
+        public UBlueprintGeneratedClass SpawnedChildBlueprint { get; set; }
         private Matrix4x4? _cachedWorldUe;
 
         public Matrix4x4 GetWorldMatrixUe()
@@ -77,8 +78,8 @@ public static class DbdProceduralMapService
     // Per-provider caches so Regenerate / Randomize is fast and reuses decoded meshes/textures
     private static readonly ConcurrentDictionary<string, FProceduralLevelLayout> LayoutCache = new(StringComparer.OrdinalIgnoreCase);
     private static readonly ConcurrentDictionary<string, List<BlueprintMeshPiece>> BlueprintPieceCache = new(StringComparer.OrdinalIgnoreCase);
-    private static readonly ConcurrentDictionary<string, MeshPreviewData?> DecodedMeshCache = new(StringComparer.OrdinalIgnoreCase);
-    private static readonly ConcurrentDictionary<string, MeshTextureMap?> SharedTextureCache = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly ConcurrentDictionary<string, MeshPreviewData> DecodedMeshCache = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly ConcurrentDictionary<string, MeshTextureMap> SharedTextureCache = new(StringComparer.OrdinalIgnoreCase);
 
     public static void ClearCache()
     {
@@ -98,7 +99,7 @@ public static class DbdProceduralMapService
 
         foreach (var exp in exports)
         {
-            if (exp is UPaperTileLayer && exp.TryGetValue(out FText? layerName, "LayerName"))
+            if (exp is UPaperTileLayer && exp.TryGetValue(out FText layerName, "LayerName"))
             {
                 var ln = layerName?.Text ?? string.Empty;
                 if (ln.Equals("Base", StringComparison.OrdinalIgnoreCase) ||
@@ -114,18 +115,18 @@ public static class DbdProceduralMapService
         return assetPath.Contains("ProceduralLevelGeneration", StringComparison.OrdinalIgnoreCase);
     }
 
-    public static (List<SceneMeshEntry> Entries, List<SceneLightData> Lights, ProceduralMapMetadata Metadata, string? Warning) BuildProceduralMap(
+    public static (List<SceneMeshEntry> Entries, List<SceneLightData> Lights, ProceduralMapMetadata Metadata, string Warning) BuildProceduralMap(
         IFileProvider provider,
         IReadOnlyList<VirtualFileItem> allFiles,
         IReadOnlyList<UObject> mapExports,
         string mapAssetPath,
         int seed,
-        Func<UStaticMesh, string, IDictionary<string, MeshTextureMap?>, FPackageIndex?[]?, MeshPreviewData?> decodeStaticMesh,
-        Func<USkeletalMesh, string, IDictionary<string, MeshTextureMap?>, FPackageIndex?[]?, MeshPreviewData?> decodeSkeletalMesh,
-        Func<UObject, FPackageIndex?[]?> extractOverrideMaterials,
-        Func<string, FPackageIndex?[]?, string> buildMeshCacheKey,
+        Func<UStaticMesh, string, IDictionary<string, MeshTextureMap>, FPackageIndex[], MeshPreviewData> decodeStaticMesh,
+        Func<USkeletalMesh, string, IDictionary<string, MeshTextureMap>, FPackageIndex[], MeshPreviewData> decodeSkeletalMesh,
+        Func<UObject, FPackageIndex[]> extractOverrideMaterials,
+        Func<string, FPackageIndex[], string> buildMeshCacheKey,
         CancellationToken ct,
-        Action<string>? onProgress = null)
+        Action<string> onProgress = null)
     {
         var mapName = System.IO.Path.GetFileNameWithoutExtension(mapAssetPath);
         var (themeFolder, _, _) = ParseThemeFromMapPath(mapAssetPath);
@@ -227,8 +228,8 @@ public static class DbdProceduralMapService
         });
 
         // Phase 2: Collect all unique StaticMesh/SkeletalMesh decode jobs and decode in parallel
-        var pendingStatic = new Dictionary<string, (string RawKey, UStaticMesh Mesh, FPackageIndex?[]? Overrides)>(StringComparer.OrdinalIgnoreCase);
-        var pendingSkeletal = new Dictionary<string, (string RawKey, USkeletalMesh Mesh, FPackageIndex?[]? Overrides)>(StringComparer.OrdinalIgnoreCase);
+        var pendingStatic = new Dictionary<string, (string RawKey, UStaticMesh Mesh, FPackageIndex[] Overrides)>(StringComparer.OrdinalIgnoreCase);
+        var pendingSkeletal = new Dictionary<string, (string RawKey, USkeletalMesh Mesh, FPackageIndex[] Overrides)>(StringComparer.OrdinalIgnoreCase);
 
         for (int i = 0; i < placementPieces.Length; i++)
         {
@@ -293,7 +294,7 @@ public static class DbdProceduralMapService
 
             foreach (var piece in pieces)
             {
-                MeshPreviewData? meshData = null;
+                MeshPreviewData meshData = null;
                 if (piece.StaticMesh != null)
                 {
                     string meshKey = providerPrefix + buildMeshCacheKey(piece.StaticMesh.GetPathName(), piece.OverrideMaterials);
@@ -311,7 +312,7 @@ public static class DbdProceduralMapService
                 var compWorldUe = piece.LocalMatrixUe * placementWorldUe;
                 var compWorldGl = MeshPreviewData.UnrealToOpenGlBasis * compWorldUe * MeshPreviewData.UnrealToOpenGlBasis;
 
-                List<Matrix4x4>? instGl = null;
+                List<Matrix4x4> instGl = null;
                 if (piece.InstanceLocalMatricesUe is { Count: > 0 } instUeList)
                 {
                     instGl = new List<Matrix4x4>(instUeList.Count);
@@ -347,7 +348,7 @@ public static class DbdProceduralMapService
 
         var lights = ExtractLightingBlueprintLights(layout.LightingBlueprint);
 
-        string? warning = entries.Count == 0
+        string warning = entries.Count == 0
             ? $"Generated '{mapName}' ({layout.Width}x{layout.Height}, {layout.Placements.Count} tiles) but no renderable meshes were decoded."
             : null;
 
@@ -358,7 +359,7 @@ public static class DbdProceduralMapService
     /// Extracts the realm directional moonlight/sunlight and skylight tint from FProceduralLevelLayout.LightingBlueprint
     /// (e.g. BP_IndustrialLighting_01_C, BP_Qatar_Lighting_C, BP_FarmLighting_01_C).
     /// </summary>
-    private static List<SceneLightData> ExtractLightingBlueprintLights(UBlueprintGeneratedClass? lightingBp)
+    private static List<SceneLightData> ExtractLightingBlueprintLights(UBlueprintGeneratedClass lightingBp)
     {
         var result = new List<SceneLightData>();
         if (lightingBp?.Owner == null)
@@ -366,8 +367,8 @@ public static class DbdProceduralMapService
 
         try
         {
-            UObject? shadowDirComp = null;
-            UObject? fallbackDirComp = null;
+            UObject shadowDirComp = null;
+            UObject fallbackDirComp = null;
             Vector3? skyColor = null;
 
             foreach (var exp in lightingBp.Owner.GetExports())
@@ -448,7 +449,7 @@ public static class DbdProceduralMapService
         if (layout.GameplayActors.Any(a => a.Blueprint.Name.Contains("Generator", StringComparison.OrdinalIgnoreCase)))
             return;
 
-        UBlueprintGeneratedClass? genBp = null;
+        UBlueprintGeneratedClass genBp = null;
         try
         {
             if (provider.TryLoadPackage("DeadByDaylight/Content/Blueprints/Editor/BP_Editor_Generator.uasset", out var genPkg) && genPkg != null)
@@ -523,20 +524,20 @@ public static class DbdProceduralMapService
             placements.Add(new MapPlacement(g.Name, genBp, g.WorldTransform));
     }
 
-    private static UObject? FindInteractableSpawnPoint(UBlueprintGeneratedClass tileBp)
+    private static UObject FindInteractableSpawnPoint(UBlueprintGeneratedClass tileBp)
     {
         try
         {
-            if (tileBp.TryGetValue(out FPackageIndex? ichIdx, "InheritableComponentHandler") &&
+            if (tileBp.TryGetValue(out FPackageIndex ichIdx, "InheritableComponentHandler") &&
                 ichIdx != null && ichIdx.TryLoad<UObject>(out var ichObj) && ichObj != null &&
-                ichObj.TryGetValue(out FStructFallback[]? records, "Records") && records != null)
+                ichObj.TryGetValue(out FStructFallback[] records, "Records") && records != null)
             {
                 foreach (var rec in records)
                 {
-                    if (rec.TryGetValue(out FStructFallback? key, "ComponentKey") && key != null &&
+                    if (rec.TryGetValue(out FStructFallback key, "ComponentKey") && key != null &&
                         key.TryGetValue(out FName scsVar, "SCSVariableName") &&
                         scsVar.Text.Equals("InteractableSpawn01", StringComparison.OrdinalIgnoreCase) &&
-                        rec.TryGetValue(out FPackageIndex? tplIdx, "ComponentTemplate") &&
+                        rec.TryGetValue(out FPackageIndex tplIdx, "ComponentTemplate") &&
                         tplIdx != null && tplIdx.TryLoad<UObject>(out var tplObj) && tplObj != null)
                     {
                         return tplObj;
@@ -576,9 +577,9 @@ public static class DbdProceduralMapService
     private static List<BlueprintMeshPiece> ExtractBlueprintActorPieces(
         string providerPrefix,
         UBlueprintGeneratedClass blueprint,
-        IReadOnlyDictionary<string, bool>? spawnerActivation,
-        IReadOnlyDictionary<string, UBlueprintGeneratedClass>? componentVariations,
-        Func<UObject, FPackageIndex?[]?> extractOverrideMaterials,
+        IReadOnlyDictionary<string, bool> spawnerActivation,
+        IReadOnlyDictionary<string, UBlueprintGeneratedClass> componentVariations,
+        Func<UObject, FPackageIndex[]> extractOverrideMaterials,
         HashSet<string> ancestry,
         int depth,
         CancellationToken ct)
@@ -617,11 +618,11 @@ public static class DbdProceduralMapService
             var visitedNodes = new HashSet<FPackageIndex>();
             var overridesByGuid = new Dictionary<FGuid, FPackageIndex>();
             var overridesByKey = new Dictionary<(string OwnerClass, string Variable), FPackageIndex>();
-            CompNode? rootComp = null;
+            CompNode rootComp = null;
 
             // 2. Build native CDO subobjects (most-derived wins)
             var nativeSubobjects = new Dictionary<string, FPackageIndex>(StringComparer.Ordinal);
-            UObject? mostDerivedCdo = null;
+            UObject mostDerivedCdo = null;
             foreach (var bp in chain)
             {
                 var cdoPtr = bp.ClassDefaultObject;
@@ -639,7 +640,7 @@ public static class DbdProceduralMapService
                 }
             }
 
-            var nativeCreated = new List<(CompNode Node, FPackageIndex? ParentPtr)>();
+            var nativeCreated = new List<(CompNode Node, FPackageIndex ParentPtr)>();
             foreach (var (name, ptr) in nativeSubobjects)
             {
                 if (!ptr.TryLoad<UActorComponent>(out var actorComp) || actorComp == null) continue;
@@ -650,7 +651,7 @@ public static class DbdProceduralMapService
                     IsScene = actorComp is USceneComponent,
                     LocalMatrixUe = ReadComponentRelativeMatrixUe(actorComp)
                 };
-                var attachParent = actorComp.GetOrDefault<FPackageIndex?>("AttachParent");
+                var attachParent = actorComp.GetOrDefault<FPackageIndex>("AttachParent");
                 nativeCreated.Add((node, attachParent));
                 nativeByName[name] = node;
                 byTemplatePtr[ptr] = node;
@@ -662,7 +663,7 @@ public static class DbdProceduralMapService
                     node.Parent = parentNode;
             }
 
-            if (mostDerivedCdo?.GetOrDefault<FPackageIndex?>("RootComponent") is { IsNull: false } rootPtr)
+            if (mostDerivedCdo?.GetOrDefault<FPackageIndex>("RootComponent") is { IsNull: false } rootPtr)
                 nativeByName.TryGetValue(rootPtr.Name, out rootComp);
             rootComp ??= nativeCreated.FirstOrDefault(c => c.Node.IsScene && c.Node.Parent == null).Node;
             if (rootComp != null) components.Add(rootComp);
@@ -690,13 +691,13 @@ public static class DbdProceduralMapService
             }
 
             // 4. Execute SimpleConstructionScript from base -> derived
-            void ProcessScsNode(FPackageIndex nodePtr, UBlueprintGeneratedClass owner, CompNode? parentFromRecursion)
+            void ProcessScsNode(FPackageIndex nodePtr, UBlueprintGeneratedClass owner, CompNode parentFromRecursion)
             {
                 ct.ThrowIfCancellationRequested();
                 if (!visitedNodes.Add(nodePtr) || !nodePtr.TryLoad<USCS_Node>(out var scsNode) || scsNode == null) return;
 
                 string variableName = scsNode.InternalVariableName.Text;
-                FPackageIndex? templatePtr = null;
+                FPackageIndex templatePtr = null;
                 if (scsNode.VariableGuid.IsValid() && overridesByGuid.TryGetValue(scsNode.VariableGuid, out var byGuid))
                     templatePtr = byGuid;
                 else if (overridesByKey.TryGetValue((owner.Name, variableName), out var byKey))
@@ -713,7 +714,7 @@ public static class DbdProceduralMapService
 
                 if (!byTemplatePtr.TryGetValue(templatePtr, out var compNode))
                 {
-                    CompNode? resolvedParent = parentFromRecursion;
+                    CompNode resolvedParent = parentFromRecursion;
                     if (scsNode.GetOrDefault<FName?>("ParentComponentOrVariableName") is { IsNone: false } parentName)
                     {
                         var pName = parentName.Text;
@@ -756,7 +757,7 @@ public static class DbdProceduralMapService
                     // Determine default child actor / spawner visualization
                     if (compObj is UChildActorComponent childActorComp)
                     {
-                        if (childActorComp.GetOrDefault<FPackageIndex?>("ChildActorClass") is { IsNull: false } classPtr &&
+                        if (childActorComp.GetOrDefault<FPackageIndex>("ChildActorClass") is { IsNull: false } classPtr &&
                             classPtr.TryLoad<UBlueprintGeneratedClass>(out var childClass))
                         {
                             compNode.SpawnedChildBlueprint = childClass;
@@ -903,7 +904,7 @@ public static class DbdProceduralMapService
         UStaticMeshComponent smComp,
         string displayName,
         Matrix4x4 worldUe,
-        Func<UObject, FPackageIndex?[]?> extractOverrideMaterials,
+        Func<UObject, FPackageIndex[]> extractOverrideMaterials,
         List<BlueprintMeshPiece> output)
     {
         if (!smComp.GetOrDefault("bVisible", true) ||
@@ -917,14 +918,14 @@ public static class DbdProceduralMapService
             displayName.Contains("WallRays", StringComparison.OrdinalIgnoreCase))
             return;
 
-        UStaticMesh? smAsset = null;
+        UStaticMesh smAsset = null;
         try
         {
             smAsset = smComp.GetStaticMesh().Load<UStaticMesh>();
         }
         catch
         {
-            if (smComp.TryGetValue(out FPackageIndex? smRef, "StaticMesh") && smRef is { IsNull: false } && smRef.TryLoad<UStaticMesh>(out var loadedSm))
+            if (smComp.TryGetValue(out FPackageIndex smRef, "StaticMesh") && smRef is { IsNull: false } && smRef.TryLoad<UStaticMesh>(out var loadedSm))
                 smAsset = loadedSm;
         }
 
@@ -953,7 +954,7 @@ public static class DbdProceduralMapService
                 return;
         }
 
-        List<Matrix4x4>? instMatrices = null;
+        List<Matrix4x4> instMatrices = null;
         if (smComp is UInstancedStaticMeshComponent ism && ism.PerInstanceSMData is { Length: > 0 } instData)
         {
             instMatrices = new List<Matrix4x4>(instData.Length);
@@ -975,7 +976,7 @@ public static class DbdProceduralMapService
         USkeletalMeshComponent skComp,
         string displayName,
         Matrix4x4 worldUe,
-        Func<UObject, FPackageIndex?[]?> extractOverrideMaterials,
+        Func<UObject, FPackageIndex[]> extractOverrideMaterials,
         List<BlueprintMeshPiece> output)
     {
         if (!skComp.GetOrDefault("bVisible", true) ||
@@ -984,14 +985,14 @@ public static class DbdProceduralMapService
             !skComp.GetOrDefault("bRenderInMainPass", true))
             return;
 
-        USkeletalMesh? skAsset = null;
+        USkeletalMesh skAsset = null;
         try
         {
             skAsset = skComp.GetSkeletalMesh().Load<USkeletalMesh>();
         }
         catch
         {
-            if (skComp.TryGetValue(out FPackageIndex? skRef, "SkeletalMesh") && skRef is { IsNull: false } && skRef.TryLoad<USkeletalMesh>(out var loadedSk))
+            if (skComp.TryGetValue(out FPackageIndex skRef, "SkeletalMesh") && skRef is { IsNull: false } && skRef.TryLoad<USkeletalMesh>(out var loadedSk))
                 skAsset = loadedSk;
         }
 
@@ -1036,12 +1037,12 @@ public static class DbdProceduralMapService
         return Matrix4x4.CreateScale(s) * Matrix4x4.CreateFromQuaternion(nq) * Matrix4x4.CreateTranslation(t);
     }
 
-    internal static (string ThemeFolder, bool IsCalamari, string? PluginPrefix) ParseThemeFromMapPath(string mapAssetPath)
+    internal static (string ThemeFolder, bool IsCalamari, string PluginPrefix) ParseThemeFromMapPath(string mapAssetPath)
     {
         var norm = mapAssetPath.Replace('\\', '/');
         bool isCalamari = norm.Contains("/Calamari/", StringComparison.OrdinalIgnoreCase);
 
-        string? pluginPrefix = null;
+        string pluginPrefix = null;
         int pluginsIdx = norm.IndexOf("/Plugins/", StringComparison.OrdinalIgnoreCase);
         int contentIdx = norm.IndexOf("/Content/", StringComparison.OrdinalIgnoreCase);
         if (pluginsIdx >= 0 && contentIdx > pluginsIdx)

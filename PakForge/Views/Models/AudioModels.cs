@@ -11,15 +11,15 @@ public sealed partial class AudioTrackEntry : ObservableObject
     public required string SourceFormat { get; init; }
     public required byte[] RawBytes { get; init; }
 
-    public string? EventName { get; set; }
-    public string? Category { get; set; }
+    public string EventName { get; set; }
+    public string Category { get; set; }
 
-    public byte[]? WavBytes { get; set; }
+    public byte[] WavBytes { get; set; }
     public int SampleRate { get; set; }
     public int Channels { get; set; }
     public double DurationSeconds { get; set; }
     public float[] WaveformPeaks { get; set; } = [];
-    public string? DecodeError { get; set; }
+    public string DecodeError { get; set; }
 
     [ObservableProperty] private bool _isActive;
 

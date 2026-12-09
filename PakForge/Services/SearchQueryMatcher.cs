@@ -11,18 +11,18 @@ namespace PakForge.Services;
 /// </summary>
 public sealed class SearchQueryMatcher
 {
-    private readonly Regex? _regex;
+    private readonly Regex _regex;
     private readonly string[] _includeTerms;
     private readonly string[] _excludeTerms;
 
-    private SearchQueryMatcher(Regex? regex, string[] includeTerms, string[] excludeTerms)
+    private SearchQueryMatcher(Regex regex, string[] includeTerms, string[] excludeTerms)
     {
         _regex = regex;
         _includeTerms = includeTerms;
         _excludeTerms = excludeTerms;
     }
 
-    public static SearchQueryMatcher? TryParse(string? rawQuery, bool useRegex, out string? error)
+    public static SearchQueryMatcher TryParse(string rawQuery, bool useRegex, out string error)
     {
         error = null;
         var query = rawQuery?.Trim() ?? string.Empty;

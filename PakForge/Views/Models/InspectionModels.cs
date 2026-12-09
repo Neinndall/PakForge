@@ -83,7 +83,7 @@ public sealed class DiffLineItem
     public required DiffLineKind Kind { get; init; }
     public required string Text { get; init; }
     public bool IsModifiedOrigin { get; init; }
-    public IReadOnlyList<DiffInlineSegment>? InlineSegments { get; init; }
+    public IReadOnlyList<DiffInlineSegment> InlineSegments { get; init; }
     public bool IsHunkHeader => Kind == DiffLineKind.HunkHeader;
     public bool IsChange => Kind is DiffLineKind.Added or DiffLineKind.Removed or DiffLineKind.Modified;
 
@@ -149,8 +149,8 @@ public sealed class DiffInlineSegment
 {
     public required string Text { get; init; }
     public bool IsHighlighted { get; init; }
-    public string? HighlightBackground { get; init; }
-    public string? HighlightForeground { get; init; }
+    public string HighlightBackground { get; init; }
+    public string HighlightForeground { get; init; }
 }
 
 public sealed class SideBySideDiffRow
@@ -168,7 +168,7 @@ public sealed class SideBySideDiffRow
     public string LeftAccent { get; init; } = "Transparent";
     public string LeftGutterBackground { get; init; } = "#0B1018";
     public string LeftText { get; init; } = string.Empty;
-    public IReadOnlyList<DiffInlineSegment>? LeftSegments { get; init; }
+    public IReadOnlyList<DiffInlineSegment> LeftSegments { get; init; }
     public string LeftBackground { get; init; } = "Transparent";
     public string LeftForeground { get; init; } = "#CBD5E1";
 
@@ -178,7 +178,7 @@ public sealed class SideBySideDiffRow
     public string RightAccent { get; init; } = "Transparent";
     public string RightGutterBackground { get; init; } = "#0B1018";
     public string RightText { get; init; } = string.Empty;
-    public IReadOnlyList<DiffInlineSegment>? RightSegments { get; init; }
+    public IReadOnlyList<DiffInlineSegment> RightSegments { get; init; }
     public string RightBackground { get; init; } = "Transparent";
     public string RightForeground { get; init; } = "#CBD5E1";
 }
@@ -215,15 +215,15 @@ public sealed class AssetInspectionResult
     public required string HexPreview { get; init; }
     public required long RawByteLength { get; init; }
     public List<string> ExportTypes { get; init; } = [];
-    public TexturePreviewData? Texture { get; set; }
-    public MeshPreviewData? Mesh { get; set; }
-    public List<SceneMeshEntry>? WorldSceneMeshes { get; set; }
-    public List<SceneLightData>? WorldSceneLights { get; set; }
-    public ProceduralMapMetadata? ProceduralMap { get; set; }
-    public AnimationClipData? Animation { get; set; }
-    public AudioPreviewData? Audio { get; set; }
-    public StructuredTableData? Table { get; set; }
-    public string? WarningMessage { get; set; }
+    public TexturePreviewData Texture { get; set; }
+    public MeshPreviewData Mesh { get; set; }
+    public List<SceneMeshEntry> WorldSceneMeshes { get; set; }
+    public List<SceneLightData> WorldSceneLights { get; set; }
+    public ProceduralMapMetadata ProceduralMap { get; set; }
+    public AnimationClipData Animation { get; set; }
+    public AudioPreviewData Audio { get; set; }
+    public StructuredTableData Table { get; set; }
+    public string WarningMessage { get; set; }
 }
 
 public sealed class TexturePreviewData
@@ -236,5 +236,5 @@ public sealed class TexturePreviewData
     public required bool IsSRgb { get; init; }
     public required byte[] RgbaPixels { get; init; }
     public required byte[] PngBytes { get; init; }
-    public byte[]? DdsBytes { get; init; }
+    public byte[] DdsBytes { get; init; }
 }

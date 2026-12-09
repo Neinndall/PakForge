@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Numerics;
 using CommunityToolkit.Mvvm.ComponentModel;
 
@@ -51,8 +52,8 @@ public sealed record MeshTextureMap(int Width, int Height, byte[] RgbaPixels);
 public sealed partial class SceneMeshEntry : ObservableObject
 {
     public required MeshPreviewData Mesh { get; init; }
-    public string? CustomId { get; init; }
-    public string? CustomName { get; init; }
+    public string CustomId { get; init; }
+    public string CustomName { get; init; }
     public string Id => string.IsNullOrEmpty(CustomId) ? Mesh.AssetPath : CustomId;
     public string MeshId => Mesh.AssetPath;
     public string Name => string.IsNullOrEmpty(CustomName) ? Mesh.Name : CustomName;
@@ -66,7 +67,7 @@ public sealed partial class SceneMeshEntry : ObservableObject
     /// <summary>
     /// Optional additional instance matrices in OpenGL Y-up space for InstancedStaticMesh / HISM actors.
     /// </summary>
-    public IReadOnlyList<Matrix4x4>? InstanceMatricesOpenGl { get; init; }
+    public IReadOnlyList<Matrix4x4> InstanceMatricesOpenGl { get; init; }
 
     public int InstanceCount => InstanceMatricesOpenGl is { Count: > 0 } ? InstanceMatricesOpenGl.Count : 1;
 
@@ -153,12 +154,12 @@ public sealed partial class MeshMaterialData : ObservableObject
     /// </summary>
     public Vector3 OrmChannelMap { get; init; } = new(0, 1, 2);
 
-    public MeshTextureMap? AlbedoMap { get; init; }
-    public MeshTextureMap? NormalMap { get; init; }
-    public MeshTextureMap? OrmMap { get; init; }
-    public MeshTextureMap? OcclusionMap { get; init; }
-    public MeshTextureMap? EmissiveMap { get; init; }
-    public MeshTextureMap? OpacityMap { get; init; }
+    public MeshTextureMap AlbedoMap { get; init; }
+    public MeshTextureMap NormalMap { get; init; }
+    public MeshTextureMap OrmMap { get; init; }
+    public MeshTextureMap OcclusionMap { get; init; }
+    public MeshTextureMap EmissiveMap { get; init; }
+    public MeshTextureMap OpacityMap { get; init; }
 
     public bool HasTexture => AlbedoMap != null;
     public int LoadedMapCount =>
@@ -288,8 +289,8 @@ public sealed class MeshLodData
     /// <summary>
     /// Optional GPU skinning data: 4 bone indices and 4 normalized weights per vertex.
     /// </summary>
-    public float[]? BoneIndices { get; init; }
-    public float[]? BoneWeights { get; init; }
+    public float[] BoneIndices { get; init; }
+    public float[] BoneWeights { get; init; }
     public bool HasSkinning => BoneIndices != null && BoneWeights != null;
 
     public int VertexCount => InterleavedVertices.Length / VertexStrideFloats;
@@ -320,7 +321,7 @@ public sealed class MeshPreviewData
     /// Evaluates GPU skinning matrices in OpenGL Y-up space for all bones in this mesh at the given animation frame.
     /// Uses similarity transform (C * SkinUE * C) to preserve exact Unreal bone rotations and scales without handedness artifacts.
     /// </summary>
-    public Matrix4x4[] ComputeSkinMatricesOpenGl(AnimationClipData? clip, float frame)
+    public Matrix4x4[] ComputeSkinMatricesOpenGl(AnimationClipData clip, float frame)
     {
         int count = Bones.Count;
         if (count == 0)

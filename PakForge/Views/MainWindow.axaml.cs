@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Data;
@@ -18,7 +19,7 @@ namespace PakForge.Views;
 
 public partial class MainWindow : Window
 {
-    private StructuredTableData? _activeTable;
+    private StructuredTableData _activeTable;
 
     public MainWindow()
     {
@@ -38,7 +39,7 @@ public partial class MainWindow : Window
         DataContextChanged += OnDataContextChanged;
     }
 
-    private MainWindowViewModel? Vm => DataContext as MainWindowViewModel;
+    private MainWindowViewModel Vm => DataContext as MainWindowViewModel;
 
     private void SetupJsonEditor()
     {
@@ -50,7 +51,7 @@ public partial class MainWindow : Window
         JsonEditor.Text = "// Select a .uasset, .umap, .ini, or .json file to inspect its contents.";
     }
 
-    private void OnDataContextChanged(object? sender, EventArgs e)
+    private void OnDataContextChanged(object sender, EventArgs e)
     {
         if (Vm == null) return;
 
@@ -181,7 +182,7 @@ public partial class MainWindow : Window
         }
     }
 
-    private void BindStructuredTable(StructuredTableData? table)
+    private void BindStructuredTable(StructuredTableData table)
     {
         _activeTable = table;
         StructuredTableGrid.Columns.Clear();
@@ -202,12 +203,12 @@ public partial class MainWindow : Window
         ApplyTableFilter(TableFilterBox.Text);
     }
 
-    private void OnTableFilterChanged(object? sender, TextChangedEventArgs e)
+    private void OnTableFilterChanged(object sender, TextChangedEventArgs e)
     {
         ApplyTableFilter(TableFilterBox.Text);
     }
 
-    private void ApplyTableFilter(string? query)
+    private void ApplyTableFilter(string query)
     {
         if (_activeTable == null) return;
         var q = query?.Trim();
@@ -223,46 +224,46 @@ public partial class MainWindow : Window
             .ToList();
     }
 
-    private async void OnNewProfileClick(object? sender, RoutedEventArgs e)
+    private async void OnNewProfileClick(object sender, RoutedEventArgs e)
     {
         if (Vm == null) return;
         var dlg = new ProfileDialog();
-        var result = await dlg.ShowDialog<GameProfile?>(this);
+        var result = await dlg.ShowDialog<GameProfile>(this);
         if (result != null)
             Vm.AddProfile(result);
     }
 
-    private async void OnEditProfileClick(object? sender, RoutedEventArgs e)
+    private async void OnEditProfileClick(object sender, RoutedEventArgs e)
     {
         if (Vm?.SelectedProfile == null) return;
         var dlg = new ProfileDialog(Vm.SelectedProfile.Clone());
-        var result = await dlg.ShowDialog<GameProfile?>(this);
+        var result = await dlg.ShowDialog<GameProfile>(this);
         if (result != null)
             Vm.UpdateProfile(result);
     }
 
-    private void OnGoToFolderClick(object? sender, RoutedEventArgs e)
+    private void OnGoToFolderClick(object sender, RoutedEventArgs e)
     {
         if (Vm == null) return;
         var item = AssetDataGrid.SelectedItem as VirtualFileItem ?? Vm.SelectedFile;
         Vm.GoToFolderInExplorer(item);
     }
 
-    private async void OnCopyPathClick(object? sender, RoutedEventArgs e)
+    private async void OnCopyPathClick(object sender, RoutedEventArgs e)
     {
         if (Vm?.SelectedFile == null || Clipboard == null) return;
         await Clipboard.SetTextAsync(Vm.SelectedFile.Path);
         Vm.StatusText = $"Copied path: {Vm.SelectedFile.Path}";
     }
 
-    private async void OnCopyJsonClick(object? sender, RoutedEventArgs e)
+    private async void OnCopyJsonClick(object sender, RoutedEventArgs e)
     {
         if (Vm == null || Clipboard == null) return;
         await Clipboard.SetTextAsync(Vm.JsonText);
         Vm.StatusText = "Copied JSON to clipboard.";
     }
 
-    private async void OnCopyDiffPatchClick(object? sender, RoutedEventArgs e)
+    private async void OnCopyDiffPatchClick(object sender, RoutedEventArgs e)
     {
         if (Vm == null || Clipboard == null) return;
         var patch = Vm.GetCurrentUnifiedPatchText();
@@ -271,7 +272,7 @@ public partial class MainWindow : Window
         Vm.StatusText = "Copied unified diff patch to clipboard.";
     }
 
-    private async void OnCopyLogsClick(object? sender, RoutedEventArgs e)
+    private async void OnCopyLogsClick(object sender, RoutedEventArgs e)
     {
         if (Vm == null || Clipboard == null) return;
         var text = Vm.GetAllActivityLogsText();
@@ -280,7 +281,7 @@ public partial class MainWindow : Window
         Vm.StatusText = "Copied output log to clipboard.";
     }
 
-    private async void OnExportJsonClick(object? sender, RoutedEventArgs e)
+    private async void OnExportJsonClick(object sender, RoutedEventArgs e)
     {
         if (Vm == null) return;
         var suggested = System.IO.Path.ChangeExtension(Vm.SelectedFile?.Name ?? "asset", ".json");
@@ -296,7 +297,7 @@ public partial class MainWindow : Window
             await Vm.ExportCurrentJsonAsync(path);
     }
 
-    private async void OnExportPngClick(object? sender, RoutedEventArgs e)
+    private async void OnExportPngClick(object sender, RoutedEventArgs e)
     {
         if (Vm == null) return;
         var suggested = System.IO.Path.ChangeExtension(Vm.SelectedFile?.Name ?? "texture", ".png");
@@ -312,7 +313,7 @@ public partial class MainWindow : Window
             await Vm.ExportCurrentTextureAsync(path, asDds: false);
     }
 
-    private async void OnExportDdsClick(object? sender, RoutedEventArgs e)
+    private async void OnExportDdsClick(object sender, RoutedEventArgs e)
     {
         if (Vm == null) return;
         var suggested = System.IO.Path.ChangeExtension(Vm.SelectedFile?.Name ?? "texture", ".dds");
@@ -328,12 +329,12 @@ public partial class MainWindow : Window
             await Vm.ExportCurrentTextureAsync(path, asDds: true);
     }
 
-    private void OnResetMeshCameraClick(object? sender, RoutedEventArgs e)
+    private void OnResetMeshCameraClick(object sender, RoutedEventArgs e)
     {
         MeshViewport.ResetCamera();
     }
 
-    private async void OnAddAssetTo3DSceneClick(object? sender, RoutedEventArgs e)
+    private async void OnAddAssetTo3DSceneClick(object sender, RoutedEventArgs e)
     {
         if (Vm == null) return;
         var selected = AssetDataGrid?.SelectedItems?.OfType<VirtualFileItem>().ToList();
@@ -347,7 +348,7 @@ public partial class MainWindow : Window
         }
     }
 
-    private async void OnExportPsaClick(object? sender, RoutedEventArgs e)
+    private async void OnExportPsaClick(object sender, RoutedEventArgs e)
     {
         if (Vm?.ActiveAnimation == null) return;
         var suggested = System.IO.Path.ChangeExtension(Vm.ActiveAnimation.Name, ".psa");
@@ -367,7 +368,7 @@ public partial class MainWindow : Window
             await Vm.ExportCurrentAnimationAsync(path);
     }
 
-    private async void OnExportGltfClick(object? sender, RoutedEventArgs e)
+    private async void OnExportGltfClick(object sender, RoutedEventArgs e)
     {
         if (Vm?.CurrentMeshData == null) return;
         var suggested = System.IO.Path.ChangeExtension(Vm.SelectedFile?.Name ?? Vm.CurrentMeshData.Name, ".glb");
@@ -388,7 +389,7 @@ public partial class MainWindow : Window
             await Vm.ExportCurrentMeshAsync(path, asPsk: false);
     }
 
-    private async void OnExportPskClick(object? sender, RoutedEventArgs e)
+    private async void OnExportPskClick(object sender, RoutedEventArgs e)
     {
         if (Vm?.CurrentMeshData == null) return;
         var defaultExt = Vm.CurrentMeshData.MeshKind == "SkeletalMesh" ? "psk" : "pskx";
@@ -409,7 +410,7 @@ public partial class MainWindow : Window
             await Vm.ExportCurrentMeshAsync(path, asPsk: true);
     }
 
-    private async void OnExportCsvClick(object? sender, RoutedEventArgs e)
+    private async void OnExportCsvClick(object sender, RoutedEventArgs e)
     {
         if (Vm == null) return;
         var suggested = System.IO.Path.ChangeExtension(Vm.SelectedFile?.Name ?? "table", ".csv");
@@ -425,7 +426,7 @@ public partial class MainWindow : Window
             await Vm.ExportTableCsvAsync(path);
     }
 
-    private async void OnExportRawClick(object? sender, RoutedEventArgs e)
+    private async void OnExportRawClick(object sender, RoutedEventArgs e)
     {
         if (Vm?.SelectedFile == null) return;
         var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
@@ -439,7 +440,7 @@ public partial class MainWindow : Window
             await Vm.ExportCurrentRawAsync(path);
     }
 
-    private async void OnLoadExternalDiffClick(object? sender, RoutedEventArgs e)
+    private async void OnLoadExternalDiffClick(object sender, RoutedEventArgs e)
     {
         if (Vm == null) return;
         var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
@@ -458,7 +459,7 @@ public partial class MainWindow : Window
             Vm.LoadExternalBaselineForDiff(path);
     }
 
-    private async void OnCopyUePathClick(object? sender, RoutedEventArgs e)
+    private async void OnCopyUePathClick(object sender, RoutedEventArgs e)
     {
         if (Vm == null || Clipboard == null) return;
         var uePath = Vm.GetSelectedUeObjectPath();
@@ -467,7 +468,7 @@ public partial class MainWindow : Window
         Vm.StatusText = $"Copied Unreal path: {uePath}";
     }
 
-    private async void OnSaveSnapshotAsClick(object? sender, RoutedEventArgs e)
+    private async void OnSaveSnapshotAsClick(object sender, RoutedEventArgs e)
     {
         if (Vm == null) return;
         var suggestedStart = await StorageProvider.TryGetFolderFromPathAsync(Vm.SnapshotsDirectory);
@@ -489,7 +490,7 @@ public partial class MainWindow : Window
             await Vm.SaveSnapshotToPathAsync(path);
     }
 
-    private async void OnLoadSnapshotClick(object? sender, RoutedEventArgs e)
+    private async void OnLoadSnapshotClick(object sender, RoutedEventArgs e)
     {
         if (Vm == null) return;
         var suggestedStart = await StorageProvider.TryGetFolderFromPathAsync(Vm.SnapshotsDirectory);
@@ -510,7 +511,7 @@ public partial class MainWindow : Window
             Vm.LoadSnapshotAndCompare(path);
     }
 
-    private async void OnExportDeltaReportClick(object? sender, RoutedEventArgs e)
+    private async void OnExportDeltaReportClick(object sender, RoutedEventArgs e)
     {
         if (Vm == null) return;
         var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
@@ -525,7 +526,7 @@ public partial class MainWindow : Window
             Vm.ExportDeltaReport(path);
     }
 
-    private void OnOpenSnapshotsFolderClick(object? sender, RoutedEventArgs e)
+    private void OnOpenSnapshotsFolderClick(object sender, RoutedEventArgs e)
     {
         if (Vm == null) return;
         try
@@ -542,7 +543,7 @@ public partial class MainWindow : Window
         }
     }
 
-    private void OnOpenExportFolderClick(object? sender, RoutedEventArgs e)
+    private void OnOpenExportFolderClick(object sender, RoutedEventArgs e)
     {
         if (Vm == null) return;
         try
@@ -559,16 +560,16 @@ public partial class MainWindow : Window
         }
     }
 
-    private async void OnExportSettingsClick(object? sender, RoutedEventArgs e)
+    private async void OnExportSettingsClick(object sender, RoutedEventArgs e)
     {
         if (Vm == null) return;
         var dlg = new ExportSettingsDialog(Vm.ExportSettings);
-        var updated = await dlg.ShowDialog<ExportSettings?>(this);
+        var updated = await dlg.ShowDialog<ExportSettings>(this);
         if (updated != null)
             Vm.SaveExportSettings(updated);
     }
 
-    private async void OnGenerateStaticMappingsClick(object? sender, RoutedEventArgs e)
+    private async void OnGenerateStaticMappingsClick(object sender, RoutedEventArgs e)
     {
         if (Vm == null) return;
         var profile = Vm.SelectedProfile;
@@ -582,12 +583,12 @@ public partial class MainWindow : Window
             eGame,
             showAssignOption: profile != null);
 
-        var generated = await dlg.ShowDialog<string?>(this);
+        var generated = await dlg.ShowDialog<string>(this);
         if (!string.IsNullOrEmpty(generated) && dlg.ShouldAssignToProfile)
             Vm.AssignGeneratedUsmapToSelectedProfile(generated);
     }
 
-    private void OnAssetGridPointerPressed(object? sender, PointerPressedEventArgs e)
+    private void OnAssetGridPointerPressed(object sender, PointerPressedEventArgs e)
     {
         if (Vm == null) return;
         var props = e.GetCurrentPoint(AssetDataGrid).Properties;
@@ -632,7 +633,7 @@ public partial class MainWindow : Window
         }
     }
 
-    private void OnAssetGridDoubleTapped(object? sender, TappedEventArgs e)
+    private void OnAssetGridDoubleTapped(object sender, TappedEventArgs e)
     {
         if (Vm == null) return;
         var row = (e.Source as Visual)?.FindAncestorOfType<DataGridRow>();
@@ -642,7 +643,7 @@ public partial class MainWindow : Window
         }
     }
 
-    private void OnOpenInNewTabClick(object? sender, RoutedEventArgs e)
+    private void OnOpenInNewTabClick(object sender, RoutedEventArgs e)
     {
         if (Vm == null) return;
         var items = GetSelectedAssetItems();
@@ -650,7 +651,7 @@ public partial class MainWindow : Window
             Vm.OpenFileInTab(item, asPreview: false);
     }
 
-    private void OnInspectorTabPointerPressed(object? sender, PointerPressedEventArgs e)
+    private void OnInspectorTabPointerPressed(object sender, PointerPressedEventArgs e)
     {
         if (Vm == null || sender is not Control { DataContext: InspectorTabItem tab }) return;
         var props = e.GetCurrentPoint(sender as Visual).Properties;
@@ -672,7 +673,7 @@ public partial class MainWindow : Window
         }
     }
 
-    private void OnInspectorTabDoubleTapped(object? sender, TappedEventArgs e)
+    private void OnInspectorTabDoubleTapped(object sender, TappedEventArgs e)
     {
         if (Vm == null || sender is not Control { DataContext: InspectorTabItem tab }) return;
         if ((e.Source as Visual)?.FindAncestorOfType<Button>() != null)
@@ -680,13 +681,13 @@ public partial class MainWindow : Window
         Vm.PromoteInspectorTab(tab);
     }
 
-    private void OnInspectorTabGoToFolderClick(object? sender, RoutedEventArgs e)
+    private void OnInspectorTabGoToFolderClick(object sender, RoutedEventArgs e)
     {
         if (Vm == null || (sender as Control)?.DataContext is not InspectorTabItem tab) return;
         Vm.GoToFolderInExplorer(tab.File);
     }
 
-    private async void OnInspectorTabCopyPathClick(object? sender, RoutedEventArgs e)
+    private async void OnInspectorTabCopyPathClick(object sender, RoutedEventArgs e)
     {
         if (Vm == null || Clipboard == null || (sender as Control)?.DataContext is not InspectorTabItem tab) return;
         await Clipboard.SetTextAsync(tab.FullPath);
@@ -701,7 +702,7 @@ public partial class MainWindow : Window
         return items;
     }
 
-    private void OnAssetContextMenuOpening(object? sender, System.ComponentModel.CancelEventArgs e)
+    private void OnAssetContextMenuOpening(object sender, System.ComponentModel.CancelEventArgs e)
     {
         if (Vm == null) return;
         var items = GetSelectedAssetItems();
@@ -815,7 +816,7 @@ public partial class MainWindow : Window
             : (isSingle ? "Add to Favorites" : $"Add to Favorites ({items.Count:N0})");
     }
 
-    private void OnToggleAssetFavoriteClick(object? sender, RoutedEventArgs e)
+    private void OnToggleAssetFavoriteClick(object sender, RoutedEventArgs e)
     {
         if (Vm == null) return;
         var items = GetSelectedAssetItems();
@@ -837,22 +838,22 @@ public partial class MainWindow : Window
         await Vm.ExportItemsAsync(items, mode, label);
     }
 
-    private async void OnExportSelectedSmartClick(object? sender, RoutedEventArgs e) => await ExportSelectedWithModeAsync("Smart");
-    private async void OnExportSelectedJsonClick(object? sender, RoutedEventArgs e) => await ExportSelectedWithModeAsync("JSON");
-    private async void OnExportSelectedRawClick(object? sender, RoutedEventArgs e) => await ExportSelectedWithModeAsync("Raw");
-    private async void OnExportSelectedTextureClick(object? sender, RoutedEventArgs e) => await ExportSelectedWithModeAsync("Texture");
-    private async void OnExportSelectedMeshClick(object? sender, RoutedEventArgs e) => await ExportSelectedWithModeAsync("Mesh");
-    private async void OnExportSelectedAnimationClick(object? sender, RoutedEventArgs e) => await ExportSelectedWithModeAsync("Animation");
-    private async void OnExportSelectedAudioClick(object? sender, RoutedEventArgs e) => await ExportSelectedWithModeAsync("Audio");
+    private async void OnExportSelectedSmartClick(object sender, RoutedEventArgs e) => await ExportSelectedWithModeAsync("Smart");
+    private async void OnExportSelectedJsonClick(object sender, RoutedEventArgs e) => await ExportSelectedWithModeAsync("JSON");
+    private async void OnExportSelectedRawClick(object sender, RoutedEventArgs e) => await ExportSelectedWithModeAsync("Raw");
+    private async void OnExportSelectedTextureClick(object sender, RoutedEventArgs e) => await ExportSelectedWithModeAsync("Texture");
+    private async void OnExportSelectedMeshClick(object sender, RoutedEventArgs e) => await ExportSelectedWithModeAsync("Mesh");
+    private async void OnExportSelectedAnimationClick(object sender, RoutedEventArgs e) => await ExportSelectedWithModeAsync("Animation");
+    private async void OnExportSelectedAudioClick(object sender, RoutedEventArgs e) => await ExportSelectedWithModeAsync("Audio");
 
-    private async void OnAudioBankTrackSelected(object? sender, SelectionChangedEventArgs e)
+    private async void OnAudioBankTrackSelected(object sender, SelectionChangedEventArgs e)
     {
         if (Vm == null) return;
         if (AudioBankTrackList?.SelectedItem is AudioTrackEntry track)
             await Vm.SelectAudioTrackAsync(track, autoPlay: true);
     }
 
-    private async void OnExportAudioWavClick(object? sender, RoutedEventArgs e)
+    private async void OnExportAudioWavClick(object sender, RoutedEventArgs e)
     {
         if (Vm?.SelectedAudioTrack == null) return;
         var suggested = System.IO.Path.ChangeExtension(Vm.SelectedAudioTrack.Name, ".wav");
@@ -869,7 +870,7 @@ public partial class MainWindow : Window
             await Vm.ExportCurrentAudioTrackAsync(path, asWav: true);
     }
 
-    private async void OnExportAudioRawClick(object? sender, RoutedEventArgs e)
+    private async void OnExportAudioRawClick(object sender, RoutedEventArgs e)
     {
         if (Vm?.SelectedAudioTrack == null) return;
         var rawExt = Vm.SelectedAudioTrack.SourceFormat.TrimStart('.').ToLowerInvariant();
@@ -886,7 +887,7 @@ public partial class MainWindow : Window
             await Vm.ExportCurrentAudioTrackAsync(path, asWav: false);
     }
 
-    private async void OnExportSelectedSaveAsClick(object? sender, RoutedEventArgs e)
+    private async void OnExportSelectedSaveAsClick(object sender, RoutedEventArgs e)
     {
         if (Vm == null) return;
         var item = GetSelectedAssetItems().FirstOrDefault();
@@ -918,12 +919,12 @@ public partial class MainWindow : Window
         await Vm.ExportFolderAsync(folder, mode);
     }
 
-    private async void OnExportFolderSmartClick(object? sender, RoutedEventArgs e) => await ExportSelectedFolderWithModeAsync("Smart");
-    private async void OnExportFolderJsonClick(object? sender, RoutedEventArgs e) => await ExportSelectedFolderWithModeAsync("JSON");
-    private async void OnExportFolderRawClick(object? sender, RoutedEventArgs e) => await ExportSelectedFolderWithModeAsync("Raw");
-    private async void OnExportFolderTextureClick(object? sender, RoutedEventArgs e) => await ExportSelectedFolderWithModeAsync("Texture");
+    private async void OnExportFolderSmartClick(object sender, RoutedEventArgs e) => await ExportSelectedFolderWithModeAsync("Smart");
+    private async void OnExportFolderJsonClick(object sender, RoutedEventArgs e) => await ExportSelectedFolderWithModeAsync("JSON");
+    private async void OnExportFolderRawClick(object sender, RoutedEventArgs e) => await ExportSelectedFolderWithModeAsync("Raw");
+    private async void OnExportFolderTextureClick(object sender, RoutedEventArgs e) => await ExportSelectedFolderWithModeAsync("Texture");
 
-    private async void OnCopyFolderPathClick(object? sender, RoutedEventArgs e)
+    private async void OnCopyFolderPathClick(object sender, RoutedEventArgs e)
     {
         var folder = ExplorerTreeView?.SelectedItem as FolderNode ?? Vm?.SelectedFolder;
         if (folder == null) return;
@@ -934,7 +935,7 @@ public partial class MainWindow : Window
             Vm.StatusText = $"Copied folder path: {path}";
     }
 
-    private void OnFolderContextMenuOpening(object? sender, System.ComponentModel.CancelEventArgs e)
+    private void OnFolderContextMenuOpening(object sender, System.ComponentModel.CancelEventArgs e)
     {
         if (Vm == null) return;
         var folder = ExplorerTreeView?.SelectedItem as FolderNode ?? Vm.SelectedFolder;
@@ -945,7 +946,7 @@ public partial class MainWindow : Window
             CtxFolderFavorite.Header = Vm.IsFolderFavorited(folder) ? "Remove from Favorites" : "Add to Favorites";
     }
 
-    private void OnToggleFolderFavoriteClick(object? sender, RoutedEventArgs e)
+    private void OnToggleFolderFavoriteClick(object sender, RoutedEventArgs e)
     {
         if (Vm == null) return;
         var folder = ExplorerTreeView?.SelectedItem as FolderNode ?? Vm.SelectedFolder;
@@ -953,10 +954,10 @@ public partial class MainWindow : Window
             Vm.ToggleFolderFavorite(folder);
     }
 
-    private static FavoriteDisplayItem? ExtractFavoriteItem(object? sender)
+    private static FavoriteDisplayItem ExtractFavoriteItem(object sender)
         => (sender as Control)?.DataContext as FavoriteDisplayItem;
 
-    private void OnFavoriteRowPointerPressed(object? sender, Avalonia.Input.PointerPressedEventArgs e)
+    private void OnFavoriteRowPointerPressed(object sender, Avalonia.Input.PointerPressedEventArgs e)
     {
         if (Vm == null || sender is not Control control) return;
         if (!e.GetCurrentPoint(control).Properties.IsLeftButtonPressed) return;
@@ -973,31 +974,31 @@ public partial class MainWindow : Window
             Vm.NavigateToFavorite(fav);
     }
 
-    private void OnFavoriteOpenClick(object? sender, RoutedEventArgs e)
+    private void OnFavoriteOpenClick(object sender, RoutedEventArgs e)
     {
         var fav = ExtractFavoriteItem(sender);
         if (fav != null) Vm?.NavigateToFavorite(fav);
     }
 
-    private void OnFavoriteRemoveClick(object? sender, RoutedEventArgs e)
+    private void OnFavoriteRemoveClick(object sender, RoutedEventArgs e)
     {
         var fav = ExtractFavoriteItem(sender);
         if (fav != null) Vm?.RemoveFavorite(fav);
     }
 
-    private void OnFavoriteMoveUpClick(object? sender, RoutedEventArgs e)
+    private void OnFavoriteMoveUpClick(object sender, RoutedEventArgs e)
     {
         var fav = ExtractFavoriteItem(sender);
         if (fav != null) Vm?.MoveFavorite(fav, -1);
     }
 
-    private void OnFavoriteMoveDownClick(object? sender, RoutedEventArgs e)
+    private void OnFavoriteMoveDownClick(object sender, RoutedEventArgs e)
     {
         var fav = ExtractFavoriteItem(sender);
         if (fav != null) Vm?.MoveFavorite(fav, 1);
     }
 
-    private async void OnFavoriteCopyPathClick(object? sender, RoutedEventArgs e)
+    private async void OnFavoriteCopyPathClick(object sender, RoutedEventArgs e)
     {
         var fav = ExtractFavoriteItem(sender);
         if (fav == null || Clipboard == null) return;
@@ -1006,7 +1007,7 @@ public partial class MainWindow : Window
             Vm.StatusText = $"Copied favorite path: {fav.Path}";
     }
 
-    private async void OnFavoriteRenameClick(object? sender, RoutedEventArgs e)
+    private async void OnFavoriteRenameClick(object sender, RoutedEventArgs e)
     {
         var fav = ExtractFavoriteItem(sender);
         if (fav == null || Vm == null) return;
@@ -1016,7 +1017,7 @@ public partial class MainWindow : Window
             Vm.RenameFavorite(fav, result);
     }
 
-    private async Task<string?> PromptFavoriteAliasAsync(FavoriteDisplayItem fav)
+    private async Task<string> PromptFavoriteAliasAsync(FavoriteDisplayItem fav)
     {
         var input = new TextBox
         {
@@ -1025,7 +1026,7 @@ public partial class MainWindow : Window
             Margin = new Thickness(0, 6, 0, 12)
         };
 
-        string? result = null;
+        string result = null;
         var dlg = new Window
         {
             Title = "Rename Favorite",
@@ -1089,7 +1090,7 @@ public partial class MainWindow : Window
         return result;
     }
 
-    private async void OnSearchBoxKeyDown(object? sender, Avalonia.Input.KeyEventArgs e)
+    private async void OnSearchBoxKeyDown(object sender, Avalonia.Input.KeyEventArgs e)
     {
         if (Vm == null) return;
 
@@ -1110,9 +1111,9 @@ public partial class MainWindow : Window
         }
     }
 
-    private void OnExitClick(object? sender, RoutedEventArgs e) => Close();
+    private void OnExitClick(object sender, RoutedEventArgs e) => Close();
 
-    private async void OnMountWorkspaceClick(object? sender, RoutedEventArgs e)
+    private async void OnMountWorkspaceClick(object sender, RoutedEventArgs e)
     {
         if (Vm == null) return;
         var mode = Vm.SelectedMountMode;
@@ -1157,18 +1158,18 @@ public partial class MainWindow : Window
         await Vm.LoadSelectedProfileWithSnapshotAsync(path, mode);
     }
 
-    private async void OnCompareOldProfileClick(object? sender, RoutedEventArgs e)
+    private async void OnCompareOldProfileClick(object sender, RoutedEventArgs e)
     {
         if (Vm == null || Vm.Profiles.Count == 0) return;
         var dlg = new SelectProfileDialog(Vm.Profiles);
-        var oldProfile = await dlg.ShowDialog<GameProfile?>(this);
+        var oldProfile = await dlg.ShowDialog<GameProfile>(this);
         if (oldProfile != null)
             await Vm.CompareWithProfileAsync(oldProfile);
     }
 
     private bool _isDraggingSplitDiffDivider;
 
-    private void OnSplitDiffDividerPointerPressed(object? sender, PointerPressedEventArgs e)
+    private void OnSplitDiffDividerPointerPressed(object sender, PointerPressedEventArgs e)
     {
         if (Vm == null || !e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
         _isDraggingSplitDiffDivider = true;
@@ -1176,7 +1177,7 @@ public partial class MainWindow : Window
         e.Handled = true;
     }
 
-    private void OnSplitDiffDividerPointerMoved(object? sender, PointerEventArgs e)
+    private void OnSplitDiffDividerPointerMoved(object sender, PointerEventArgs e)
     {
         if (!_isDraggingSplitDiffDivider || Vm == null || SplitDiffContainer == null) return;
         double totalWidth = SplitDiffContainer.Bounds.Width;
@@ -1188,7 +1189,7 @@ public partial class MainWindow : Window
         e.Handled = true;
     }
 
-    private void OnSplitDiffDividerPointerReleased(object? sender, PointerReleasedEventArgs e)
+    private void OnSplitDiffDividerPointerReleased(object sender, PointerReleasedEventArgs e)
     {
         if (!_isDraggingSplitDiffDivider) return;
         _isDraggingSplitDiffDivider = false;
@@ -1196,13 +1197,13 @@ public partial class MainWindow : Window
         e.Handled = true;
     }
 
-    private void OnSplitDiffDividerDoubleTapped(object? sender, TappedEventArgs e)
+    private void OnSplitDiffDividerDoubleTapped(object sender, TappedEventArgs e)
     {
         Vm?.ResetDiffSplitCommand.Execute(null);
         e.Handled = true;
     }
 
-    private void OnTextureCanvasPointerWheelChanged(object? sender, Avalonia.Input.PointerWheelEventArgs e)
+    private void OnTextureCanvasPointerWheelChanged(object sender, Avalonia.Input.PointerWheelEventArgs e)
     {
         if (Vm == null || !Vm.HasTexture) return;
         if (e.Delta.Y > 0)

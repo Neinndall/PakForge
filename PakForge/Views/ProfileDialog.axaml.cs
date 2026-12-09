@@ -9,7 +9,7 @@ namespace PakForge.Views;
 
 public partial class ProfileDialog : Window
 {
-    public GameProfile? ResultProfile { get; private set; }
+    public GameProfile ResultProfile { get; private set; }
 
     public ProfileDialog()
     {
@@ -17,7 +17,7 @@ public partial class ProfileDialog : Window
         DataContext = new ProfileDialogViewModel();
     }
 
-    public ProfileDialog(GameProfile? existing)
+    public ProfileDialog(GameProfile existing)
     {
         InitializeComponent();
         DataContext = new ProfileDialogViewModel(existing);
@@ -25,7 +25,7 @@ public partial class ProfileDialog : Window
 
     private ProfileDialogViewModel Vm => (ProfileDialogViewModel)DataContext!;
 
-    private async void OnBrowseGameDir(object? sender, RoutedEventArgs e)
+    private async void OnBrowseGameDir(object sender, RoutedEventArgs e)
     {
         var folders = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
         {
@@ -42,18 +42,18 @@ public partial class ProfileDialog : Window
         }
     }
 
-    private async void OnGenerateUsmap(object? sender, RoutedEventArgs e)
+    private async void OnGenerateUsmap(object sender, RoutedEventArgs e)
     {
         if (!System.Enum.TryParse<CUE4Parse.UE4.Versions.EGame>(Vm.SelectedEngineVersion, out var eGame))
             eGame = CUE4Parse.UE4.Versions.EGame.GAME_UE5_4;
 
         var dlg = new StaticMappingDialog(Vm.DirectoryPath, Vm.Name, eGame, showAssignOption: false);
-        var generated = await dlg.ShowDialog<string?>(this);
+        var generated = await dlg.ShowDialog<string>(this);
         if (!string.IsNullOrEmpty(generated))
             Vm.UsmapPath = generated;
     }
 
-    private async void OnBrowseUsmap(object? sender, RoutedEventArgs e)
+    private async void OnBrowseUsmap(object sender, RoutedEventArgs e)
     {
         var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
         {
@@ -71,7 +71,7 @@ public partial class ProfileDialog : Window
             Vm.UsmapPath = path;
     }
 
-    private async void OnBrowseExportDir(object? sender, RoutedEventArgs e)
+    private async void OnBrowseExportDir(object sender, RoutedEventArgs e)
     {
         var folders = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
         {
@@ -84,13 +84,13 @@ public partial class ProfileDialog : Window
             Vm.ExportDirectory = path;
     }
 
-    private void OnCancel(object? sender, RoutedEventArgs e)
+    private void OnCancel(object sender, RoutedEventArgs e)
     {
         ResultProfile = null;
         Close(null);
     }
 
-    private void OnSave(object? sender, RoutedEventArgs e)
+    private void OnSave(object sender, RoutedEventArgs e)
     {
         ResultProfile = Vm.BuildProfile();
         Close(ResultProfile);

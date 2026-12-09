@@ -171,7 +171,7 @@ public sealed partial class FavoriteDisplayItem : ObservableObject
     public string ToolTipText => IsAvailable ? Path : $"{Path}\n(Not found in current mount)";
     public double RowOpacity => IsAvailable ? 1.0 : 0.45;
 
-    public IImage? FolderIcon => IsFolder ? IconCatalog.GetFolderIcon(BaseName, string.IsNullOrEmpty(Path.Trim('/'))) : null;
+    public IImage FolderIcon => IsFolder ? IconCatalog.GetFolderIcon(BaseName, string.IsNullOrEmpty(Path.Trim('/'))) : null;
     public Geometry FileIconGeometry => IsFolder ? IconCatalog.Folder : VirtualFileItem.GetIconGeometryForExtension(Extension);
     public string FileIconColor => IsFolder ? "#F59E0B" : VirtualFileItem.GetIconColorForExtension(Extension);
 }

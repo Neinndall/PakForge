@@ -10,7 +10,7 @@ namespace PakForge.Services;
 
 public static class TextureBitmapHelper
 {
-    public static Bitmap? CreateBitmap(TexturePreviewData tex, string channelMode)
+    public static Bitmap CreateBitmap(TexturePreviewData tex, string channelMode)
     {
         if (channelMode == "RGBA" || tex.RgbaPixels.Length < tex.Width * tex.Height * 4)
         {
@@ -83,7 +83,7 @@ public static class TextureBitmapHelper
         return wb;
     }
 
-    public static Bitmap? CreatePixelDiffBitmap(TexturePreviewData oldTex, TexturePreviewData newTex, out double changedPercent)
+    public static Bitmap CreatePixelDiffBitmap(TexturePreviewData oldTex, TexturePreviewData newTex, out double changedPercent)
     {
         changedPercent = 0;
         int w = Math.Max(oldTex.Width, newTex.Width);

@@ -68,7 +68,7 @@ public sealed class WorkspaceLoadSummary
 
 public sealed class UnrealWorkspaceService : IDisposable
 {
-    private DefaultFileProvider? _provider;
+    private DefaultFileProvider _provider;
     private readonly object _gate = new();
     private List<VirtualFileItem> _loadedFiles = [];
     private Dictionary<uint, string> _wwiseEventHashLookup = [];
@@ -409,7 +409,7 @@ public sealed class UnrealWorkspaceService : IDisposable
         }
     }
 
-    public Task<AssetInspectionResult> InspectAssetAsync(VirtualFileItem item, CancellationToken ct = default, Action<string>? onProgress = null)
+    public Task<AssetInspectionResult> InspectAssetAsync(VirtualFileItem item, CancellationToken ct = default, Action<string> onProgress = null)
     {
         return Task.Run(() => InspectAssetCore(item, ct, onProgress), ct);
     }
@@ -417,7 +417,7 @@ public sealed class UnrealWorkspaceService : IDisposable
     public bool TryExportJsonFast(VirtualFileItem item, out string jsonText)
     {
         jsonText = string.Empty;
-        DefaultFileProvider? provider;
+        DefaultFileProvider provider;
         lock (_gate) provider = _provider;
         if (provider == null) return false;
 
@@ -458,9 +458,9 @@ public sealed class UnrealWorkspaceService : IDisposable
         }
     }
 
-    private AssetInspectionResult InspectAssetCore(VirtualFileItem item, CancellationToken ct, Action<string>? onProgress = null)
+    private AssetInspectionResult InspectAssetCore(VirtualFileItem item, CancellationToken ct, Action<string> onProgress = null)
     {
-        DefaultFileProvider? provider;
+        DefaultFileProvider provider;
         lock (_gate) provider = _provider;
         if (provider == null)
             throw new InvalidOperationException("No game workspace is currently loaded.");
@@ -627,7 +627,7 @@ public sealed class UnrealWorkspaceService : IDisposable
             Tracks = [track]
         };
 
-        var metadata = new Dictionary<string, object?>
+        var metadata = new Dictionary<string, object>
         {
             ["Path"] = item.Path,
             ["Format"] = fmt,
@@ -658,7 +658,7 @@ public sealed class UnrealWorkspaceService : IDisposable
     {
         var ext = item.Extension.ToLowerInvariant();
         var tracks = new List<AudioTrackEntry>();
-        string? warning = null;
+        string warning = null;
         string jsonText;
 
         try
@@ -718,7 +718,7 @@ public sealed class UnrealWorkspaceService : IDisposable
             jsonText = $"// Failed to parse Wwise bank '{item.Path}'\n// Error: {ex.Message}";
         }
 
-        AudioPreviewData? audio = tracks.Count > 0
+        AudioPreviewData audio = tracks.Count > 0
             ? new AudioPreviewData
             {
                 Title = item.Name,
@@ -742,7 +742,7 @@ public sealed class UnrealWorkspaceService : IDisposable
         };
     }
 
-    private AudioPreviewData? TryDecodePackageAudio(DefaultFileProvider provider, IReadOnlyList<UObject> exports, string assetPath, string? serializedJson, out string? warning)
+    private AudioPreviewData TryDecodePackageAudio(DefaultFileProvider provider, IReadOnlyList<UObject> exports, string assetPath, string serializedJson, out string warning)
     {
         warning = null;
         var assetName = Path.GetFileNameWithoutExtension(assetPath);
@@ -838,10 +838,10 @@ public sealed class UnrealWorkspaceService : IDisposable
         return null;
     }
 
-    private Dictionary<uint, string> BuildCombinedBankEventLookup(DefaultFileProvider provider, string bankBaseName, IEnumerable<string>? extraEventNames)
+    private Dictionary<uint, string> BuildCombinedBankEventLookup(DefaultFileProvider provider, string bankBaseName, IEnumerable<string> extraEventNames)
     {
         Dictionary<uint, string> baseLookup;
-        string? companionUasset = null;
+        string companionUasset = null;
         lock (_gate)
         {
             baseLookup = _wwiseEventHashLookup;
@@ -879,7 +879,7 @@ public sealed class UnrealWorkspaceService : IDisposable
         return combined;
     }
 
-    private string? FindNonLocalizedSiblingBank(string localizedBnkPath)
+    private string FindNonLocalizedSiblingBank(string localizedBnkPath)
     {
         var norm = localizedBnkPath.Replace('\\', '/');
         var fileName = Path.GetFileName(norm);
@@ -897,7 +897,7 @@ public sealed class UnrealWorkspaceService : IDisposable
         return null;
     }
 
-    private AudioPreviewData? TryResolveAkAudioBankAsset(DefaultFileProvider provider, string bankName, string assetPath, string serializedJson)
+    private AudioPreviewData TryResolveAkAudioBankAsset(DefaultFileProvider provider, string bankName, string assetPath, string serializedJson)
     {
         try
         {
@@ -1053,7 +1053,7 @@ public sealed class UnrealWorkspaceService : IDisposable
         }
     }
 
-    private AudioPreviewData? TryResolveAkAudioEventStreams(DefaultFileProvider provider, string eventName, string assetPath, string serializedJson)
+    private AudioPreviewData TryResolveAkAudioEventStreams(DefaultFileProvider provider, string eventName, string assetPath, string serializedJson)
     {
         try
         {
@@ -1220,7 +1220,7 @@ public sealed class UnrealWorkspaceService : IDisposable
         var ext = item.Extension.ToLowerInvariant();
         var texture = TryDecodeStandaloneImage(Path.GetFileNameWithoutExtension(item.Name), ext, rawBytes, out var warning);
 
-        var metadata = new Dictionary<string, object?>
+        var metadata = new Dictionary<string, object>
         {
             ["Path"] = item.Path,
             ["Format"] = ext.TrimStart('.').ToUpperInvariant(),
@@ -1252,7 +1252,7 @@ public sealed class UnrealWorkspaceService : IDisposable
         };
     }
 
-    public static TexturePreviewData? TryDecodeStandaloneImage(string name, string extension, byte[] rawBytes, out string? warning)
+    public static TexturePreviewData TryDecodeStandaloneImage(string name, string extension, byte[] rawBytes, out string warning)
     {
         warning = null;
         if (rawBytes.Length == 0)
@@ -1366,19 +1366,19 @@ public sealed class UnrealWorkspaceService : IDisposable
         }
     }
 
-    private AssetInspectionResult InspectPackage(DefaultFileProvider provider, VirtualFileItem item, byte[] rawBytes, string hexPreview, CancellationToken ct, Action<string>? onProgress = null)
+    private AssetInspectionResult InspectPackage(DefaultFileProvider provider, VirtualFileItem item, byte[] rawBytes, string hexPreview, CancellationToken ct, Action<string> onProgress = null)
     {
         string jsonText;
         var exportTypes = new List<string>();
-        TexturePreviewData? texturePreview = null;
-        MeshPreviewData? meshPreview = null;
-        List<SceneMeshEntry>? worldSceneMeshes = null;
-        List<SceneLightData>? worldSceneLights = null;
-        ProceduralMapMetadata? proceduralMapMeta = null;
-        AnimationClipData? animationClip = null;
-        AudioPreviewData? audioPreview = null;
-        StructuredTableData? tableData = null;
-        string? warning = null;
+        TexturePreviewData texturePreview = null;
+        MeshPreviewData meshPreview = null;
+        List<SceneMeshEntry> worldSceneMeshes = null;
+        List<SceneLightData> worldSceneLights = null;
+        ProceduralMapMetadata proceduralMapMeta = null;
+        AnimationClipData animationClip = null;
+        AudioPreviewData audioPreview = null;
+        StructuredTableData tableData = null;
+        string warning = null;
 
         try
         {
@@ -1510,15 +1510,15 @@ public sealed class UnrealWorkspaceService : IDisposable
         };
     }
 
-    public Task<(List<SceneMeshEntry> Entries, List<SceneLightData> Lights, ProceduralMapMetadata Metadata, string? Warning)> RegenerateProceduralMapAsync(
+    public Task<(List<SceneMeshEntry> Entries, List<SceneLightData> Lights, ProceduralMapMetadata Metadata, string Warning)> RegenerateProceduralMapAsync(
         string mapAssetPath,
         int seed,
         CancellationToken ct = default,
-        Action<string>? onProgress = null)
+        Action<string> onProgress = null)
     {
         return Task.Run(() =>
         {
-            DefaultFileProvider? provider;
+            DefaultFileProvider provider;
             List<VirtualFileItem> loadedFiles;
             lock (_gate)
             {
@@ -1556,7 +1556,7 @@ public sealed class UnrealWorkspaceService : IDisposable
         }, ct);
     }
 
-    private static TexturePreviewData? TryDecodeTexture(UTexture2D tex, out string? warning)
+    private static TexturePreviewData TryDecodeTexture(UTexture2D tex, out string warning)
     {
         warning = null;
         try
@@ -1570,7 +1570,7 @@ public sealed class UnrealWorkspaceService : IDisposable
 
             var pngData = cTex.Encode(new ExportOptions(textureFormat: ETextureFormat.Png), out _);
             var rgba = cTex.Data ?? [];
-            byte[]? ddsData = rgba.Length >= cTex.Width * cTex.Height * 4
+            byte[] ddsData = rgba.Length >= cTex.Width * cTex.Height * 4
                 ? BuildRgbaDds(cTex.Width, cTex.Height, rgba)
                 : null;
 
@@ -1594,16 +1594,16 @@ public sealed class UnrealWorkspaceService : IDisposable
         }
     }
 
-    private static List<SceneMeshEntry>? TryDecodeWorldMap(
+    private static List<SceneMeshEntry> TryDecodeWorldMap(
         IReadOnlyList<UObject> exports,
         string mapPath,
         CancellationToken ct,
-        out string? warning)
+        out string warning)
     {
         warning = null;
         var entries = new List<SceneMeshEntry>();
-        var meshCache = new Dictionary<string, MeshPreviewData?>(StringComparer.OrdinalIgnoreCase);
-        var textureCache = new Dictionary<string, MeshTextureMap?>(StringComparer.OrdinalIgnoreCase);
+        var meshCache = new Dictionary<string, MeshPreviewData>(StringComparer.OrdinalIgnoreCase);
+        var textureCache = new Dictionary<string, MeshTextureMap>(StringComparer.OrdinalIgnoreCase);
         int actorIdx = 0;
 
         try
@@ -1635,12 +1635,12 @@ public sealed class UnrealWorkspaceService : IDisposable
                     var compWorldUe = ComputeComponentWorldMatrixUe(smComp);
                     var compWorldGl = MeshPreviewData.UnrealToOpenGlBasis * compWorldUe * MeshPreviewData.UnrealToOpenGlBasis;
 
-                    string? outerName = smComp.Outer?.Name.Text;
+                    string outerName = smComp.Outer?.Name.Text;
                     string actorName = !string.IsNullOrWhiteSpace(outerName) && !outerName.Equals("PersistentLevel", StringComparison.OrdinalIgnoreCase)
                         ? outerName
                         : smComp.Name;
 
-                    List<Matrix4x4>? instMatricesGl = null;
+                    List<Matrix4x4> instMatricesGl = null;
                     if (smComp is UInstancedStaticMeshComponent ism && ism.PerInstanceSMData is { Length: > 0 } instData)
                     {
                         instMatricesGl = new List<Matrix4x4>(instData.Length);
@@ -1692,7 +1692,7 @@ public sealed class UnrealWorkspaceService : IDisposable
                     var compWorldUe = ComputeComponentWorldMatrixUe(skComp);
                     var compWorldGl = MeshPreviewData.UnrealToOpenGlBasis * compWorldUe * MeshPreviewData.UnrealToOpenGlBasis;
 
-                    string? outerName = skComp.Outer?.Name.Text;
+                    string outerName = skComp.Outer?.Name.Text;
                     string actorName = !string.IsNullOrWhiteSpace(outerName) && !outerName.Equals("PersistentLevel", StringComparison.OrdinalIgnoreCase)
                         ? outerName
                         : skComp.Name;
@@ -1719,7 +1719,7 @@ public sealed class UnrealWorkspaceService : IDisposable
         return entries.Count > 0 ? entries : null;
     }
 
-    private static UStaticMesh? ResolveStaticMeshFromComponent(UStaticMeshComponent comp)
+    private static UStaticMesh ResolveStaticMeshFromComponent(UStaticMeshComponent comp)
     {
         try
         {
@@ -1741,11 +1741,11 @@ public sealed class UnrealWorkspaceService : IDisposable
         return null;
     }
 
-    private static USkeletalMesh? ResolveSkeletalMeshFromComponent(USkeletalMeshComponent comp)
+    private static USkeletalMesh ResolveSkeletalMeshFromComponent(USkeletalMeshComponent comp)
     {
         try
         {
-            if (comp.TryGetValue(out FPackageIndex? idx, "SkeletalMesh") || comp.TryGetValue(out idx, "SkinnedAsset"))
+            if (comp.TryGetValue(out FPackageIndex idx, "SkeletalMesh") || comp.TryGetValue(out idx, "SkinnedAsset"))
             {
                 if (idx != null && idx.TryLoad<USkeletalMesh>(out var sk) && sk != null)
                     return sk;
@@ -1753,7 +1753,7 @@ public sealed class UnrealWorkspaceService : IDisposable
 
             if (comp.Template != null && comp.Template.TryLoad<USkeletalMeshComponent>(out var tmpl) && tmpl != null)
             {
-                if (tmpl.TryGetValue(out FPackageIndex? tIdx, "SkeletalMesh") || tmpl.TryGetValue(out tIdx, "SkinnedAsset"))
+                if (tmpl.TryGetValue(out FPackageIndex tIdx, "SkeletalMesh") || tmpl.TryGetValue(out tIdx, "SkinnedAsset"))
                 {
                     if (tIdx != null && tIdx.TryLoad<USkeletalMesh>(out var tmplSk) && tmplSk != null)
                         return tmplSk;
@@ -1771,12 +1771,12 @@ public sealed class UnrealWorkspaceService : IDisposable
     {
         var chain = new List<USceneComponent>();
         var visited = new HashSet<UObject>();
-        USceneComponent? cur = comp;
+        USceneComponent cur = comp;
 
         while (cur != null && chain.Count < 16 && visited.Add(cur))
         {
             chain.Add(cur);
-            if (cur.TryGetValue(out FPackageIndex? parentIdx, "AttachParent") &&
+            if (cur.TryGetValue(out FPackageIndex parentIdx, "AttachParent") &&
                 parentIdx != null &&
                 parentIdx.TryLoad<USceneComponent>(out var parentComp) &&
                 parentComp != null)
@@ -1815,7 +1815,7 @@ public sealed class UnrealWorkspaceService : IDisposable
         return world;
     }
 
-    private static List<SceneLightData>? ExtractWorldLights(List<UObject> exports)
+    private static List<SceneLightData> ExtractWorldLights(List<UObject> exports)
     {
         var lights = new List<SceneLightData>();
         foreach (var exp in exports)
@@ -1890,11 +1890,11 @@ public sealed class UnrealWorkspaceService : IDisposable
             .ToList();
     }
 
-    private static FPackageIndex?[]? ExtractOverrideMaterials(UObject comp)
+    private static FPackageIndex[] ExtractOverrideMaterials(UObject comp)
     {
         try
         {
-            if (comp.TryGetValue(out FPackageIndex[]? overrides, "OverrideMaterials") && overrides is { Length: > 0 })
+            if (comp.TryGetValue(out FPackageIndex[] overrides, "OverrideMaterials") && overrides is { Length: > 0 })
             {
                 if (overrides.Any(o => o != null && !o.IsNull))
                     return overrides;
@@ -1907,7 +1907,7 @@ public sealed class UnrealWorkspaceService : IDisposable
         return null;
     }
 
-    private static string BuildMeshCacheKey(string baseMeshPath, FPackageIndex?[]? overrideMaterials)
+    private static string BuildMeshCacheKey(string baseMeshPath, FPackageIndex[] overrideMaterials)
     {
         if (overrideMaterials == null || overrideMaterials.Length == 0)
             return baseMeshPath;
@@ -1922,7 +1922,7 @@ public sealed class UnrealWorkspaceService : IDisposable
         return sb.ToString();
     }
 
-    private static MeshMaterialDto[] ApplyOverrideMaterials(MeshMaterialDto[]? baseMaterials, FPackageIndex?[]? overrideMaterials)
+    private static MeshMaterialDto[] ApplyOverrideMaterials(MeshMaterialDto[] baseMaterials, FPackageIndex[] overrideMaterials)
     {
         if (baseMaterials == null || baseMaterials.Length == 0)
             return [];
@@ -1945,13 +1945,13 @@ public sealed class UnrealWorkspaceService : IDisposable
         return merged;
     }
 
-    private static MeshPreviewData? TryDecodeStaticMesh(
+    private static MeshPreviewData TryDecodeStaticMesh(
         UStaticMesh staticMesh,
         string assetPath,
-        out string? warning,
-        IDictionary<string, MeshTextureMap?>? sharedTextureCache = null,
+        out string warning,
+        IDictionary<string, MeshTextureMap> sharedTextureCache = null,
         bool lod0Only = false,
-        FPackageIndex?[]? overrideMaterials = null)
+        FPackageIndex[] overrideMaterials = null)
     {
         warning = null;
         try
@@ -2003,13 +2003,13 @@ public sealed class UnrealWorkspaceService : IDisposable
         }
     }
 
-    private static MeshPreviewData? TryDecodeSkeletalMesh(
+    private static MeshPreviewData TryDecodeSkeletalMesh(
         USkeletalMesh skeletalMesh,
         string assetPath,
-        out string? warning,
-        IDictionary<string, MeshTextureMap?>? sharedTextureCache = null,
+        out string warning,
+        IDictionary<string, MeshTextureMap> sharedTextureCache = null,
         bool lod0Only = false,
-        FPackageIndex?[]? overrideMaterials = null)
+        FPackageIndex[] overrideMaterials = null)
     {
         warning = null;
         try
@@ -2100,7 +2100,7 @@ public sealed class UnrealWorkspaceService : IDisposable
         };
     }
 
-    private static List<MeshBoneData> BuildBoneHierarchy(MeshBoneDto[]? dtoBones)
+    private static List<MeshBoneData> BuildBoneHierarchy(MeshBoneDto[] dtoBones)
     {
         var result = new List<MeshBoneData>();
         if (dtoBones == null || dtoBones.Length == 0)
@@ -2143,7 +2143,7 @@ public sealed class UnrealWorkspaceService : IDisposable
         return result;
     }
 
-    private static AnimationClipData? TryDecodeAnimation(UAnimationAsset animAsset, string assetPath, out string? warning)
+    private static AnimationClipData TryDecodeAnimation(UAnimationAsset animAsset, string assetPath, out string warning)
     {
         warning = null;
         try
@@ -2226,8 +2226,8 @@ public sealed class UnrealWorkspaceService : IDisposable
         var verts = lod.Vertices;
         const int stride = MeshLodData.VertexStrideFloats;
         var interleaved = new float[verts.Length * stride];
-        float[]? boneIndices = boneCount > 0 ? new float[verts.Length * 4] : null;
-        float[]? boneWeights = boneCount > 0 ? new float[verts.Length * 4] : null;
+        float[] boneIndices = boneCount > 0 ? new float[verts.Length * 4] : null;
+        float[] boneWeights = boneCount > 0 ? new float[verts.Length * 4] : null;
 
         for (int v = 0; v < verts.Length; v++)
         {
@@ -2317,7 +2317,7 @@ public sealed class UnrealWorkspaceService : IDisposable
         };
     }
 
-    private static List<MeshSectionData> BuildMeshSections(MeshSectionDto[]? dtoSections, int totalIndexCount, List<MeshMaterialData> materials)
+    private static List<MeshSectionData> BuildMeshSections(MeshSectionDto[] dtoSections, int totalIndexCount, List<MeshMaterialData> materials)
     {
         var result = new List<MeshSectionData>();
         if (dtoSections != null)
@@ -2359,14 +2359,14 @@ public sealed class UnrealWorkspaceService : IDisposable
     }
 
     private static List<MeshMaterialData> ResolveMeshMaterials(
-        MeshMaterialDto[]? dtoMaterials,
-        IDictionary<string, MeshTextureMap?>? sharedTextureCache = null)
+        MeshMaterialDto[] dtoMaterials,
+        IDictionary<string, MeshTextureMap> sharedTextureCache = null)
     {
         var list = new List<MeshMaterialData>();
         if (dtoMaterials == null || dtoMaterials.Length == 0)
             return list;
 
-        IDictionary<string, MeshTextureMap?> decodedCache = sharedTextureCache ?? new Dictionary<string, MeshTextureMap?>(StringComparer.OrdinalIgnoreCase);
+        IDictionary<string, MeshTextureMap> decodedCache = sharedTextureCache ?? new Dictionary<string, MeshTextureMap>(StringComparer.OrdinalIgnoreCase);
 
         for (int i = 0; i < dtoMaterials.Length; i++)
         {
@@ -2383,13 +2383,13 @@ public sealed class UnrealWorkspaceService : IDisposable
             Vector3 ormChannelMap = new(0, 1, 2);
             var shadingProfile = MaterialShadingProfile.DefaultLit;
 
-            UTexture2D? diffuseTex = null;
-            UTexture2D? normalTex = null;
-            UTexture2D? ormTex = null;
-            string? ormParamHint = null;
-            UTexture2D? occlusionTex = null;
-            UTexture2D? emissiveTex = null;
-            UTexture2D? opacityTex = null;
+            UTexture2D diffuseTex = null;
+            UTexture2D normalTex = null;
+            UTexture2D ormTex = null;
+            string ormParamHint = null;
+            UTexture2D occlusionTex = null;
+            UTexture2D emissiveTex = null;
+            UTexture2D opacityTex = null;
 
             try
             {
@@ -2645,14 +2645,14 @@ public sealed class UnrealWorkspaceService : IDisposable
         return list;
     }
 
-    private static MeshTextureMap? DecodeTextureCached(UTexture2D? tex, IDictionary<string, MeshTextureMap?> cache)
+    private static MeshTextureMap DecodeTextureCached(UTexture2D tex, IDictionary<string, MeshTextureMap> cache)
     {
         if (tex == null) return null;
         string key = tex.GetPathName();
         if (cache.TryGetValue(key, out var cached))
             return cached;
 
-        MeshTextureMap? map = null;
+        MeshTextureMap map = null;
         try
         {
             var decoded = tex.Decode(new ExportOptions());
@@ -2686,7 +2686,7 @@ public sealed class UnrealWorkspaceService : IDisposable
         return map;
     }
 
-    private static bool IsPlaceholderTexture(UTexture2D? tex)
+    private static bool IsPlaceholderTexture(UTexture2D tex)
     {
         if (tex == null) return true;
         string name = (tex.Name ?? string.Empty).ToLowerInvariant();
@@ -2702,7 +2702,7 @@ public sealed class UnrealWorkspaceService : IDisposable
             or "t_black" or "t_white" or "t_black_01" or "t_white_01";
     }
 
-    private static UTexture2D? PickExplicitPrimaryDiffuse(IReadOnlyDictionary<string, UTexture> micTextures)
+    private static UTexture2D PickExplicitPrimaryDiffuse(IReadOnlyDictionary<string, UTexture> micTextures)
     {
         foreach (var kvp in micTextures)
         {
@@ -2722,7 +2722,7 @@ public sealed class UnrealWorkspaceService : IDisposable
         return null;
     }
 
-    private static UTexture2D? PickExplicitPrimaryNormal(IReadOnlyDictionary<string, UTexture> textures)
+    private static UTexture2D PickExplicitPrimaryNormal(IReadOnlyDictionary<string, UTexture> textures)
     {
         foreach (var kvp in textures)
         {
@@ -2739,7 +2739,7 @@ public sealed class UnrealWorkspaceService : IDisposable
         return null;
     }
 
-    private static UTexture2D? PickExplicitPrimaryOrm(IReadOnlyDictionary<string, UTexture> textures)
+    private static UTexture2D PickExplicitPrimaryOrm(IReadOnlyDictionary<string, UTexture> textures)
     {
         foreach (var kvp in textures)
         {
@@ -2756,7 +2756,7 @@ public sealed class UnrealWorkspaceService : IDisposable
         return null;
     }
 
-    private static bool IsNonColorDiffuseName(string? texName)
+    private static bool IsNonColorDiffuseName(string texName)
     {
         if (string.IsNullOrEmpty(texName)) return false;
         string name = texName.ToLowerInvariant();
@@ -2768,7 +2768,7 @@ public sealed class UnrealWorkspaceService : IDisposable
                name.EndsWith("_n") || name.EndsWith("_orm") || name.EndsWith("_m") || name.EndsWith("_a");
     }
 
-    private static bool IsNonEmissiveFallbackName(string? texName)
+    private static bool IsNonEmissiveFallbackName(string texName)
     {
         if (string.IsNullOrEmpty(texName)) return true;
         string name = texName.ToLowerInvariant();
@@ -2778,7 +2778,7 @@ public sealed class UnrealWorkspaceService : IDisposable
                name.Contains("dissolve") || name.Contains("default");
     }
 
-    private static Vector3 InferOrmChannelsFromName(string? texName)
+    private static Vector3 InferOrmChannelsFromName(string texName)
     {
         if (string.IsNullOrWhiteSpace(texName))
             return new Vector3(-1, 1, -1);
@@ -2837,9 +2837,9 @@ public sealed class UnrealWorkspaceService : IDisposable
         _ => MaterialShadingProfile.DefaultLit
     };
 
-    private static UTexture2D? PickBestNormalTexture(IReadOnlyDictionary<string, UTexture> textures)
+    private static UTexture2D PickBestNormalTexture(IReadOnlyDictionary<string, UTexture> textures)
     {
-        UTexture2D? best = null;
+        UTexture2D best = null;
         int bestScore = 0;
 
         foreach (var kvp in textures)
@@ -2862,9 +2862,9 @@ public sealed class UnrealWorkspaceService : IDisposable
         return best;
     }
 
-    private static UTexture2D? PickBestOrmTexture(IReadOnlyDictionary<string, UTexture> textures)
+    private static UTexture2D PickBestOrmTexture(IReadOnlyDictionary<string, UTexture> textures)
     {
-        UTexture2D? best = null;
+        UTexture2D best = null;
         int bestScore = 0;
 
         foreach (var kvp in textures)
@@ -2888,9 +2888,9 @@ public sealed class UnrealWorkspaceService : IDisposable
         return best;
     }
 
-    private static UTexture2D? PickBestOpacityTexture(IReadOnlyDictionary<string, UTexture> textures)
+    private static UTexture2D PickBestOpacityTexture(IReadOnlyDictionary<string, UTexture> textures)
     {
-        UTexture2D? best = null;
+        UTexture2D best = null;
         int bestScore = 0;
 
         foreach (var kvp in textures)
@@ -2919,9 +2919,9 @@ public sealed class UnrealWorkspaceService : IDisposable
         return best;
     }
 
-    private static UTexture2D? PickBestEmissiveTexture(IReadOnlyDictionary<string, UTexture> textures)
+    private static UTexture2D PickBestEmissiveTexture(IReadOnlyDictionary<string, UTexture> textures)
     {
-        UTexture2D? best = null;
+        UTexture2D best = null;
         int bestScore = 0;
 
         foreach (var kvp in textures)
@@ -2952,9 +2952,9 @@ public sealed class UnrealWorkspaceService : IDisposable
         return best;
     }
 
-    private static UTexture2D? PickBestDiffuseTexture(IReadOnlyDictionary<string, UTexture> textures)
+    private static UTexture2D PickBestDiffuseTexture(IReadOnlyDictionary<string, UTexture> textures)
     {
-        UTexture2D? best = null;
+        UTexture2D best = null;
         int bestScore = int.MinValue;
 
         foreach (var kvp in textures)
@@ -3009,7 +3009,7 @@ public sealed class UnrealWorkspaceService : IDisposable
     {
         return Task.Run(() =>
         {
-            DefaultFileProvider? provider;
+            DefaultFileProvider provider;
             lock (_gate) provider = _provider;
             if (provider == null)
                 throw new InvalidOperationException("No game workspace is currently loaded.");
@@ -3031,8 +3031,8 @@ public sealed class UnrealWorkspaceService : IDisposable
                 ? new ActorXMeshFormat()
                 : new GltfMeshFormat(session);
 
-            IReadOnlyDictionary<string, string>? materialPaths = null;
-            IReadOnlyList<ExportFile>? files = null;
+            IReadOnlyDictionary<string, string> materialPaths = null;
+            IReadOnlyList<ExportFile> files = null;
 
             var staticMesh = exports.OfType<UStaticMesh>().FirstOrDefault();
             if (staticMesh != null)
@@ -3085,7 +3085,7 @@ public sealed class UnrealWorkspaceService : IDisposable
     {
         return Task.Run(() =>
         {
-            DefaultFileProvider? provider;
+            DefaultFileProvider provider;
             lock (_gate) provider = _provider;
             if (provider == null)
                 throw new InvalidOperationException("No game workspace is currently loaded.");
@@ -3234,7 +3234,7 @@ public sealed class UnrealWorkspaceService : IDisposable
         };
     }
 
-    private static string FormatPropertyValue(object? val)
+    private static string FormatPropertyValue(object val)
     {
         if (val == null) return string.Empty;
         if (val is string s) return s;
@@ -3276,13 +3276,13 @@ public sealed class UnrealWorkspaceService : IDisposable
         IEnumerable<VirtualFileItem> items,
         string outputRoot,
         string mode,
-        ExportSettings? settings = null,
-        IProgress<(int Done, int Total, string Current)>? progress = null,
+        ExportSettings settings = null,
+        IProgress<(int Done, int Total, string Current)> progress = null,
         CancellationToken ct = default)
     {
         return Task.Run(() =>
         {
-            DefaultFileProvider? provider;
+            DefaultFileProvider provider;
             lock (_gate) provider = _provider;
             if (provider == null)
                 throw new InvalidOperationException("No game workspace is currently loaded.");
@@ -3549,7 +3549,7 @@ public sealed class UnrealWorkspaceService : IDisposable
     public bool TryReadRawBytes(string path, out byte[] bytes)
     {
         bytes = [];
-        DefaultFileProvider? provider;
+        DefaultFileProvider provider;
         lock (_gate) provider = _provider;
         if (provider == null) return false;
         if (provider.TrySaveAsset(path, out var saved) && saved != null)
@@ -3560,7 +3560,7 @@ public sealed class UnrealWorkspaceService : IDisposable
         return false;
     }
 
-    private static TexturePreviewData? TryDecodeSvgImage(string name, byte[] rawBytes, out string? warning)
+    private static TexturePreviewData TryDecodeSvgImage(string name, byte[] rawBytes, out string warning)
     {
         warning = null;
         try
@@ -3628,7 +3628,7 @@ public sealed class UnrealWorkspaceService : IDisposable
             ".uproject" or ".uplugin" or ".locres" or ".md" or ".yaml" or ".yml" or ".svg";
     }
 
-    public static bool MatchesContentBytes(byte[] rawBytes, string extension, string query, Regex? regex)
+    public static bool MatchesContentBytes(byte[] rawBytes, string extension, string query, Regex regex)
     {
         if (rawBytes.Length == 0 || string.IsNullOrEmpty(query))
             return false;
@@ -3661,17 +3661,17 @@ public sealed class UnrealWorkspaceService : IDisposable
         IReadOnlyList<VirtualFileItem> candidates,
         string query,
         bool useRegex,
-        IProgress<(int Scanned, int Total, int Matches)>? progress = null,
+        IProgress<(int Scanned, int Total, int Matches)> progress = null,
         CancellationToken ct = default)
     {
         return Task.Run(() =>
         {
-            DefaultFileProvider? provider;
+            DefaultFileProvider provider;
             lock (_gate) provider = _provider;
             if (provider == null || candidates.Count == 0 || string.IsNullOrWhiteSpace(query))
                 return new List<VirtualFileItem>();
 
-            Regex? regex = null;
+            Regex regex = null;
             if (useRegex)
                 regex = new Regex(query, RegexOptions.IgnoreCase | RegexOptions.Compiled);
 

@@ -12,15 +12,15 @@ namespace PakForge.Services;
 public sealed class AudioService : IDisposable
 {
     private readonly object _gate = new();
-    private WaveOutEvent? _waveOut;
-    private WaveFileReader? _reader;
-    private MemoryStream? _stream;
+    private WaveOutEvent _waveOut;
+    private WaveFileReader _reader;
+    private MemoryStream _stream;
     private float _volume = 0.85f;
     private bool _isLooping;
     private bool _isPaused;
     private bool _manualStop;
 
-    public event Action? PlaybackEnded;
+    public event Action PlaybackEnded;
 
     public bool IsLoaded
     {
@@ -145,7 +145,7 @@ public sealed class AudioService : IDisposable
         }
     }
 
-    private void OnWaveOutStopped(object? sender, StoppedEventArgs e)
+    private void OnWaveOutStopped(object sender, StoppedEventArgs e)
     {
         bool shouldLoop = false;
         bool shouldNotifyEnd = false;
@@ -227,14 +227,14 @@ public sealed class AudioService : IDisposable
         return true;
     }
 
-    public static byte[]? DecodeToWav(
+    public static byte[] DecodeToWav(
         byte[] rawBytes,
         string sourceFormat,
         out int sampleRate,
         out int channels,
         out double durationSeconds,
         out float[] waveformPeaks,
-        out string? error)
+        out string error)
     {
         sampleRate = 0;
         channels = 0;
@@ -249,7 +249,7 @@ public sealed class AudioService : IDisposable
         }
 
         var ext = sourceFormat.TrimStart('.').ToLowerInvariant();
-        byte[]? wavBytes = null;
+        byte[] wavBytes = null;
 
         try
         {
@@ -300,7 +300,7 @@ public sealed class AudioService : IDisposable
         }
     }
 
-    private static byte[]? NormalizeWavToPcm16(byte[] rawBytes)
+    private static byte[] NormalizeWavToPcm16(byte[] rawBytes)
     {
         using var ms = new MemoryStream(rawBytes, writable: false);
         using var reader = new WaveFileReader(ms);
@@ -349,9 +349,9 @@ public sealed class AudioService : IDisposable
     }
 
     private static readonly object _vgmstreamExtractLock = new();
-    private static string? _cachedVgmstreamCliPath;
+    private static string _cachedVgmstreamCliPath;
 
-    public static string? FindVgmstreamCliPath()
+    public static string FindVgmstreamCliPath()
     {
         if (_cachedVgmstreamCliPath != null && File.Exists(_cachedVgmstreamCliPath))
             return _cachedVgmstreamCliPath;
@@ -395,7 +395,7 @@ public sealed class AudioService : IDisposable
         return null;
     }
 
-    private static string? EnsureEmbeddedVgmstreamExtracted(string targetDir, string cliPath)
+    private static string EnsureEmbeddedVgmstreamExtracted(string targetDir, string cliPath)
     {
         const string resourceName = "PakForge.Resources.Tools.vgmstream.zip";
         var asm = typeof(AudioService).Assembly;
@@ -453,7 +453,7 @@ public sealed class AudioService : IDisposable
         }
     }
 
-    private static byte[]? DecodeWithVgmstream(byte[] rawBytes, string ext, out string? error)
+    private static byte[] DecodeWithVgmstream(byte[] rawBytes, string ext, out string error)
     {
         error = null;
         var cliPath = FindVgmstreamCliPath();
