@@ -133,7 +133,7 @@ public partial class MainWindow : Window
         // Lock MaxWidth = 0 on hidden columns so GridSplitters can never drag a hidden pane open into a black gap
         WorkbenchGrid.ColumnDefinitions[1].MaxWidth = showExplorer ? double.PositiveInfinity : 0;
         WorkbenchGrid.ColumnDefinitions[1].Width = showExplorer
-            ? new GridLength(245, GridUnitType.Pixel)
+            ? new GridLength(305, GridUnitType.Pixel)
             : new GridLength(0, GridUnitType.Pixel);
 
         WorkbenchGrid.ColumnDefinitions[2].MaxWidth = showExplorerDivider ? 1 : 0;

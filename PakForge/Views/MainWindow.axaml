@@ -152,7 +152,7 @@
     </Border>
 
     <!-- ROW 2: EDGE-TO-EDGE IDE WORKBENCH -->
-    <Grid Grid.Row="2" x:Name="WorkbenchGrid" ColumnDefinitions="46,245,1,*,0,0">
+    <Grid Grid.Row="2" x:Name="WorkbenchGrid" ColumnDefinitions="46,305,1,*,0,0">
 
       <!-- LEFT ACTIVITY RAIL -->
       <Border Grid.Column="0" Background="#0A0D12" BorderBrush="#1C2433" BorderThickness="0,0,1,0" Padding="0,10">

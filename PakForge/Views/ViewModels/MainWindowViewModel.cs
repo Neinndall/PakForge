@@ -150,7 +150,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     [ObservableProperty] private int _maxDisplayFiles = 5000;
     public string SnapshotsDirectory => _snapshotService.SnapshotsDirectory;
     public string AppVersion { get; } = ResolveDisplayVersion();
-    public string StatusFooterVersion => $"PakForge {AppVersion}";
+    public string StatusFooterVersion => AppVersion;
 
     private static string ResolveDisplayVersion()
     {
