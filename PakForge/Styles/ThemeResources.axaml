@@ -1,0 +1,31 @@
+<ResourceDictionary xmlns="https://github.com/avaloniaui"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <!-- Luxury Obsidian / UE5 IDE Palette -->
+  <Color x:Key="BgDeepColor">#090C11</Color>
+  <Color x:Key="BgRailColor">#0B0F15</Color>
+  <Color x:Key="BgSidebarColor">#0E131B</Color>
+  <Color x:Key="BgSurfaceColor">#111722</Color>
+  <Color x:Key="BgElevatedColor">#171F2E</Color>
+  <Color x:Key="BgHoverColor">#1D273A</Color>
+  <Color x:Key="BorderHairlineColor">#1C2433</Color>
+  <Color x:Key="BorderStrongColor">#2A364B</Color>
+  <Color x:Key="AccentCyanColor">#38BDF8</Color>
+  <Color x:Key="AccentBlueColor">#0284C7</Color>
+  <Color x:Key="TextPrimaryColor">#F1F5F9</Color>
+  <Color x:Key="TextSecondaryColor">#94A3B8</Color>
+  <Color x:Key="TextMutedColor">#64748B</Color>
+
+  <SolidColorBrush x:Key="BgDeep" Color="{StaticResource BgDeepColor}" />
+  <SolidColorBrush x:Key="BgRail" Color="{StaticResource BgRailColor}" />
+  <SolidColorBrush x:Key="BgSidebar" Color="{StaticResource BgSidebarColor}" />
+  <SolidColorBrush x:Key="BgSurface" Color="{StaticResource BgSurfaceColor}" />
+  <SolidColorBrush x:Key="BgElevated" Color="{StaticResource BgElevatedColor}" />
+  <SolidColorBrush x:Key="BgHover" Color="{StaticResource BgHoverColor}" />
+  <SolidColorBrush x:Key="BorderHairline" Color="{StaticResource BorderHairlineColor}" />
+  <SolidColorBrush x:Key="BorderStrong" Color="{StaticResource BorderStrongColor}" />
+  <SolidColorBrush x:Key="AccentCyan" Color="{StaticResource AccentCyanColor}" />
+  <SolidColorBrush x:Key="AccentBlue" Color="{StaticResource AccentBlueColor}" />
+  <SolidColorBrush x:Key="TextPrimary" Color="{StaticResource TextPrimaryColor}" />
+  <SolidColorBrush x:Key="TextSecondary" Color="{StaticResource TextSecondaryColor}" />
+  <SolidColorBrush x:Key="TextMuted" Color="{StaticResource TextMutedColor}" />
+</ResourceDictionary>
