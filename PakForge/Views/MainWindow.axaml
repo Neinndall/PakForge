@@ -364,7 +364,13 @@
                       <Path Data="{Binding StarGeometry}" Fill="#F59E0B" />
                     </Canvas>
                   </Viewbox>
-                  <TextBlock Grid.Column="3" Text="{Binding CountLabel}" FontSize="10" Foreground="#64748B" Margin="6,0,6,0" VerticalAlignment="Center" />
+                  <TextBlock Grid.Column="3"
+                             Text="{Binding CountLabel}"
+                             FontSize="10.5"
+                             Foreground="#7A8BA3"
+                             Margin="8,0,12,0"
+                             HorizontalAlignment="Right"
+                             VerticalAlignment="Center" />
                 </Grid>
               </TreeDataTemplate>
             </TreeView.ItemTemplate>

@@ -1,5 +1,15 @@
 >>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>
 
+PakForge | v1.1.1.2
+
+HOTFIX UPDATE
+This maintenance update modernizes scrollbars across the interface and polishes Explorer tree layout and readability.
+
+Improvements
+  - Modern Scrollbars & Explorer Tree Counts / Replaced classic square scrollbars across the application with thin, rounded pill scrollbars that reserve their own lane, and adjusted Explorer folder counts with cleaner spacing and contrast so numbers never overlap the scrollbar.
+
+>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>
+
 PakForge | v1.1.1.1
 
 HOTFIX UPDATE
