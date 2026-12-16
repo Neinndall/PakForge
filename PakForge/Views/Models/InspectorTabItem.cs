@@ -20,7 +20,7 @@ public sealed partial class InspectorTabItem : ObservableObject
     /// <summary>
     /// Cached inspection result for instant tab switching (omitted for heavy .umap worlds).
     /// </summary>
-    public AssetInspectionResult? CachedResult { get; set; }
+    public AssetInspectionResult CachedResult { get; set; }
 
     /// <summary>
     /// Remembers which inspector sub-tab (JSON, Texture, 3D, Table, Audio, Hex, Diff) was active.

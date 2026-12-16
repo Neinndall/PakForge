@@ -33,8 +33,8 @@ public sealed class SnapshotService
     public string SaveSnapshot(
         GameProfile profile,
         IReadOnlyList<VirtualFileItem> files,
-        string? customFilePath = null,
-        Dictionary<string, string>? cachedJsonByPath = null)
+        string customFilePath = null,
+        Dictionary<string, string> cachedJsonByPath = null)
     {
         var now = DateTime.UtcNow;
         var label = cachedJsonByPath is { Count: > 0 }
@@ -77,9 +77,9 @@ public sealed class SnapshotService
         GameProfile profile,
         IReadOnlyList<VirtualFileItem> allFiles,
         IReadOnlyList<VirtualFileItem> targets,
-        Func<VirtualFileItem, string?> jsonExtractor,
-        string? customFilePath = null,
-        Action<int, int, int, string>? onProgress = null,
+        Func<VirtualFileItem, string> jsonExtractor,
+        string customFilePath = null,
+        Action<int, int, int, string> onProgress = null,
         CancellationToken ct = default)
     {
         var now = DateTime.UtcNow;
@@ -111,7 +111,7 @@ public sealed class SnapshotService
 
                 Parallel.ForEach(targets, options, item =>
                 {
-                    string? json = null;
+                    string json = null;
                     try
                     {
                         json = jsonExtractor(item);

@@ -1,0 +1,203 @@
+<Styles xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <Style Selector="Window">
+    <Setter Property="Background" Value="{DynamicResource BgDeep}" />
+    <Setter Property="Foreground" Value="{DynamicResource TextPrimary}" />
+    <Setter Property="FontFamily" Value="Inter, Segoe UI, sans-serif" />
+  </Style>
+
+  <!-- Primary Accent Button -->
+  <Style Selector="Button.accent">
+    <Setter Property="Background" Value="#0284C7" />
+    <Setter Property="Foreground" Value="#FFFFFF" />
+    <Setter Property="BorderBrush" Value="#0EA5E9" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="5" />
+    <Setter Property="Padding" Value="11,5" />
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+  <Style Selector="Button.accent:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="#0369A1" />
+    <Setter Property="BorderBrush" Value="#38BDF8" />
+  </Style>
+
+  <!-- Subtle Flat Button -->
+  <Style Selector="Button.subtle">
+    <Setter Property="Background" Value="{DynamicResource BgElevated}" />
+    <Setter Property="Foreground" Value="#E2E8F0" />
+    <Setter Property="BorderBrush" Value="{DynamicResource BorderStrong}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="5" />
+    <Setter Property="Padding" Value="9,5" />
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+  <Style Selector="Button.subtle:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource BgHover}" />
+    <Setter Property="BorderBrush" Value="#3B4D6B" />
+  </Style>
+
+  <!-- Ghost Icon / Toolbar Button -->
+  <Style Selector="Button.ghost">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="Foreground" Value="{DynamicResource TextSecondary}" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="CornerRadius" Value="5" />
+    <Setter Property="Padding" Value="7,5" />
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+  <Style Selector="Button.ghost:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource BgElevated}" />
+    <Setter Property="Foreground" Value="{DynamicResource TextPrimary}" />
+  </Style>
+
+  <!-- Left Activity Rail Button -->
+  <Style Selector="Button.rail">
+    <Setter Property="Width" Value="36" />
+    <Setter Property="Height" Value="36" />
+    <Setter Property="Padding" Value="0" />
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="CornerRadius" Value="7" />
+    <Setter Property="HorizontalContentAlignment" Value="Center" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+  <Style Selector="Button.rail:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="#172030" />
+  </Style>
+
+  <!-- Panel Card (for Dialogs / Drawers) -->
+  <Style Selector="Border.panel">
+    <Setter Property="Background" Value="{DynamicResource BgSurface}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource BorderHairline}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="6" />
+  </Style>
+
+  <!-- Compact Inputs -->
+  <Style Selector="TextBox">
+    <Setter Property="Background" Value="#0A0E16" />
+    <Setter Property="BorderBrush" Value="{DynamicResource BorderStrong}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="5" />
+    <Setter Property="Padding" Value="8,5" />
+    <Setter Property="FontSize" Value="12.5" />
+    <Setter Property="MinHeight" Value="30" />
+  </Style>
+  <Style Selector="TextBox:focus /template/ Border#PART_BorderElement">
+    <Setter Property="BorderBrush" Value="#38BDF8" />
+  </Style>
+
+  <Style Selector="ComboBox">
+    <Setter Property="Background" Value="#0E1420" />
+    <Setter Property="BorderBrush" Value="{DynamicResource BorderStrong}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="5" />
+    <Setter Property="Padding" Value="8,4" />
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="MinHeight" Value="30" />
+  </Style>
+
+  <!-- Sleek Top Menu -->
+  <Style Selector="Menu">
+    <Setter Property="Background" Value="Transparent" />
+  </Style>
+  <Style Selector="MenuItem">
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="Foreground" Value="#CBD5E1" />
+  </Style>
+
+  <!-- Hairline GridSplitter -->
+  <Style Selector="GridSplitter">
+    <Setter Property="Background" Value="{DynamicResource BorderHairline}" />
+  </Style>
+  <Style Selector="GridSplitter:pointerover">
+    <Setter Property="Background" Value="#38BDF8" />
+  </Style>
+
+  <!-- Asset Category Filter Chips -->
+  <Style Selector="Button.filter-chip">
+    <Setter Property="Background" Value="#0D131D" />
+    <Setter Property="Foreground" Value="#94A3B8" />
+    <Setter Property="BorderBrush" Value="#1E293B" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="10" />
+    <Setter Property="Padding" Value="8,2" />
+    <Setter Property="MinHeight" Value="21" />
+    <Setter Property="FontSize" Value="11" />
+    <Setter Property="FontWeight" Value="Medium" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+  <Style Selector="Button.filter-chip:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="#172030" />
+    <Setter Property="BorderBrush" Value="#334155" />
+    <Setter Property="Foreground" Value="#E2E8F0" />
+  </Style>
+  <Style Selector="Button.filter-chip.active">
+    <Setter Property="FontWeight" Value="SemiBold" />
+  </Style>
+  <Style Selector="Button.filter-chip.chip-all.active">
+    <Setter Property="Background" Value="#0C2D48" />
+    <Setter Property="BorderBrush" Value="#38BDF8" />
+    <Setter Property="Foreground" Value="#7DD3FC" />
+  </Style>
+  <Style Selector="Button.filter-chip.chip-all.active:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="#0E3859" />
+    <Setter Property="BorderBrush" Value="#38BDF8" />
+    <Setter Property="Foreground" Value="#BAE6FD" />
+  </Style>
+  <Style Selector="Button.filter-chip.chip-images.active">
+    <Setter Property="Background" Value="#0D3331" />
+    <Setter Property="BorderBrush" Value="#2DD4BF" />
+    <Setter Property="Foreground" Value="#5EEAD4" />
+  </Style>
+  <Style Selector="Button.filter-chip.chip-images.active:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="#11423F" />
+    <Setter Property="BorderBrush" Value="#2DD4BF" />
+    <Setter Property="Foreground" Value="#99F6E4" />
+  </Style>
+  <Style Selector="Button.filter-chip.chip-meshes.active">
+    <Setter Property="Background" Value="#0C2D48" />
+    <Setter Property="BorderBrush" Value="#38BDF8" />
+    <Setter Property="Foreground" Value="#7DD3FC" />
+  </Style>
+  <Style Selector="Button.filter-chip.chip-meshes.active:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="#0E3859" />
+    <Setter Property="BorderBrush" Value="#38BDF8" />
+    <Setter Property="Foreground" Value="#BAE6FD" />
+  </Style>
+  <Style Selector="Button.filter-chip.chip-audio.active">
+    <Setter Property="Background" Value="#3D1229" />
+    <Setter Property="BorderBrush" Value="#F472B6" />
+    <Setter Property="Foreground" Value="#F9A8D4" />
+  </Style>
+  <Style Selector="Button.filter-chip.chip-audio.active:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="#4F1735" />
+    <Setter Property="BorderBrush" Value="#F472B6" />
+    <Setter Property="Foreground" Value="#FBCFE8" />
+  </Style>
+  <Style Selector="Button.filter-chip.chip-data.active">
+    <Setter Property="Background" Value="#3B2608" />
+    <Setter Property="BorderBrush" Value="#FBBF24" />
+    <Setter Property="Foreground" Value="#FDE68A" />
+  </Style>
+  <Style Selector="Button.filter-chip.chip-data.active:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="#4D320B" />
+    <Setter Property="BorderBrush" Value="#FBBF24" />
+    <Setter Property="Foreground" Value="#FEF3C7" />
+  </Style>
+  <Style Selector="Button.filter-chip.chip-maps.active">
+    <Setter Property="Background" Value="#0B3328" />
+    <Setter Property="BorderBrush" Value="#34D399" />
+    <Setter Property="Foreground" Value="#6EE7B7" />
+  </Style>
+  <Style Selector="Button.filter-chip.chip-maps.active:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="#0E4234" />
+    <Setter Property="BorderBrush" Value="#34D399" />
+    <Setter Property="Foreground" Value="#A7F3D0" />
+  </Style>
+</Styles>

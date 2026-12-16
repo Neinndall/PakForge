@@ -61,7 +61,7 @@ public static class WwiseEventResolver
     /// <summary>
     /// Classifies an event or path into a concise audio category tag (VO, AMB, MUS, UI, SFX).
     /// </summary>
-    public static string ClassifyCategory(string? eventName, string? fallbackPath = null)
+    public static string ClassifyCategory(string eventName, string fallbackPath = null)
     {
         var combined = $"{eventName} {fallbackPath}".ToLowerInvariant();
         if (string.IsNullOrWhiteSpace(combined))

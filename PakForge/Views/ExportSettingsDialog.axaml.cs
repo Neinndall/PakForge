@@ -40,7 +40,7 @@ public partial class ExportSettingsDialog : Window
         OpenAfterExportCheck.IsChecked = _workingCopy.OpenFolderAfterExport;
     }
 
-    private void OnSave(object? sender, RoutedEventArgs e)
+    private void OnSave(object sender, RoutedEventArgs e)
     {
         _workingCopy.TextureFormat = TextureFormatBox.SelectedItem as string ?? "PNG";
         _workingCopy.MeshFormat = MeshFormatBox.SelectedItem as string ?? "glTF (.glb)";
@@ -51,7 +51,7 @@ public partial class ExportSettingsDialog : Window
         Close(_workingCopy);
     }
 
-    private void OnCancel(object? sender, RoutedEventArgs e)
+    private void OnCancel(object sender, RoutedEventArgs e)
     {
         Close(null);
     }

@@ -68,8 +68,8 @@ public static class StaticMappingService
         string outputDirectory,
         EGame game,
         EUsmapCompressionMethod compression,
-        string? gameDisplayName = null,
-        Action<string>? onDiagnostic = null,
+        string gameDisplayName = null,
+        Action<string> onDiagnostic = null,
         CancellationToken ct = default)
     {
         return Task.Run(() => Generate(executablePath, outputDirectory, game, compression, gameDisplayName, onDiagnostic, ct), ct);
@@ -80,8 +80,8 @@ public static class StaticMappingService
         string outputDirectory,
         EGame game,
         EUsmapCompressionMethod compression,
-        string? gameDisplayName = null,
-        Action<string>? onDiagnostic = null,
+        string gameDisplayName = null,
+        Action<string> onDiagnostic = null,
         CancellationToken ct = default)
     {
         if (!OperatingSystem.IsWindows())
@@ -196,12 +196,12 @@ public static class StaticMappingService
     public static string BuildOutputFileName(
         int major,
         int minor,
-        string? gameDisplayName,
+        string gameDisplayName,
         string executablePath,
         EUsmapCompressionMethod compression,
         DateTime date)
     {
-        string? sanitized = string.IsNullOrWhiteSpace(gameDisplayName)
+        string sanitized = string.IsNullOrWhiteSpace(gameDisplayName)
             ? null
             : string.Join("_", gameDisplayName.Split(Path.GetInvalidFileNameChars(), StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries));
 
@@ -217,7 +217,7 @@ public static class StaticMappingService
     /// Walks up from a Paks/Content directory (or scans child project folders) to locate the game's
     /// Win64 Shipping executable under Binaries/Win64.
     /// </summary>
-    public static string? TryFindShippingExe(string? archiveDirectory)
+    public static string TryFindShippingExe(string archiveDirectory)
     {
         if (string.IsNullOrWhiteSpace(archiveDirectory) || !Directory.Exists(archiveDirectory))
             return null;
@@ -230,7 +230,7 @@ public static class StaticMappingService
         }
 
         var options = new EnumerationOptions { AttributesToSkip = FileAttributes.ReparsePoint };
-        string? match = null;
+        string match = null;
         foreach (var project in FindChildProjects(archive, options, depth: 0))
         {
             if (SearchProjectBinaries(project) is not { } found)
@@ -273,7 +273,7 @@ public static class StaticMappingService
         }
     }
 
-    private static string? SearchProjectBinaries(DirectoryInfo project)
+    private static string SearchProjectBinaries(DirectoryInfo project)
     {
         string binaries = Path.Combine(project.FullName, "Binaries", "Win64");
         if (!Directory.Exists(binaries))

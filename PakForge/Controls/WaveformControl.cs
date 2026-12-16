@@ -8,13 +8,13 @@ namespace PakForge.Controls;
 
 public sealed class WaveformControl : Control
 {
-    public static readonly StyledProperty<float[]?> PeaksProperty =
-        AvaloniaProperty.Register<WaveformControl, float[]?>(nameof(Peaks));
+    public static readonly StyledProperty<float[]> PeaksProperty =
+        AvaloniaProperty.Register<WaveformControl, float[]>(nameof(Peaks));
 
     public static readonly StyledProperty<double> ProgressProperty =
         AvaloniaProperty.Register<WaveformControl, double>(nameof(Progress));
 
-    public event Action<double>? SeekRequested;
+    public event Action<double> SeekRequested;
 
     private bool _isDragging;
 
@@ -28,7 +28,7 @@ public sealed class WaveformControl : Control
         AffectsRender<WaveformControl>(PeaksProperty, ProgressProperty);
     }
 
-    public float[]? Peaks
+    public float[] Peaks
     {
         get => GetValue(PeaksProperty);
         set => SetValue(PeaksProperty, value);

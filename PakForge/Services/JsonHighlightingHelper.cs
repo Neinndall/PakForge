@@ -47,7 +47,7 @@ public static class JsonHighlightingHelper
         </SyntaxDefinition>
         """;
 
-    private static IHighlightingDefinition? _cached;
+    private static IHighlightingDefinition _cached;
 
     public static IHighlightingDefinition GetJsonDarkHighlighting()
     {

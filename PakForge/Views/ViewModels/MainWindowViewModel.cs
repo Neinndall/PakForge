@@ -31,42 +31,42 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
     private List<VirtualFileItem> _allFiles = [];
     private List<VirtualFileItem> _removedFiles = [];
-    private FolderNode? _fullRootFolder;
+    private FolderNode _fullRootFolder;
     private bool _suppressFilterRefresh;
     private Dictionary<string, VirtualFileItem> _baselineFilesByPath = new(StringComparer.OrdinalIgnoreCase);
-    private Dictionary<string, string>? _snapshotCachedJson;
-    private string? _activeSnapshotFilePath;
+    private Dictionary<string, string> _snapshotCachedJson;
+    private string _activeSnapshotFilePath;
     private bool _activeSnapshotIsArchive;
     private int _activeSnapshotCachedCount;
-    private PatchDeltaSummary? _activeDelta;
-    private ComputedDiffResult? _currentDiffResult;
+    private PatchDeltaSummary _activeDelta;
+    private ComputedDiffResult _currentDiffResult;
     private List<int> _diffChangeAnchorIndices = [];
-    private CancellationTokenSource? _loadCts;
-    private CancellationTokenSource? _inspectCts;
-    private CancellationTokenSource? _snapshotCts;
-    private CancellationTokenSource? _exportCts;
-    private CancellationTokenSource? _contentSearchCts;
-    private CancellationTokenSource? _searchDebounceCts;
-    private List<VirtualFileItem>? _lastContentSearchMatches;
+    private CancellationTokenSource _loadCts;
+    private CancellationTokenSource _inspectCts;
+    private CancellationTokenSource _snapshotCts;
+    private CancellationTokenSource _exportCts;
+    private CancellationTokenSource _contentSearchCts;
+    private CancellationTokenSource _searchDebounceCts;
+    private List<VirtualFileItem> _lastContentSearchMatches;
     private bool _isTreeSearchFiltered;
-    private string? _preSearchSelectedFolderPath;
-    private string? _localSearchScopePath;
+    private string _preSearchSelectedFolderPath;
+    private string _localSearchScopePath;
     public ExportSettings ExportSettings { get; private set; } = new();
-    private TexturePreviewData? _currentTextureData;
-    private StructuredTableData? _currentTableData;
+    private TexturePreviewData _currentTextureData;
+    private StructuredTableData _currentTableData;
     private string _baselineDiffText = string.Empty;
 
-    public event Action<string>? JsonDocumentUpdated;
-    public event Action<StructuredTableData?>? TableDataUpdated;
-    public event Action<int, bool>? ScrollDiffToIndexRequested;
+    public event Action<string> JsonDocumentUpdated;
+    public event Action<StructuredTableData> TableDataUpdated;
+    public event Action<int, bool> ScrollDiffToIndexRequested;
 
     // Profiles
     public ObservableCollection<GameProfile> Profiles { get; } = [];
-    [ObservableProperty] private GameProfile? _selectedProfile;
+    [ObservableProperty] private GameProfile _selectedProfile;
 
     // Tree & Filters
     public ObservableCollection<FolderNode> RootFolders { get; } = [];
-    [ObservableProperty] private FolderNode? _selectedFolder;
+    [ObservableProperty] private FolderNode _selectedFolder;
     [ObservableProperty] private string _explorerModeBadge = "PAK / UTOC";
     [ObservableProperty] private string _explorerModeBadgeColor = "#38BDF8";
 
@@ -78,6 +78,25 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         "All Types", ".uasset", ".umap", ".uexp", ".ubulk", ".locres", ".ini", ".json", ".txt", ".csv", ".png", ".bnk", ".pck", ".wem", ".wav", ".ogg"
     ];
     [ObservableProperty] private string _selectedExtensionFilter = "All Types";
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsCategoryAll))]
+    [NotifyPropertyChangedFor(nameof(IsCategoryImages))]
+    [NotifyPropertyChangedFor(nameof(IsCategoryMeshes))]
+    [NotifyPropertyChangedFor(nameof(IsCategoryAudio))]
+    [NotifyPropertyChangedFor(nameof(IsCategoryData))]
+    [NotifyPropertyChangedFor(nameof(IsCategoryMaps))]
+    private AssetFilterCategory _selectedCategory = AssetFilterCategory.All;
+
+    public bool IsCategoryAll => SelectedCategory == AssetFilterCategory.All;
+    public bool IsCategoryImages => SelectedCategory == AssetFilterCategory.Images;
+    public bool IsCategoryMeshes => SelectedCategory == AssetFilterCategory.Meshes;
+    public bool IsCategoryAudio => SelectedCategory == AssetFilterCategory.Audio;
+    public bool IsCategoryData => SelectedCategory == AssetFilterCategory.Data;
+    public bool IsCategoryMaps => SelectedCategory == AssetFilterCategory.Maps;
+
+    [ObservableProperty] private bool _hasAssetRegistryClasses;
+    [ObservableProperty] private string _assetRegistryToolTip = "No AssetRegistry.bin found in this mount (filtering by file extension only)";
 
     [ObservableProperty] private string _searchQuery = string.Empty;
     [ObservableProperty] private bool _useRegexSearch;
@@ -109,7 +128,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     public IReadOnlyList<string> MountModes { get; } = ["All", "New + Mod", "New", "Modified", "Removed"];
 
     public bool HasSelectedProfile => SelectedProfile != null;
-    partial void OnSelectedProfileChanged(GameProfile? value)
+    partial void OnSelectedProfileChanged(GameProfile value)
     {
         OnPropertyChanged(nameof(HasSelectedProfile));
         RefreshFavoritesFromProfile();
@@ -131,7 +150,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     [ObservableProperty] private int _maxDisplayFiles = 5000;
     public string SnapshotsDirectory => _snapshotService.SnapshotsDirectory;
     public string AppVersion { get; } = ResolveDisplayVersion();
-    public string StatusFooterVersion => $"PakForge {AppVersion}";
+    public string StatusFooterVersion => AppVersion;
 
     private static string ResolveDisplayVersion()
     {
@@ -143,7 +162,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     }
 
     public ObservableCollection<VirtualFileItem> FilteredFiles { get; } = [];
-    [ObservableProperty] private VirtualFileItem? _selectedFile;
+    [ObservableProperty] private VirtualFileItem _selectedFile;
 
     // Inspector State
     [ObservableProperty] private bool _hasSelectedAsset;
@@ -166,13 +185,13 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     [ObservableProperty] private string _currentAssetArchive = string.Empty;
     [ObservableProperty] private string _currentAssetIconColor = "#38BDF8";
     [ObservableProperty] private string _currentAssetBadgeBg = "#0C2D48";
-    [ObservableProperty] private Avalonia.Media.Geometry? _currentAssetIconGeometry;
+    [ObservableProperty] private Avalonia.Media.Geometry _currentAssetIconGeometry;
     public ObservableCollection<string> CurrentExportBadges { get; } = [];
     [ObservableProperty] private string _jsonText = "// Select a .uasset, .umap, .ini, or .json file to inspect its contents.";
     [ObservableProperty] private string _hexText = "// Select any file to inspect its raw hexadecimal bytes.";
 
     // Texture Viewer State
-    [ObservableProperty] private Bitmap? _textureBitmap;
+    [ObservableProperty] private Bitmap _textureBitmap;
     [ObservableProperty] private bool _hasTexture;
     [ObservableProperty] private string _textureInfo = "No Texture2D in selected asset.";
     [ObservableProperty] private string _textureResolutionBadge = string.Empty;
@@ -186,7 +205,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     public IReadOnlyList<string> ChannelModes { get; } = ["RGBA", "RGB", "R", "G", "B", "A"];
 
     // 3D Mesh Viewer State
-    [ObservableProperty] private MeshPreviewData? _currentMeshData;
+    [ObservableProperty] private MeshPreviewData _currentMeshData;
     [ObservableProperty] private bool _hasMesh;
     [ObservableProperty] private string _meshKindBadge = string.Empty;
     [ObservableProperty] private string _meshVerticesBadge = string.Empty;
@@ -210,11 +229,11 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     public string MaterialsTabBorder => IsMaterialsTabActive ? "#38BDF8" : "Transparent";
     public string SceneMaterialsHeader => $"MATERIALS ({SelectedMeshMaterials.Count})";
 
-    [ObservableProperty] private SceneMeshEntry? _selectedSceneEntry;
+    [ObservableProperty] private SceneMeshEntry _selectedSceneEntry;
     public bool HasSelectedSceneEntry => SelectedSceneEntry != null;
-    public string? SelectedSceneEntryId => SelectedSceneEntry?.Id;
-    public event Action<SceneMeshEntry>? FocusSceneEntryRequested;
-    public event Action<FolderNode, VirtualFileItem?>? RevealInExplorerRequested;
+    public string SelectedSceneEntryId => SelectedSceneEntry?.Id;
+    public event Action<SceneMeshEntry> FocusSceneEntryRequested;
+    public event Action<FolderNode, VirtualFileItem> RevealInExplorerRequested;
     [ObservableProperty] private int _sceneVersion;
     [ObservableProperty] private bool _isMeshAppendMode;
     [ObservableProperty] private bool _showScenePartsPanel;
@@ -233,7 +252,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     [ObservableProperty] private string _proceduralMapTitle = string.Empty;
     [ObservableProperty] private string _proceduralMapTilesBadge = string.Empty;
     [ObservableProperty] private decimal? _proceduralMapSeed = 1;
-    private string? _activeProceduralMapPath;
+    private string _activeProceduralMapPath;
 
     partial void OnHierarchySearchQueryChanged(string value) => RefreshFilteredSceneMeshes();
     partial void OnMaterialSearchQueryChanged(string value) => RefreshSelectedMeshMaterials();
@@ -246,7 +265,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(HierarchyTabBorder));
         OnPropertyChanged(nameof(MaterialsTabBorder));
     }
-    partial void OnSelectedSceneEntryChanged(SceneMeshEntry? value)
+    partial void OnSelectedSceneEntryChanged(SceneMeshEntry value)
     {
         foreach (var item in SceneMeshes)
             item.IsSelected = ReferenceEquals(item, value);
@@ -270,13 +289,13 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     [ObservableProperty] private bool _showMeshGrid = true;
     [ObservableProperty] private bool _showMeshShadows = true;
     [ObservableProperty] private bool _showSceneLights = true;
-    [ObservableProperty] private IReadOnlyList<SceneLightData>? _sceneLights;
+    [ObservableProperty] private IReadOnlyList<SceneLightData> _sceneLights;
     public bool HasSceneLights => SceneLights is { Count: > 0 };
-    partial void OnSceneLightsChanged(IReadOnlyList<SceneLightData>? value) => OnPropertyChanged(nameof(HasSceneLights));
+    partial void OnSceneLightsChanged(IReadOnlyList<SceneLightData> value) => OnPropertyChanged(nameof(HasSceneLights));
 
     // 3D Animation Playback State
     public ObservableCollection<SceneAnimationEntry> SceneAnimations { get; } = [];
-    [ObservableProperty] private AnimationClipData? _activeAnimation;
+    [ObservableProperty] private AnimationClipData _activeAnimation;
     [ObservableProperty] private bool _hasActiveAnimation;
     [ObservableProperty] private bool _isAnimationPlaying;
     [ObservableProperty] private bool _isAnimationLooping = true;
@@ -319,7 +338,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         }
     }
 
-    partial void OnActiveAnimationChanged(AnimationClipData? value)
+    partial void OnActiveAnimationChanged(AnimationClipData value)
     {
         HasActiveAnimation = value != null;
         AnimationMaxFrame = value != null ? Math.Max(1.0, value.FrameCount - 1) : 1.0;
@@ -333,7 +352,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     [ObservableProperty] private string _tableSearchQuery = string.Empty;
 
     // Audio Studio State
-    private AudioPreviewData? _currentAudioData;
+    private AudioPreviewData _currentAudioData;
     [ObservableProperty] private bool _hasAudio;
     [ObservableProperty] private bool _isAudioBank;
     [ObservableProperty] private string _audioTitle = string.Empty;
@@ -342,15 +361,15 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     [ObservableProperty] private string _audioSampleRateBadge = string.Empty;
     [ObservableProperty] private string _audioChannelsBadge = string.Empty;
     [ObservableProperty] private string _audioDurationBadge = "00:00";
-    [ObservableProperty] private string? _audioDecodeError;
+    [ObservableProperty] private string _audioDecodeError;
     public bool HasAudioDecodeError => !string.IsNullOrEmpty(AudioDecodeError);
-    partial void OnAudioDecodeErrorChanged(string? value) => OnPropertyChanged(nameof(HasAudioDecodeError));
+    partial void OnAudioDecodeErrorChanged(string value) => OnPropertyChanged(nameof(HasAudioDecodeError));
 
     public ObservableCollection<AudioTrackEntry> AudioTracks { get; } = [];
     public ObservableCollection<AudioTrackEntry> FilteredAudioTracks { get; } = [];
     [ObservableProperty] private string _audioTrackSearchQuery = string.Empty;
-    [ObservableProperty] private AudioTrackEntry? _selectedAudioTrack;
-    [ObservableProperty] private float[]? _audioWaveformPeaks;
+    [ObservableProperty] private AudioTrackEntry _selectedAudioTrack;
+    [ObservableProperty] private float[] _audioWaveformPeaks;
     [ObservableProperty] private double _audioProgress;
     [ObservableProperty] private string _audioTimecodeText = "00:00 / 00:00";
     [ObservableProperty] private bool _isAudioPlaying;
@@ -368,9 +387,9 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     [ObservableProperty] private bool _hasSideBySideTextDiff;
     [ObservableProperty] private bool _hasImageDiff;
     [ObservableProperty] private bool _showPixelHeatmap;
-    [ObservableProperty] private Bitmap? _diffOldTextureBitmap;
-    [ObservableProperty] private Bitmap? _diffNewTextureBitmap;
-    [ObservableProperty] private Bitmap? _diffHeatmapBitmap;
+    [ObservableProperty] private Bitmap _diffOldTextureBitmap;
+    [ObservableProperty] private Bitmap _diffNewTextureBitmap;
+    [ObservableProperty] private Bitmap _diffHeatmapBitmap;
     [ObservableProperty] private string _diffOldTextureMeta = "OLD";
     [ObservableProperty] private string _diffNewTextureMeta = "NEW";
     [ObservableProperty] private string _diffPixelChangeText = string.Empty;
@@ -593,7 +612,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
     private void SaveProfiles() => _profileStore.SaveProfiles(Profiles);
 
-    private string? _mountedProfileId;
+    private string _mountedProfileId;
     public bool IsSelectedProfileMounted =>
         _workspace.IsLoaded &&
         SelectedProfile != null &&
@@ -602,7 +621,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     [RelayCommand]
     public Task LoadSelectedProfileAsync() => LoadSelectedProfileWithSnapshotAsync(null, "All");
 
-    public async Task LoadSelectedProfileWithSnapshotAsync(string? baselineSnapshotPath, string? targetDeltaMode = null)
+    public async Task LoadSelectedProfileWithSnapshotAsync(string baselineSnapshotPath, string targetDeltaMode = null)
     {
         if (SelectedProfile == null)
         {
@@ -658,6 +677,11 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             SelectedProfile.LastOpenedUtc = DateTime.UtcNow;
             SaveProfiles();
 
+            HasAssetRegistryClasses = summary.AssetRegistryClassifiedCount > 0;
+            AssetRegistryToolTip = summary.AssetRegistryClassifiedCount > 0
+                ? $"AssetRegistry.bin active — {summary.AssetRegistryClassifiedCount:N0} .uasset/.umap files classified by real UE class"
+                : "No AssetRegistry.bin found in this mount (filtering by file extension only)";
+
             WorkspaceStats = $"{summary.MountedArchiveCount} mounted ({summary.UnloadedArchiveCount} locked) | {summary.TotalFiles:N0} files";
             StatusText = $"Loaded '{SelectedProfile.Name}' — {summary.TotalFiles:N0} files ready.";
             ClearActiveSnapshot();
@@ -693,7 +717,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         }
     }
 
-    partial void OnSelectedFolderChanged(FolderNode? value)
+    partial void OnSelectedFolderChanged(FolderNode value)
     {
         if (_suppressFilterRefresh) return;
         if (SearchInContent && _lastContentSearchMatches != null)
@@ -863,17 +887,41 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         ApplyFilters();
     }
 
+    partial void OnSelectedCategoryChanged(AssetFilterCategory value)
+    {
+        if (_suppressFilterRefresh) return;
+        if (IsSearchTreeActive())
+        {
+            _ = RefreshSearchAndTreeAsync(immediate: true);
+            return;
+        }
+        RebuildExplorerTree();
+        ApplyFilters();
+    }
+
+    [RelayCommand]
+    private void SetAssetCategory(string category)
+    {
+        if (!Enum.TryParse<AssetFilterCategory>(category, ignoreCase: true, out var parsed))
+            parsed = AssetFilterCategory.All;
+
+        SelectedCategory = SelectedCategory == parsed && parsed != AssetFilterCategory.All
+            ? AssetFilterCategory.All
+            : parsed;
+    }
+
     private void RebuildExplorerTree()
     {
         if (_allFiles.Count == 0 && _removedFiles.Count == 0)
             return;
 
-        string? previousPath = SelectedFolder?.FullPath;
+        string previousPath = SelectedFolder?.FullPath;
         bool isDeltaFiltered = HasActiveComparison && SelectedDeltaMode != "All";
         bool isArchiveFiltered = SelectedArchiveFilter != "All Archives";
+        bool isCategoryFiltered = SelectedCategory != AssetFilterCategory.All;
 
         FolderNode nextRoot;
-        if (!isDeltaFiltered && !isArchiveFiltered && _fullRootFolder != null)
+        if (!isDeltaFiltered && !isArchiveFiltered && !isCategoryFiltered && _fullRootFolder != null)
         {
             nextRoot = _fullRootFolder;
             ExplorerModeBadge = "PAK / UTOC";
@@ -883,6 +931,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         {
             var sourceList = SelectedDeltaMode == "Removed" ? _removedFiles : _allFiles;
             var filterArchive = isArchiveFiltered ? SelectedArchiveFilter : null;
+            var filterCategory = SelectedCategory;
 
             IEnumerable<VirtualFileItem> matching = sourceList;
             if (isDeltaFiltered && SelectedDeltaMode != "Removed")
@@ -901,6 +950,11 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
                 matching = matching.Where(f => f.ArchiveName.Equals(filterArchive, StringComparison.OrdinalIgnoreCase));
             }
 
+            if (isCategoryFiltered)
+            {
+                matching = matching.Where(f => f.MatchesCategory(filterCategory));
+            }
+
             string rootName = isDeltaFiltered
                 ? SelectedDeltaMode switch
                 {
@@ -910,26 +964,50 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
                     "Removed" => "Removed Files",
                     _ => "Filtered Files"
                 }
-                : SelectedArchiveFilter;
+                : isCategoryFiltered
+                    ? filterCategory switch
+                    {
+                        AssetFilterCategory.Images => "Images & Textures",
+                        AssetFilterCategory.Meshes => "3D Meshes & Animations",
+                        AssetFilterCategory.Audio => "Audio Assets",
+                        AssetFilterCategory.Data => "Data & Config",
+                        AssetFilterCategory.Maps => "Maps & Levels",
+                        _ => "Filtered Files"
+                    }
+                    : SelectedArchiveFilter;
 
             nextRoot = UnrealWorkspaceService.BuildFolderTree(matching, rootName);
             nextRoot.IsExpanded = true;
 
-            // Auto-expand top-level game folder(s) when viewing a focused delta tree
-            if (isDeltaFiltered && nextRoot.Children.Count <= 3)
+            // Auto-expand top-level game folder(s) when viewing a focused delta or category tree
+            if ((isDeltaFiltered || isCategoryFiltered) && nextRoot.Children.Count <= 3)
             {
                 foreach (var child in nextRoot.Children)
                     child.IsExpanded = true;
             }
 
-            ExplorerModeBadge = isDeltaFiltered ? "DIFF TREE" : "FILTERED";
-            ExplorerModeBadgeColor = SelectedDeltaMode switch
-            {
-                "New" => "#34D399",
-                "Modified" => "#F59E0B",
-                "Removed" => "#F87171",
-                _ => "#38BDF8"
-            };
+            ExplorerModeBadge = isDeltaFiltered
+                ? "DIFF TREE"
+                : isCategoryFiltered
+                    ? filterCategory.ToString().ToUpperInvariant()
+                    : "FILTERED";
+            ExplorerModeBadgeColor = isDeltaFiltered
+                ? SelectedDeltaMode switch
+                {
+                    "New" => "#34D399",
+                    "Modified" => "#F59E0B",
+                    "Removed" => "#F87171",
+                    _ => "#38BDF8"
+                }
+                : filterCategory switch
+                {
+                    AssetFilterCategory.Images => "#2DD4BF",
+                    AssetFilterCategory.Meshes => "#38BDF8",
+                    AssetFilterCategory.Audio => "#F472B6",
+                    AssetFilterCategory.Data => "#FBBF24",
+                    AssetFilterCategory.Maps => "#34D399",
+                    _ => "#38BDF8"
+                };
         }
 
         _suppressFilterRefresh = true;
@@ -939,7 +1017,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             RootFolders.Clear();
             RootFolders.Add(nextRoot);
 
-            FolderNode? restored = !string.IsNullOrEmpty(previousPath)
+            FolderNode restored = !string.IsNullOrEmpty(previousPath)
                 ? FindFolderByPath(nextRoot, previousPath)
                 : null;
             SelectedFolder = restored ?? nextRoot;
@@ -950,7 +1028,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         }
     }
 
-    private static FolderNode? FindFolderByPath(FolderNode root, string fullPath)
+    private static FolderNode FindFolderByPath(FolderNode root, string fullPath)
     {
         var segments = fullPath.Split('/', StringSplitOptions.RemoveEmptyEntries);
         var current = root;
@@ -973,7 +1051,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             return;
 
         _isTreeSearchFiltered = false;
-        string? restorePath = SelectedFolder?.FullPath;
+        string restorePath = SelectedFolder?.FullPath;
         if (string.IsNullOrEmpty(restorePath))
             restorePath = _preSearchSelectedFolderPath;
         _preSearchSelectedFolderPath = null;
@@ -1078,9 +1156,10 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
         bool hasDelta = HasActiveComparison && SelectedDeltaMode != "All" && SelectedDeltaMode != "Removed";
         string deltaMode = SelectedDeltaMode;
-        string? filterArchive = SelectedArchiveFilter != "All Archives" ? SelectedArchiveFilter : null;
-        string? filterExt = SelectedExtensionFilter != "All Types" ? SelectedExtensionFilter : null;
-        string? scopePrefix = !SearchGlobally && !string.IsNullOrEmpty(_localSearchScopePath)
+        string filterArchive = SelectedArchiveFilter != "All Archives" ? SelectedArchiveFilter : null;
+        string filterExt = SelectedExtensionFilter != "All Types" ? SelectedExtensionFilter : null;
+        var filterCategory = SelectedCategory;
+        string scopePrefix = !SearchGlobally && !string.IsNullOrEmpty(_localSearchScopePath)
             ? _localSearchScopePath
             : null;
         int maxDisplay = Math.Max(500, MaxDisplayFiles);
@@ -1116,6 +1195,9 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
                     continue;
 
                 if (filterExt != null && !f.Extension.Equals(filterExt, StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                if (filterCategory != AssetFilterCategory.All && !f.MatchesCategory(filterCategory))
                     continue;
 
                 if (!matcher.IsMatch(f.Path))
@@ -1234,6 +1316,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         IncludeUassetContent = false;
         SelectedArchiveFilter = "All Archives";
         SelectedExtensionFilter = "All Types";
+        SelectedCategory = AssetFilterCategory.All;
         SelectedDeltaMode = "All";
         if (_isTreeSearchFiltered)
         {
@@ -1345,6 +1428,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             : null;
         var filterArchive = SelectedArchiveFilter != "All Archives" ? SelectedArchiveFilter : null;
         var filterExt = SelectedExtensionFilter != "All Types" ? SelectedExtensionFilter : null;
+        var filterCategory = SelectedCategory;
 
         var result = new List<VirtualFileItem>();
         foreach (var f in _allFiles)
@@ -1393,7 +1477,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         StatusText = "Cancelling snapshot...";
     }
 
-    public async Task SaveSnapshotToPathAsync(string? customFilePath = null)
+    public async Task SaveSnapshotToPathAsync(string customFilePath = null)
     {
         if (SelectedProfile == null || _allFiles.Count == 0)
         {
@@ -1486,6 +1570,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             : null;
         var filterArchive = SelectedArchiveFilter != "All Archives" ? SelectedArchiveFilter : null;
         var filterExt = SelectedExtensionFilter != "All Types" ? SelectedExtensionFilter : null;
+        var filterCategory = SelectedCategory;
 
         foreach (var f in sourceList)
         {
@@ -1510,6 +1595,9 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
                 continue;
 
             if (filterExt != null && !f.Extension.Equals(filterExt, StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            if (filterCategory != AssetFilterCategory.All && !f.MatchesCategory(filterCategory))
                 continue;
 
             if (matcher != null && !matcher.IsMatch(f.Path))
@@ -1786,6 +1874,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
         var filterArchive = SelectedArchiveFilter != "All Archives" ? SelectedArchiveFilter : null;
         var filterExt = SelectedExtensionFilter != "All Types" ? SelectedExtensionFilter : null;
+        var filterCategory = SelectedCategory;
 
         int maxDisplay = Math.Max(500, MaxDisplayFiles);
         int matched = 0;
@@ -1817,6 +1906,9 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             if (filterExt != null && !f.Extension.Equals(filterExt, StringComparison.OrdinalIgnoreCase))
                 continue;
 
+            if (filterCategory != AssetFilterCategory.All && !f.MatchesCategory(filterCategory))
+                continue;
+
             if (matcher != null && !matcher.IsMatch(f.Path))
                 continue;
 
@@ -1831,7 +1923,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     }
 
     public bool SuppressNextInspect { get; set; }
-    public string? InspectedFilePath { get; private set; }
+    public string InspectedFilePath { get; private set; }
 
     public void InspectFile(VirtualFileItem item) => OpenFileInTab(item, asPreview: true);
 
@@ -1849,7 +1941,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     }
 
     [RelayCommand]
-    private void ActivateInspectorTab(InspectorTabItem? tab)
+    private void ActivateInspectorTab(InspectorTabItem tab)
     {
         if (tab == null) return;
         _tabManager.SetActive(tab);
@@ -1858,7 +1950,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     }
 
     [RelayCommand]
-    private void TogglePinInspectorTab(InspectorTabItem? tab)
+    private void TogglePinInspectorTab(InspectorTabItem tab)
     {
         if (tab == null) return;
         _tabManager.TogglePin(tab);
@@ -1866,7 +1958,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     }
 
     [RelayCommand]
-    private void CloseInspectorTab(InspectorTabItem? tab)
+    private void CloseInspectorTab(InspectorTabItem tab)
     {
         if (tab == null) return;
         var next = _tabManager.CloseTab(tab);
@@ -1878,7 +1970,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     }
 
     [RelayCommand]
-    private void CloseOtherInspectorTabs(InspectorTabItem? tab)
+    private void CloseOtherInspectorTabs(InspectorTabItem tab)
     {
         if (tab == null) return;
         var next = _tabManager.CloseOtherTabs(tab);
@@ -1981,7 +2073,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         }
     }
 
-    partial void OnSelectedFileChanged(VirtualFileItem? value)
+    partial void OnSelectedFileChanged(VirtualFileItem value)
     {
         if (SuppressNextInspect)
         {
@@ -1992,7 +2084,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             OpenFileInTab(value, asPreview: true);
     }
 
-    private async Task InspectSelectedFileAsync(VirtualFileItem item, InspectorTabItem? targetTab = null)
+    private async Task InspectSelectedFileAsync(VirtualFileItem item, InspectorTabItem targetTab = null)
     {
         InspectedFilePath = item.Path;
         _inspectCts?.Cancel();
@@ -2245,7 +2337,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     }
 
     [RelayCommand]
-    public void GoToFolderInExplorer(VirtualFileItem? item)
+    public void GoToFolderInExplorer(VirtualFileItem item)
     {
         var targetItem = item ?? SelectedFile;
         if (targetItem == null || RootFolders.Count == 0)
@@ -2299,7 +2391,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
     // ── Profile Favorites (Folders & Files) ──
 
-    public static string NormalizeFavoritePath(string? path)
+    public static string NormalizeFavoritePath(string path)
         => string.IsNullOrWhiteSpace(path) ? string.Empty : path.Replace('\\', '/').Trim('/');
 
     public void RefreshFavoritesFromProfile()
@@ -2385,21 +2477,21 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             ApplyFavoriteFlagsRecursive(child, favFolders);
     }
 
-    public bool IsFolderFavorited(FolderNode? folder)
+    public bool IsFolderFavorited(FolderNode folder)
     {
         if (folder == null || folder.IsRoot) return false;
         var norm = NormalizeFavoritePath(folder.FullPath);
         return Favorites.Any(f => f.IsFolder && f.Path.Equals(norm, StringComparison.OrdinalIgnoreCase));
     }
 
-    public bool IsFileFavorited(VirtualFileItem? file)
+    public bool IsFileFavorited(VirtualFileItem file)
     {
         if (file == null) return false;
         var norm = NormalizeFavoritePath(file.Path);
         return Favorites.Any(f => !f.IsFolder && f.Path.Equals(norm, StringComparison.OrdinalIgnoreCase));
     }
 
-    public void ToggleFolderFavorite(FolderNode? folder)
+    public void ToggleFolderFavorite(FolderNode folder)
     {
         if (SelectedProfile == null || folder == null || folder.IsRoot) return;
         var norm = NormalizeFavoritePath(folder.FullPath);
@@ -2463,7 +2555,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     }
 
     [RelayCommand]
-    public void RemoveFavorite(FavoriteDisplayItem? item)
+    public void RemoveFavorite(FavoriteDisplayItem item)
     {
         if (SelectedProfile == null || item == null) return;
         int idx = SelectedProfile.Favorites.FindIndex(f =>
@@ -2477,7 +2569,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         StatusText = $"Removed favorite: {item.DisplayName}";
     }
 
-    public void RenameFavorite(FavoriteDisplayItem? item, string? newAlias)
+    public void RenameFavorite(FavoriteDisplayItem item, string newAlias)
     {
         if (SelectedProfile == null || item == null) return;
         var entry = SelectedProfile.Favorites.FirstOrDefault(f =>
@@ -2494,7 +2586,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             : $"Renamed favorite to: {trimmed}";
     }
 
-    public void MoveFavorite(FavoriteDisplayItem? item, int delta)
+    public void MoveFavorite(FavoriteDisplayItem item, int delta)
     {
         if (SelectedProfile == null || item == null || delta == 0) return;
         int idx = SelectedProfile.Favorites.FindIndex(f =>
@@ -2510,7 +2602,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         RefreshFavoritesFromProfile();
     }
 
-    public void NavigateToFavorite(FavoriteDisplayItem? item)
+    public void NavigateToFavorite(FavoriteDisplayItem item)
     {
         if (item == null) return;
         if (RootFolders.Count == 0 || _allFiles.Count == 0)
@@ -2836,7 +2928,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             entry.PropertyChanged -= OnSceneEntryPropertyChanged;
     }
 
-    private void OnSceneEntryPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    private void OnSceneEntryPropertyChanged(object sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
         if (e.PropertyName == nameof(SceneMeshEntry.IsVisible))
         {
@@ -2888,7 +2980,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     }
 
     [RelayCommand]
-    private void SelectSceneEntry(SceneMeshEntry? entry)
+    private void SelectSceneEntry(SceneMeshEntry entry)
     {
         SelectedSceneEntry = entry;
     }
@@ -2900,7 +2992,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     private void SelectMaterialsTab() => SceneRightPanelTabIndex = 1;
 
     [RelayCommand]
-    private void ToggleMaterialVisibility(MeshMaterialData? material)
+    private void ToggleMaterialVisibility(MeshMaterialData material)
     {
         if (material == null) return;
         material.IsVisible = !material.IsVisible;
@@ -2949,14 +3041,14 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     }
 
     [RelayCommand]
-    private void ToggleSceneEntryVisibility(SceneMeshEntry? entry)
+    private void ToggleSceneEntryVisibility(SceneMeshEntry entry)
     {
         if (entry == null) return;
         entry.IsVisible = !entry.IsVisible;
     }
 
     [RelayCommand]
-    private void FocusSelectedSceneEntry(SceneMeshEntry? entry)
+    private void FocusSelectedSceneEntry(SceneMeshEntry entry)
     {
         var target = entry ?? SelectedSceneEntry;
         if (target == null) return;
@@ -3035,7 +3127,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     }
 
     [RelayCommand]
-    private void RemoveScenePart(SceneMeshEntry? entry)
+    private void RemoveScenePart(SceneMeshEntry entry)
     {
         if (entry == null) return;
         entry.PropertyChanged -= OnSceneEntryPropertyChanged;
@@ -3068,7 +3160,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private void ToggleScenePartsPanel() => ShowScenePartsPanel = !ShowScenePartsPanel;
 
-    public async Task AppendAssetToSceneAsync(VirtualFileItem? item)
+    public async Task AppendAssetToSceneAsync(VirtualFileItem item)
     {
         if (item == null || item.DeltaStatus == FileDeltaStatus.Removed) return;
 
@@ -3140,7 +3232,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         }
     }
 
-    private void OnAnimationTimerTick(object? sender, EventArgs e)
+    private void OnAnimationTimerTick(object sender, EventArgs e)
     {
         if (!IsAnimationPlaying || ActiveAnimation == null || ActiveAnimation.FrameCount <= 1)
             return;
@@ -3225,7 +3317,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     }
 
     [RelayCommand]
-    private void SelectSceneAnimation(SceneAnimationEntry? entry)
+    private void SelectSceneAnimation(SceneAnimationEntry entry)
     {
         if (entry == null) return;
         ActivateAnimationEntry(entry);
@@ -3233,7 +3325,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     }
 
     [RelayCommand]
-    private void RemoveSceneAnimation(SceneAnimationEntry? entry)
+    private void RemoveSceneAnimation(SceneAnimationEntry entry)
     {
         if (entry == null) return;
         bool wasActive = ReferenceEquals(ActiveAnimation, entry.Clip);
@@ -3885,7 +3977,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
     // ─── Audio Studio Playback & Bank Track Management ───
 
-    private void LoadAudioPreview(AudioPreviewData? audio)
+    private void LoadAudioPreview(AudioPreviewData audio)
     {
         _audioTimer.Stop();
         _audioPlayer.Stop();
@@ -4027,7 +4119,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         UpdateAudioTimecode();
     }
 
-    private void OnAudioTimerTick(object? sender, EventArgs e)
+    private void OnAudioTimerTick(object sender, EventArgs e)
     {
         if (!_audioPlayer.IsLoaded) return;
         var total = _audioPlayer.TotalTime.TotalSeconds;

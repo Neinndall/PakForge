@@ -1,5 +1,28 @@
 >>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>
 
+PakForge | v1.1.1.2
+
+HOTFIX UPDATE
+This hotfix update adds native AssetRegistry.bin parsing and class indexing, clean category filter pills for the Asset List and Explorer tree, modern thin pill scrollbars, a wider Explorer sidebar, a cleaner status bar footer, and targeted layout and column clipping fixes.
+
+New Features
+  - AssetRegistry.bin Support / Automatically parses mounted AssetRegistry.bin files (base game, Engine, and plugins/GameFeatures) to classify .uasset/.umap files by their real Unreal Engine class (Texture2D, StaticMesh, SkeletalMesh, AnimSequence, SoundWave, AkAudioEvent, DataTable, Material, World, etc.), and enables direct inspection of AssetRegistry.bin files as a searchable DataTable and class-breakdown JSON summary.
+  - Asset Category Filter Pills / Added a sleek category filter strip (All, Images, 3D, Audio, Data, Maps) with an active AssetRegistry indicator badge that filters both the Asset List and the Explorer folder tree using real UE classes plus loose file extensions.
+
+Improvements
+  - Modern Scrollbars & Explorer Tree Counts / Replaced classic square scrollbars across the application with thin, rounded pill scrollbars that reserve their own lane, and adjusted Explorer folder counts with cleaner spacing and contrast so numbers never overlap the scrollbar.
+  - Asset List Class Badges & Sorting / Upgraded .uasset rows classified via AssetRegistry.bin with real category icons, color-coded type badges (TEX2D, MESH, SKELMESH, ANIM, AUDIO, MAT, TABLE, BP, MAP) with full class tooltips, and TYPE column sorting by visible badge.
+
+Changes
+  - Status Bar Version / Simplified the bottom-right status bar footer to display only the version number without repeating the application name.
+  - Default Explorer Sidebar Width / Widened the default Explorer folder tree sidebar for better readability of nested paths and file counts.
+
+Bug Fixes
+  - Asset List TYPE & SIZE Column Clipping / Removed redundant DataGrid cell padding and switched TYPE and SIZE columns to clean fixed widths so badges (MAP, SKELMESH, REGISTRY, TEXCUBE) and file sizes never clip on recycled rows.
+  - Maps Category Filter / Excluded LevelSequence (.uasset cinematic sequences) from the Maps filter so only real maps and levels (.umap, World, Level, PaperTileMap) are listed.
+
+>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>
+
 PakForge | v1.1.1.1
 
 HOTFIX UPDATE

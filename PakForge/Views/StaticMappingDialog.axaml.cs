@@ -25,20 +25,20 @@ public partial class StaticMappingDialog : Window
         EUsmapCompressionMethod.None
     ];
 
-    private readonly string? _archiveDirectory;
-    private readonly string? _gameDisplayName;
+    private readonly string _archiveDirectory;
+    private readonly string _gameDisplayName;
     private readonly EGame _engineVersion;
-    private CancellationTokenSource? _cts;
+    private CancellationTokenSource _cts;
     private bool _isGenerating;
 
-    public string? GeneratedUsmapPath { get; private set; }
+    public string GeneratedUsmapPath { get; private set; }
     public bool ShouldAssignToProfile => AssignToProfileCheck.IsVisible && AssignToProfileCheck.IsChecked == true && !string.IsNullOrEmpty(GeneratedUsmapPath);
 
     public StaticMappingDialog() : this(null, null, EGame.GAME_UE5_4, showAssignOption: false)
     {
     }
 
-    public StaticMappingDialog(string? archiveDirectory, string? gameDisplayName, EGame engineVersion, bool showAssignOption)
+    public StaticMappingDialog(string archiveDirectory, string gameDisplayName, EGame engineVersion, bool showAssignOption)
     {
         InitializeComponent();
 
@@ -77,7 +77,7 @@ public partial class StaticMappingDialog : Window
         }
     }
 
-    private void OnAutoDetectExe(object? sender, RoutedEventArgs e)
+    private void OnAutoDetectExe(object sender, RoutedEventArgs e)
     {
         var detected = StaticMappingService.TryFindShippingExe(_archiveDirectory);
         if (!string.IsNullOrEmpty(detected))
@@ -95,7 +95,7 @@ public partial class StaticMappingDialog : Window
         }
     }
 
-    private async void OnBrowseExecutable(object? sender, RoutedEventArgs e)
+    private async void OnBrowseExecutable(object sender, RoutedEventArgs e)
     {
         var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
         {
@@ -113,7 +113,7 @@ public partial class StaticMappingDialog : Window
             ExecutablePathBox.Text = path;
     }
 
-    private async void OnBrowseOutputDir(object? sender, RoutedEventArgs e)
+    private async void OnBrowseOutputDir(object sender, RoutedEventArgs e)
     {
         var folders = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
         {
@@ -126,7 +126,7 @@ public partial class StaticMappingDialog : Window
             OutputDirBox.Text = path;
     }
 
-    private async void OnGenerate(object? sender, RoutedEventArgs e)
+    private async void OnGenerate(object sender, RoutedEventArgs e)
     {
         if (_isGenerating) return;
 
@@ -206,10 +206,10 @@ public partial class StaticMappingDialog : Window
         }
     }
 
-    private void OnOpenFolder(object? sender, RoutedEventArgs e)
+    private void OnOpenFolder(object sender, RoutedEventArgs e)
     {
         if (string.IsNullOrEmpty(GeneratedUsmapPath)) return;
-        string? dir = Path.GetDirectoryName(GeneratedUsmapPath);
+        string dir = Path.GetDirectoryName(GeneratedUsmapPath);
         if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) return;
 
         try
@@ -222,7 +222,7 @@ public partial class StaticMappingDialog : Window
         }
     }
 
-    private void OnClose(object? sender, RoutedEventArgs e)
+    private void OnClose(object sender, RoutedEventArgs e)
     {
         if (_isGenerating)
         {
