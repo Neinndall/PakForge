@@ -118,4 +118,86 @@
   <Style Selector="GridSplitter:pointerover">
     <Setter Property="Background" Value="#38BDF8" />
   </Style>
+
+  <!-- Asset Category Filter Chips -->
+  <Style Selector="Button.filter-chip">
+    <Setter Property="Background" Value="#0D131D" />
+    <Setter Property="Foreground" Value="#94A3B8" />
+    <Setter Property="BorderBrush" Value="#1E293B" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="10" />
+    <Setter Property="Padding" Value="8,2" />
+    <Setter Property="MinHeight" Value="21" />
+    <Setter Property="FontSize" Value="11" />
+    <Setter Property="FontWeight" Value="Medium" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+  <Style Selector="Button.filter-chip:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="#172030" />
+    <Setter Property="BorderBrush" Value="#334155" />
+    <Setter Property="Foreground" Value="#E2E8F0" />
+  </Style>
+  <Style Selector="Button.filter-chip.active">
+    <Setter Property="FontWeight" Value="SemiBold" />
+  </Style>
+  <Style Selector="Button.filter-chip.chip-all.active">
+    <Setter Property="Background" Value="#0C2D48" />
+    <Setter Property="BorderBrush" Value="#38BDF8" />
+    <Setter Property="Foreground" Value="#7DD3FC" />
+  </Style>
+  <Style Selector="Button.filter-chip.chip-all.active:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="#0E3859" />
+    <Setter Property="BorderBrush" Value="#38BDF8" />
+    <Setter Property="Foreground" Value="#BAE6FD" />
+  </Style>
+  <Style Selector="Button.filter-chip.chip-images.active">
+    <Setter Property="Background" Value="#0D3331" />
+    <Setter Property="BorderBrush" Value="#2DD4BF" />
+    <Setter Property="Foreground" Value="#5EEAD4" />
+  </Style>
+  <Style Selector="Button.filter-chip.chip-images.active:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="#11423F" />
+    <Setter Property="BorderBrush" Value="#2DD4BF" />
+    <Setter Property="Foreground" Value="#99F6E4" />
+  </Style>
+  <Style Selector="Button.filter-chip.chip-meshes.active">
+    <Setter Property="Background" Value="#0C2D48" />
+    <Setter Property="BorderBrush" Value="#38BDF8" />
+    <Setter Property="Foreground" Value="#7DD3FC" />
+  </Style>
+  <Style Selector="Button.filter-chip.chip-meshes.active:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="#0E3859" />
+    <Setter Property="BorderBrush" Value="#38BDF8" />
+    <Setter Property="Foreground" Value="#BAE6FD" />
+  </Style>
+  <Style Selector="Button.filter-chip.chip-audio.active">
+    <Setter Property="Background" Value="#3D1229" />
+    <Setter Property="BorderBrush" Value="#F472B6" />
+    <Setter Property="Foreground" Value="#F9A8D4" />
+  </Style>
+  <Style Selector="Button.filter-chip.chip-audio.active:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="#4F1735" />
+    <Setter Property="BorderBrush" Value="#F472B6" />
+    <Setter Property="Foreground" Value="#FBCFE8" />
+  </Style>
+  <Style Selector="Button.filter-chip.chip-data.active">
+    <Setter Property="Background" Value="#3B2608" />
+    <Setter Property="BorderBrush" Value="#FBBF24" />
+    <Setter Property="Foreground" Value="#FDE68A" />
+  </Style>
+  <Style Selector="Button.filter-chip.chip-data.active:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="#4D320B" />
+    <Setter Property="BorderBrush" Value="#FBBF24" />
+    <Setter Property="Foreground" Value="#FEF3C7" />
+  </Style>
+  <Style Selector="Button.filter-chip.chip-maps.active">
+    <Setter Property="Background" Value="#0B3328" />
+    <Setter Property="BorderBrush" Value="#34D399" />
+    <Setter Property="Foreground" Value="#6EE7B7" />
+  </Style>
+  <Style Selector="Button.filter-chip.chip-maps.active:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="#0E4234" />
+    <Setter Property="BorderBrush" Value="#34D399" />
+    <Setter Property="Foreground" Value="#A7F3D0" />
+  </Style>
 </Styles>

@@ -60,6 +60,7 @@ public sealed class WorkspaceLoadSummary
     public int MountedArchiveCount { get; init; }
     public int UnloadedArchiveCount { get; init; }
     public int TotalFiles { get; init; }
+    public int AssetRegistryClassifiedCount { get; init; }
     public List<string> Archives { get; init; } = [];
     public List<VirtualFileItem> Files { get; init; } = [];
     public FolderNode RootFolder { get; init; } = new() { Name = "Root", FullPath = string.Empty };
@@ -243,6 +244,7 @@ public sealed class UnrealWorkspaceService : IDisposable
         }
 
         files.Sort((a, b) => StringComparer.OrdinalIgnoreCase.Compare(a.Path, b.Path));
+        var registryIndex = AssetRegistryService.IndexMountedRegistries(provider, files, logs, ct);
         var rootFolder = BuildFolderTree(files);
 
         var eventHashes = WwiseEventResolver.BuildEventHashLookup(files.Select(f => f.Path));
@@ -293,6 +295,7 @@ public sealed class UnrealWorkspaceService : IDisposable
             MountedArchiveCount = mountedCount,
             UnloadedArchiveCount = unloadedCount,
             TotalFiles = files.Count,
+            AssetRegistryClassifiedCount = registryIndex.MatchedFiles,
             Archives = archiveSet.OrderBy(a => a, StringComparer.OrdinalIgnoreCase).ToList(),
             Files = files,
             RootFolder = rootFolder,
@@ -487,6 +490,11 @@ public sealed class UnrealWorkspaceService : IDisposable
         if (ext == ".locres")
         {
             return InspectLocres(item, rawBytes, hexPreview);
+        }
+
+        if (AssetRegistryService.IsAssetRegistryFile(item.Name))
+        {
+            return AssetRegistryService.InspectAssetRegistry(provider, item, rawBytes, hexPreview);
         }
 
         if (IsStandaloneImageExtension(ext))

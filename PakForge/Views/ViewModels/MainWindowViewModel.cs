@@ -79,6 +79,25 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     ];
     [ObservableProperty] private string _selectedExtensionFilter = "All Types";
 
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsCategoryAll))]
+    [NotifyPropertyChangedFor(nameof(IsCategoryImages))]
+    [NotifyPropertyChangedFor(nameof(IsCategoryMeshes))]
+    [NotifyPropertyChangedFor(nameof(IsCategoryAudio))]
+    [NotifyPropertyChangedFor(nameof(IsCategoryData))]
+    [NotifyPropertyChangedFor(nameof(IsCategoryMaps))]
+    private AssetFilterCategory _selectedCategory = AssetFilterCategory.All;
+
+    public bool IsCategoryAll => SelectedCategory == AssetFilterCategory.All;
+    public bool IsCategoryImages => SelectedCategory == AssetFilterCategory.Images;
+    public bool IsCategoryMeshes => SelectedCategory == AssetFilterCategory.Meshes;
+    public bool IsCategoryAudio => SelectedCategory == AssetFilterCategory.Audio;
+    public bool IsCategoryData => SelectedCategory == AssetFilterCategory.Data;
+    public bool IsCategoryMaps => SelectedCategory == AssetFilterCategory.Maps;
+
+    [ObservableProperty] private bool _hasAssetRegistryClasses;
+    [ObservableProperty] private string _assetRegistryToolTip = "No AssetRegistry.bin found in this mount (filtering by file extension only)";
+
     [ObservableProperty] private string _searchQuery = string.Empty;
     [ObservableProperty] private bool _useRegexSearch;
     [ObservableProperty] private bool _searchGlobally = true;
@@ -658,6 +677,11 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             SelectedProfile.LastOpenedUtc = DateTime.UtcNow;
             SaveProfiles();
 
+            HasAssetRegistryClasses = summary.AssetRegistryClassifiedCount > 0;
+            AssetRegistryToolTip = summary.AssetRegistryClassifiedCount > 0
+                ? $"AssetRegistry.bin active — {summary.AssetRegistryClassifiedCount:N0} .uasset/.umap files classified by real UE class"
+                : "No AssetRegistry.bin found in this mount (filtering by file extension only)";
+
             WorkspaceStats = $"{summary.MountedArchiveCount} mounted ({summary.UnloadedArchiveCount} locked) | {summary.TotalFiles:N0} files";
             StatusText = $"Loaded '{SelectedProfile.Name}' — {summary.TotalFiles:N0} files ready.";
             ClearActiveSnapshot();
@@ -863,6 +887,29 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         ApplyFilters();
     }
 
+    partial void OnSelectedCategoryChanged(AssetFilterCategory value)
+    {
+        if (_suppressFilterRefresh) return;
+        if (IsSearchTreeActive())
+        {
+            _ = RefreshSearchAndTreeAsync(immediate: true);
+            return;
+        }
+        RebuildExplorerTree();
+        ApplyFilters();
+    }
+
+    [RelayCommand]
+    private void SetAssetCategory(string category)
+    {
+        if (!Enum.TryParse<AssetFilterCategory>(category, ignoreCase: true, out var parsed))
+            parsed = AssetFilterCategory.All;
+
+        SelectedCategory = SelectedCategory == parsed && parsed != AssetFilterCategory.All
+            ? AssetFilterCategory.All
+            : parsed;
+    }
+
     private void RebuildExplorerTree()
     {
         if (_allFiles.Count == 0 && _removedFiles.Count == 0)
@@ -871,9 +918,10 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         string previousPath = SelectedFolder?.FullPath;
         bool isDeltaFiltered = HasActiveComparison && SelectedDeltaMode != "All";
         bool isArchiveFiltered = SelectedArchiveFilter != "All Archives";
+        bool isCategoryFiltered = SelectedCategory != AssetFilterCategory.All;
 
         FolderNode nextRoot;
-        if (!isDeltaFiltered && !isArchiveFiltered && _fullRootFolder != null)
+        if (!isDeltaFiltered && !isArchiveFiltered && !isCategoryFiltered && _fullRootFolder != null)
         {
             nextRoot = _fullRootFolder;
             ExplorerModeBadge = "PAK / UTOC";
@@ -883,6 +931,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         {
             var sourceList = SelectedDeltaMode == "Removed" ? _removedFiles : _allFiles;
             var filterArchive = isArchiveFiltered ? SelectedArchiveFilter : null;
+            var filterCategory = SelectedCategory;
 
             IEnumerable<VirtualFileItem> matching = sourceList;
             if (isDeltaFiltered && SelectedDeltaMode != "Removed")
@@ -901,6 +950,11 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
                 matching = matching.Where(f => f.ArchiveName.Equals(filterArchive, StringComparison.OrdinalIgnoreCase));
             }
 
+            if (isCategoryFiltered)
+            {
+                matching = matching.Where(f => f.MatchesCategory(filterCategory));
+            }
+
             string rootName = isDeltaFiltered
                 ? SelectedDeltaMode switch
                 {
@@ -910,26 +964,50 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
                     "Removed" => "Removed Files",
                     _ => "Filtered Files"
                 }
-                : SelectedArchiveFilter;
+                : isCategoryFiltered
+                    ? filterCategory switch
+                    {
+                        AssetFilterCategory.Images => "Images & Textures",
+                        AssetFilterCategory.Meshes => "3D Meshes & Animations",
+                        AssetFilterCategory.Audio => "Audio Assets",
+                        AssetFilterCategory.Data => "Data & Config",
+                        AssetFilterCategory.Maps => "Maps & Levels",
+                        _ => "Filtered Files"
+                    }
+                    : SelectedArchiveFilter;
 
             nextRoot = UnrealWorkspaceService.BuildFolderTree(matching, rootName);
             nextRoot.IsExpanded = true;
 
-            // Auto-expand top-level game folder(s) when viewing a focused delta tree
-            if (isDeltaFiltered && nextRoot.Children.Count <= 3)
+            // Auto-expand top-level game folder(s) when viewing a focused delta or category tree
+            if ((isDeltaFiltered || isCategoryFiltered) && nextRoot.Children.Count <= 3)
             {
                 foreach (var child in nextRoot.Children)
                     child.IsExpanded = true;
             }
 
-            ExplorerModeBadge = isDeltaFiltered ? "DIFF TREE" : "FILTERED";
-            ExplorerModeBadgeColor = SelectedDeltaMode switch
-            {
-                "New" => "#34D399",
-                "Modified" => "#F59E0B",
-                "Removed" => "#F87171",
-                _ => "#38BDF8"
-            };
+            ExplorerModeBadge = isDeltaFiltered
+                ? "DIFF TREE"
+                : isCategoryFiltered
+                    ? filterCategory.ToString().ToUpperInvariant()
+                    : "FILTERED";
+            ExplorerModeBadgeColor = isDeltaFiltered
+                ? SelectedDeltaMode switch
+                {
+                    "New" => "#34D399",
+                    "Modified" => "#F59E0B",
+                    "Removed" => "#F87171",
+                    _ => "#38BDF8"
+                }
+                : filterCategory switch
+                {
+                    AssetFilterCategory.Images => "#2DD4BF",
+                    AssetFilterCategory.Meshes => "#38BDF8",
+                    AssetFilterCategory.Audio => "#F472B6",
+                    AssetFilterCategory.Data => "#FBBF24",
+                    AssetFilterCategory.Maps => "#34D399",
+                    _ => "#38BDF8"
+                };
         }
 
         _suppressFilterRefresh = true;
@@ -1080,6 +1158,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         string deltaMode = SelectedDeltaMode;
         string filterArchive = SelectedArchiveFilter != "All Archives" ? SelectedArchiveFilter : null;
         string filterExt = SelectedExtensionFilter != "All Types" ? SelectedExtensionFilter : null;
+        var filterCategory = SelectedCategory;
         string scopePrefix = !SearchGlobally && !string.IsNullOrEmpty(_localSearchScopePath)
             ? _localSearchScopePath
             : null;
@@ -1116,6 +1195,9 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
                     continue;
 
                 if (filterExt != null && !f.Extension.Equals(filterExt, StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                if (filterCategory != AssetFilterCategory.All && !f.MatchesCategory(filterCategory))
                     continue;
 
                 if (!matcher.IsMatch(f.Path))
@@ -1234,6 +1316,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         IncludeUassetContent = false;
         SelectedArchiveFilter = "All Archives";
         SelectedExtensionFilter = "All Types";
+        SelectedCategory = AssetFilterCategory.All;
         SelectedDeltaMode = "All";
         if (_isTreeSearchFiltered)
         {
@@ -1345,6 +1428,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             : null;
         var filterArchive = SelectedArchiveFilter != "All Archives" ? SelectedArchiveFilter : null;
         var filterExt = SelectedExtensionFilter != "All Types" ? SelectedExtensionFilter : null;
+        var filterCategory = SelectedCategory;
 
         var result = new List<VirtualFileItem>();
         foreach (var f in _allFiles)
@@ -1486,6 +1570,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             : null;
         var filterArchive = SelectedArchiveFilter != "All Archives" ? SelectedArchiveFilter : null;
         var filterExt = SelectedExtensionFilter != "All Types" ? SelectedExtensionFilter : null;
+        var filterCategory = SelectedCategory;
 
         foreach (var f in sourceList)
         {
@@ -1510,6 +1595,9 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
                 continue;
 
             if (filterExt != null && !f.Extension.Equals(filterExt, StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            if (filterCategory != AssetFilterCategory.All && !f.MatchesCategory(filterCategory))
                 continue;
 
             if (matcher != null && !matcher.IsMatch(f.Path))
@@ -1786,6 +1874,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
         var filterArchive = SelectedArchiveFilter != "All Archives" ? SelectedArchiveFilter : null;
         var filterExt = SelectedExtensionFilter != "All Types" ? SelectedExtensionFilter : null;
+        var filterCategory = SelectedCategory;
 
         int maxDisplay = Math.Max(500, MaxDisplayFiles);
         int matched = 0;
@@ -1815,6 +1904,9 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
                 continue;
 
             if (filterExt != null && !f.Extension.Equals(filterExt, StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            if (filterCategory != AssetFilterCategory.All && !f.MatchesCategory(filterCategory))
                 continue;
 
             if (matcher != null && !matcher.IsMatch(f.Path))

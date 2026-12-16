@@ -387,7 +387,7 @@
 
       <!-- PANE 2: ASSET LIST & INSTANT SEARCH -->
       <Border Grid.Column="3" Background="#111722" IsVisible="{Binding IsAssetListVisible}">
-        <Grid RowDefinitions="Auto,Auto,*">
+        <Grid RowDefinitions="Auto,Auto,Auto,*">
           <!-- Search Bar -->
           <Border Grid.Row="0" Padding="10,9,10,6">
             <Grid ColumnDefinitions="*,Auto">
@@ -408,7 +408,7 @@
           </Border>
 
           <!-- Filter Toggles Strip -->
-          <Border Grid.Row="1" BorderBrush="#1C2433" BorderThickness="0,0,0,1" Padding="12,0,10,7">
+          <Border Grid.Row="1" Padding="12,0,10,5">
             <StackPanel Orientation="Horizontal" Spacing="14">
               <CheckBox Content="Global"
                         IsChecked="{Binding SearchGlobally}"
@@ -439,9 +439,71 @@
             </StackPanel>
           </Border>
 
+          <!-- Asset Category Filter Pills -->
+          <Border Grid.Row="2" BorderBrush="#1C2433" BorderThickness="0,0,0,1" Padding="10,0,10,7">
+            <Grid ColumnDefinitions="*,Auto">
+              <WrapPanel Grid.Column="0" Orientation="Horizontal">
+                <Button Classes="filter-chip chip-all"
+                        Classes.active="{Binding IsCategoryAll}"
+                        Content="All"
+                        Margin="0,0,5,2"
+                        Command="{Binding SetAssetCategoryCommand}"
+                        CommandParameter="All"
+                        ToolTip.Tip="Show all asset types" />
+                <Button Classes="filter-chip chip-images"
+                        Classes.active="{Binding IsCategoryImages}"
+                        Content="Images"
+                        Margin="0,0,5,2"
+                        Command="{Binding SetAssetCategoryCommand}"
+                        CommandParameter="Images"
+                        ToolTip.Tip="Textures (Texture2D, Sprites) and loose images (.png, .webp, .svg, .dds, .tga)" />
+                <Button Classes="filter-chip chip-meshes"
+                        Classes.active="{Binding IsCategoryMeshes}"
+                        Content="3D"
+                        Margin="0,0,5,2"
+                        Command="{Binding SetAssetCategoryCommand}"
+                        CommandParameter="Meshes"
+                        ToolTip.Tip="Static/Skeletal Meshes, Skeletons, and Animations" />
+                <Button Classes="filter-chip chip-audio"
+                        Classes.active="{Binding IsCategoryAudio}"
+                        Content="Audio"
+                        Margin="0,0,5,2"
+                        Command="{Binding SetAssetCategoryCommand}"
+                        CommandParameter="Audio"
+                        ToolTip.Tip="SoundWaves, Wwise Events/Banks, and loose audio files" />
+                <Button Classes="filter-chip chip-data"
+                        Classes.active="{Binding IsCategoryData}"
+                        Content="Data"
+                        Margin="0,0,5,2"
+                        Command="{Binding SetAssetCategoryCommand}"
+                        CommandParameter="Data"
+                        ToolTip.Tip="DataTables, StringTables, DataAssets, Localization, JSON/INI/Config" />
+                <Button Classes="filter-chip chip-maps"
+                        Classes.active="{Binding IsCategoryMaps}"
+                        Content="Maps"
+                        Margin="0,0,0,2"
+                        Command="{Binding SetAssetCategoryCommand}"
+                        CommandParameter="Maps"
+                        ToolTip.Tip="Worlds (.umap), Procedural TileMaps, and Level Sequences" />
+              </WrapPanel>
+              <Border Grid.Column="1"
+                      Background="#0D2620"
+                      BorderBrush="#1E4D40"
+                      BorderThickness="1"
+                      CornerRadius="4"
+                      Padding="5,1"
+                      Margin="6,0,0,2"
+                      VerticalAlignment="Center"
+                      IsVisible="{Binding HasAssetRegistryClasses}"
+                      ToolTip.Tip="{Binding AssetRegistryToolTip}">
+                <TextBlock Text="AR" FontSize="9.5" FontWeight="Bold" Foreground="#34D399" />
+              </Border>
+            </Grid>
+          </Border>
+
           <!-- Virtualized Asset DataGrid (supports multi-select for batch 'Add to 3D Scene') -->
           <DataGrid x:Name="AssetDataGrid"
-                    Grid.Row="2"
+                    Grid.Row="3"
                     ItemsSource="{Binding FilteredFiles}"
                     SelectedItem="{Binding SelectedFile}"
                     IsReadOnly="True"
@@ -516,23 +578,33 @@
                   </DataTemplate>
                 </DataGridTemplateColumn.CellTemplate>
               </DataGridTemplateColumn>
-              <DataGridTemplateColumn Header="TYPE" Width="Auto" MinWidth="68" SortMemberPath="Extension">
+              <DataGridTemplateColumn Header="TYPE" Width="Auto" MinWidth="88" MaxWidth="140" SortMemberPath="KindBadge">
                 <DataGridTemplateColumn.CellTemplate>
                   <DataTemplate DataType="models:VirtualFileItem">
-                    <Border Background="{Binding BadgeBackground}" CornerRadius="3" Padding="6,1" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="6,0,8,0">
-                      <TextBlock Text="{Binding KindBadge}" FontSize="9.5" FontWeight="Bold" Foreground="{Binding IconColor}" />
+                    <Border Background="{Binding BadgeBackground}"
+                            CornerRadius="3"
+                            Padding="6,2"
+                            HorizontalAlignment="Left"
+                            VerticalAlignment="Center"
+                            Margin="8,0,8,0"
+                            ToolTip.Tip="{Binding TypeToolTip}">
+                      <TextBlock Text="{Binding KindBadge}"
+                                 FontSize="9.5"
+                                 FontWeight="Bold"
+                                 Foreground="{Binding IconColor}"
+                                 TextTrimming="CharacterEllipsis" />
                     </Border>
                   </DataTemplate>
                 </DataGridTemplateColumn.CellTemplate>
               </DataGridTemplateColumn>
-              <DataGridTemplateColumn Header="SIZE" Width="Auto" MinWidth="74" SortMemberPath="Size">
+              <DataGridTemplateColumn Header="SIZE" Width="Auto" MinWidth="84" SortMemberPath="Size">
                 <DataGridTemplateColumn.CellTemplate>
                   <DataTemplate DataType="models:VirtualFileItem">
                     <TextBlock Text="{Binding SizeFormatted}"
                                Foreground="#94A3B8"
                                HorizontalAlignment="Left"
                                VerticalAlignment="Center"
-                               Margin="10,0,10,0" />
+                               Margin="8,0,12,0" />
                   </DataTemplate>
                 </DataGridTemplateColumn.CellTemplate>
               </DataGridTemplateColumn>
