@@ -276,8 +276,7 @@ public sealed partial class VirtualFileItem : ObservableObject
     public static bool IsMapClass(string cls) =>
         cls.Equals("World", StringComparison.OrdinalIgnoreCase) ||
         cls.Equals("PaperTileMap", StringComparison.OrdinalIgnoreCase) ||
-        cls.Equals("Level", StringComparison.OrdinalIgnoreCase) ||
-        cls.Equals("LevelSequence", StringComparison.OrdinalIgnoreCase);
+        cls.Equals("Level", StringComparison.OrdinalIgnoreCase);
 
     public static bool IsMaterialClass(string cls) =>
         cls.Equals("Material", StringComparison.OrdinalIgnoreCase) ||

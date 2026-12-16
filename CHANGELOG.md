@@ -14,7 +14,8 @@ Improvements
   - Asset List Class Badges & Sorting / Upgraded .uasset rows classified via AssetRegistry.bin with real category icons, color-coded type badges (TEX2D, MESH, SKELMESH, ANIM, AUDIO, MAT, TABLE, BP, MAP) with full class tooltips, and TYPE column sorting by visible badge.
 
 Bug Fixes
-  - Asset List TYPE & SIZE Column Clipping / Increased minimum column widths, balanced badge padding, and added safe ellipsis trimming so longer type badges (such as SKELMESH, REGISTRY, and TEXCUBE) and file sizes never clip inside the Asset List.
+  - Asset List TYPE & SIZE Column Clipping / Removed redundant DataGrid cell padding and switched TYPE and SIZE columns to clean fixed widths so badges (MAP, SKELMESH, REGISTRY, TEXCUBE) and file sizes never clip on recycled rows.
+  - Maps Category Filter / Excluded LevelSequence (.uasset cinematic sequences) from the Maps filter so only real maps and levels (.umap, World, Level, PaperTileMap) are listed.
 
 >>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>
 

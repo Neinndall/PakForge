@@ -484,7 +484,7 @@
                         Margin="0,0,0,2"
                         Command="{Binding SetAssetCategoryCommand}"
                         CommandParameter="Maps"
-                        ToolTip.Tip="Worlds (.umap), Procedural TileMaps, and Level Sequences" />
+                        ToolTip.Tip="Worlds (.umap), Levels, and Procedural TileMaps" />
               </WrapPanel>
               <Border Grid.Column="1"
                       Background="#0D2620"
@@ -578,7 +578,7 @@
                   </DataTemplate>
                 </DataGridTemplateColumn.CellTemplate>
               </DataGridTemplateColumn>
-              <DataGridTemplateColumn Header="TYPE" Width="Auto" MinWidth="88" MaxWidth="140" SortMemberPath="KindBadge">
+              <DataGridTemplateColumn Header="TYPE" Width="96" MinWidth="82" SortMemberPath="KindBadge">
                 <DataGridTemplateColumn.CellTemplate>
                   <DataTemplate DataType="models:VirtualFileItem">
                     <Border Background="{Binding BadgeBackground}"
@@ -586,7 +586,7 @@
                             Padding="6,2"
                             HorizontalAlignment="Left"
                             VerticalAlignment="Center"
-                            Margin="8,0,8,0"
+                            Margin="10,0,8,0"
                             ToolTip.Tip="{Binding TypeToolTip}">
                       <TextBlock Text="{Binding KindBadge}"
                                  FontSize="9.5"
@@ -597,14 +597,14 @@
                   </DataTemplate>
                 </DataGridTemplateColumn.CellTemplate>
               </DataGridTemplateColumn>
-              <DataGridTemplateColumn Header="SIZE" Width="Auto" MinWidth="84" SortMemberPath="Size">
+              <DataGridTemplateColumn Header="SIZE" Width="92" MinWidth="78" SortMemberPath="Size">
                 <DataGridTemplateColumn.CellTemplate>
                   <DataTemplate DataType="models:VirtualFileItem">
                     <TextBlock Text="{Binding SizeFormatted}"
                                Foreground="#94A3B8"
                                HorizontalAlignment="Left"
                                VerticalAlignment="Center"
-                               Margin="8,0,12,0" />
+                               Margin="10,0,10,0" />
                   </DataTemplate>
                 </DataGridTemplateColumn.CellTemplate>
               </DataGridTemplateColumn>
